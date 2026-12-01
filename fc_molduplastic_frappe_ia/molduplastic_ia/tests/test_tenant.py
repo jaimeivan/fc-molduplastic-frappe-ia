@@ -1107,3 +1107,52 @@ class TestUniversoBI(FrappeTestCase):
 			"Administrator",
 		)
 		self.assertGreaterEqual(res["filas"][0][0], 1)
+
+
+class TestSemanasContraSQL(FrappeTestCase):
+	"""La semana virtual (bloques de 7 días) suma exactamente el mes."""
+
+	def test_las_semanas_suman_el_mes(self):
+		desde, hasta = "2026-09-01 00:00:00", "2026-09-30 23:59:59"
+		res = ejecutar(
+			{
+				"doctype": "Pieza",
+				"fields": [],
+				"filters": {"fecha_hora_carga": ["between", desde, hasta]},
+				"aggregations": [{"func": "count", "field": "*", "alias": "piezas"}],
+				"group_by": ["semana"],
+				"order_by": [{"field": "semana", "dir": "asc"}],
+				"limit": 50,
+			},
+			"Administrator",
+			alcance="1",
+		)
+		# Las claves y los conteos coinciden con el SQL directo (los lotes de
+		# carga no caen en todas las semanas).
+		directo = frappe.db.sql(
+			"SELECT CONCAT(DATE_FORMAT(fecha_hora_carga, '%%Y-%%m'), '-S', "
+			"FLOOR((DAYOFMONTH(fecha_hora_carga) - 1) / 7) + 1) AS semana, COUNT(*) "
+			"FROM tabPieza WHERE aseguradora = '1' "
+			"AND fecha_hora_carga BETWEEN %s AND %s" + UNIVERSO_SQL +
+			" GROUP BY semana ORDER BY semana",
+			(desde, hasta),
+		)
+		self.assertEqual([f[0] for f in res["filas"]], [d[0] for d in directo])
+		self.assertEqual(sum(f[1] for f in res["filas"]), sum(d[1] for d in directo))
+
+	def test_la_semana_coincide_con_el_rango_del_mes(self):
+		res = ejecutar(
+			{
+				"doctype": "Pieza",
+				"fields": [],
+				"filters": {
+					"fecha_hora_carga": ["between", "2026-09-22 00:00:00", "2026-09-28 23:59:59"]
+				},
+				"aggregations": [{"func": "count", "field": "*", "alias": "piezas"}],
+				"group_by": ["semana"],
+				"limit": 10,
+			},
+			"Administrator",
+			alcance="1",
+		)
+		self.assertEqual([f[0] for f in res["filas"]], ["2026-09-S4"])

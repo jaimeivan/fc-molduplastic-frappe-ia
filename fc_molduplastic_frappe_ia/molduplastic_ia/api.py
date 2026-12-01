@@ -18,6 +18,9 @@ from fc_molduplastic_frappe_ia.molduplastic_ia.llm_factory import (
 	ALIAS_NO_RECUPERADAS,
 	_es_listado,
 	_filas_legibles,
+	_mapa_estatus,
+	_estatus_legible,
+	_pide_detalle,
 	_etiqueta_objetivo,
 	objetivo_efectividad,
 	_listado_sin_cifras,
@@ -39,6 +42,7 @@ from fc_molduplastic_frappe_ia.molduplastic_ia.analisis import TiempoAgotado, Ti
 from fc_molduplastic_frappe_ia.molduplastic_ia.campos import normalizar_ingreso
 from fc_molduplastic_frappe_ia.molduplastic_ia import playbooks as _playbooks
 from fc_molduplastic_frappe_ia.molduplastic_ia import verificacion as _verificacion
+from fc_molduplastic_frappe_ia.molduplastic_ia import vocabulario as _vocabulario
 from fc_molduplastic_frappe_ia.molduplastic_ia.intencion import clasificar
 from fc_molduplastic_frappe_ia.molduplastic_ia.query_executor import ejecutar
 from fc_molduplastic_frappe_ia.molduplastic_ia.regiones import (
@@ -134,6 +138,7 @@ ETIQUETAS_DIMENSION = {
 	"siniestro": "Siniestro",
 	"pais_origen": "País de origen",
 	"estadolocalidad": "Estado",
+	"semana": "Semana",
 }
 
 
@@ -388,6 +393,7 @@ DIMENSIONES_DE_LA_PREGUNTA = (
 	("pais", "pais_origen"),
 	("marca", "marca"),
 	("submarca", "tipo"),
+	("semana", "semana"),
 )
 
 
@@ -523,16 +529,16 @@ MESES = (
 _PERIODOS = (
 	"este mes",
 	"mes actual",
-	"del mes",
 	"mes pasado",
 	"mes anterior",
 	"hoy",
 	"ayer",
-	"semana",
-	"quincena",
-	"trimestre",
-	"cuatrimestre",
-	"semestre",
+	"esta semana",
+	"semana actual",
+	"semana en curso",
+	"semana pasada",
+	"semana anterior",
+	"ultima semana",
 	"anual",
 	"ano pasado",
 	"ano anterior",
@@ -594,6 +600,8 @@ def _trae_periodo(pregunta):
 	if any(re.search(rf"\b{mes}\b", texto) for mes in MESES):
 		return True
 	if re.search(r"\b(?:19|20)\d{2}\b", texto):
+		return True
+	if re.search(r"\bsemana\s+\d{1,2}\b", texto):
 		return True
 	return any(p in texto for p in _PERIODOS)
 
@@ -827,6 +835,9 @@ def _aplicar_periodo(spec, clave, pregunta, desde=None, hasta=None):
 	"""
 	if not isinstance(spec, dict) or spec.get("out_of_scope") or spec.get("respuesta_directa"):
 		return spec
+	if _pide_piezas_de_siniestro(pregunta):
+		# Las piezas de un siniestro concreto no se acotan al período del selector.
+		return spec
 	if _pide_ficha_taller(pregunta):
 		return spec
 	if _pide_porcentaje_por_dimension(pregunta) and not (
@@ -870,6 +881,11 @@ def _aplicar_periodo(spec, clave, pregunta, desde=None, hasta=None):
 		# caía al período del selector y devolvía su rango (p. ej. "últimos 90
 		# días") con la cifra del turno anterior.
 		clave, desde, hasta = "este_anio", None, None
+	elif _pide_semana_simple(pregunta):
+		# "Esta semana" / "la semana pasada" / "la semana 3 de septiembre": el
+		# rango lo fija el servidor (lunes a domingo o el bloque del mes).
+		rango_semana = _rango_de_semana_del_texto(_sin_acentos(pregunta))
+		clave, desde, hasta = PERIODO_PERSONALIZADO, rango_semana[0], rango_semana[1]
 	elif _trae_periodo(pregunta) or _trae_rango_de_fechas(pregunta):
 		return spec
 	rango = _rango_de_periodo(clave, desde, hasta)
@@ -926,10 +942,16 @@ def _aplicar_periodo(spec, clave, pregunta, desde=None, hasta=None):
 	for filtros in fuentes():
 		reescribir(filtros)
 
-	if not encontrado and spec.get("aggregations"):
+	if not encontrado and (
+		spec.get("aggregations")
+		or _pide_piezas_por_estatus(pregunta)
+		or _pide_piezas_de_taller(pregunta)
+		or _pide_conteo_piezas_taller(pregunta)
+	):
 		# Solo las medidas se acotan por defecto: un listado de campos (catálogo
 		# de plazas, talleres...) no debe perder filas por no tener piezas en el
-		# período, y además el prompt ya pide un período en toda consulta.
+		# período, y además el prompt ya pide un período en toda consulta. La
+		# excepción son las piezas por estatus: ahí el período sí aplica.
 		campo = {"Pieza": "fecha_hora_carga", "Recoleccion": "fecha_inicio"}.get(
 			spec.get("doctype") or "Pieza"
 		)
@@ -1721,13 +1743,33 @@ def _periodo_de_recoleccion(spec):
 
 
 def _pide_resumen(pregunta):
-	"""El resumen de piezas y "¿cómo va la recolección?" son la misma pregunta."""
-	texto = _sin_acentos(pregunta)
-	return (
-		"resumen de piezas" in texto
-		or "como va la recoleccion" in texto
-		or "como vamos con las recolecciones" in texto
-		or "estado de la recoleccion" in texto
+	"""El resumen de piezas y "¿cómo va la recolección?" son la misma pregunta.
+
+	Dueño 2026-12-01: "por qué no respondes 'cómo va la recolección'; tienes que
+	responder con el resumen de piezas, considera más variantes". Además de la
+	frase exacta se aceptan las variantes naturales de "cómo va / cómo está /
+	cómo vamos / cómo llevamos / qué tal va … la recolección" y "estado /
+	situación / resumen de la recolección".
+	"""
+	texto = _sin_acentos(pregunta or "")
+	if "resumen de piezas" in texto:
+		return True
+	if re.search(
+		r"\b(?:resumen|estado|situacion|estatus)\s+(?:de\s+)?(?:la\s+|las\s+)?"
+		r"recoleccion(?:es)?\b",
+		texto,
+	):
+		return True
+	return bool(
+		re.search(
+			r"\b(?:"
+			r"como\s+(?:va|van|vamos|estamos|esta|estan|llevamos|marcha|avanza"
+			r"|viene|pinta|evoluciona|se\s+comporta"
+			r"|se\s+esta\s+(?:comportando|dando)|queda|quedando)"
+			r"|que\s+tal\s+(?:va|van|vamos|esta)"
+			r")\b[^.?]{0,50}?\brecoleccion(?:es)?\b",
+			texto,
+		)
 	)
 
 
@@ -1831,6 +1873,58 @@ def _completar_resumen(spec, pregunta):
 	spec["aggregations"] = _aggs_resumen(desde, hasta)
 	spec.setdefault("limit", 10)
 	return spec
+
+
+def _es_resumen_corto(spec, pregunta):
+	"""True si toca la tabla corta de cuatro filas (no el detalle)."""
+	if not _pide_resumen(pregunta) or _pide_detalle(pregunta):
+		return False
+	if not isinstance(spec, dict) or spec.get("fields") or spec.get("group_by"):
+		return False
+	alias = {
+		str(a.get("alias") or "").lower()
+		for a in spec.get("aggregations") or []
+		if isinstance(a, dict)
+	}
+	if not {"pendientes", "recolectadas"} <= alias:
+		return False
+	return bool({"total", "ingresadas"} & alias)
+
+
+def _tabla_resumen_corto(resultado):
+	"""Las cuatro filas del resumen corto, armadas en el servidor."""
+	columnas = [str(c).lower() for c in (resultado.get("columnas") or [])]
+	filas = resultado.get("filas") or []
+	if not filas:
+		return None
+	fila = filas[0]
+
+	def valor(alias):
+		return fila[columnas.index(alias)] if alias in columnas else 0
+
+	# Los alias son los del spec del resumen; se aceptan también los del modelo
+	# por si alguna variante llegó con la forma vieja.
+	ingresadas = valor("total") if "total" in columnas else valor("ingresadas")
+	recolectadas = sum(
+		valor(a) for a in ("recolectadas", "recolectadas_inconsistentes")
+	)
+	no_recolectadas = sum(
+		valor(a)
+		for a in (
+			"no_recolectadas",
+			"inconsistentes_no_recolectadas",
+			"rezagadas_no_recolectadas",
+		)
+	)
+	return (
+		["Categoría", "Piezas"],
+		[
+			["Ingresadas", ingresadas],
+			["Recolectadas", recolectadas],
+			["No recolectadas", no_recolectadas],
+			["Pendientes", valor("pendientes")],
+		],
+	)
 
 
 def _aggs_no_recuperadas(desde, hasta):
@@ -2116,6 +2210,109 @@ def _completar_no_recuperadas(spec, pregunta):
 	return spec
 
 
+def _pide_listado_no_recolectadas(pregunta):
+	"""“Lista las piezas no entregadas/no recolectadas …”: listado por precio.
+
+	Dueño 2026-12-01: "lista piezas no entregadas de Chihuahua" respondía con
+	piezas de cualquier estatus y el título decía solo "Piezas". Un listado de
+	no recolectadas es una fila por pieza con `id_estatus` 200–206 (el
+	subconjunto del período), 50 filas como máximo y ordenado por precio.
+	"""
+	texto = _sin_acentos(pregunta or "")
+	if not re.search(r"\b(?:no\s+entregad|no\s+recolectad|no\s+recuperad)", texto):
+		return False
+	if not re.search(r"\b(?:piezas?|refacciones?|autopartes?|partes?)\b", texto) and not re.search(
+		r"\bno\s+(?:entregadas|recolectadas|recuperadas)\b", texto
+	):
+		return False
+	if not re.search(
+		r"\b(?:lista|listar|listado|enumera|dame|dime|muestra|muestrame"
+		r"|ensename|detalle|ver|cuales)\b",
+		texto,
+	):
+		return False
+	if re.search(r"\b(?:cuant|numero\b|total\b|porcentaje|por ciento|proporcion)", texto):
+		return False
+	if _dimension_por_frase(pregunta):
+		# "no recolectadas por taller" sigue siendo el conteo/ranking.
+		return False
+	if (
+		_pide_resumen(pregunta)
+		or _pide_efectividad(pregunta)
+		or _pide_ficha_taller(pregunta)
+		or _pide_solo_precios(pregunta)
+		or _pide_volumen(pregunta)
+		or _pide_prioridad_pendientes(pregunta)
+		or _pide_piezas_de_siniestro(pregunta)
+		or _pide_piezas_por_estatus(pregunta)
+		or _pide_anomalias(pregunta)
+		or _comparacion_clasificada(pregunta)
+		or _pide_mapa_efectividad(pregunta)
+		or bool(_pide_mezcla_volumen_efectividad(pregunta))
+	):
+		return False
+	return True
+
+
+def _completar_listado_no_recolectadas(spec, pregunta):
+	"""Listado de las piezas no recolectadas: 50 filas, por precio."""
+	if not isinstance(spec, dict) or spec.get("out_of_scope") or spec.get("respuesta_directa"):
+		return spec
+	if not _pide_listado_no_recolectadas(pregunta):
+		return spec
+	if spec.get("doctype") not in (None, "Pieza"):
+		return spec
+	desde, hasta = _rango_de_ingreso(pregunta, spec)
+	filtros = dict(spec.get("filters") or {})
+	for campo in ("fecha_hora_carga", "fecha_hora_recoleccion", "recolectable", "id_estatus"):
+		filtros.pop(campo, None)
+	filtros["fecha_hora_carga"] = ["between", desde, hasta]
+	filtros["recolectable"] = ["=", 1]
+	filtros["id_estatus"] = ["in", list(ESTATUS_NO_RECOLECTADAS)]
+	spec["filters"] = filtros
+	spec["fields"] = list(COLUMNAS_PRIORIDAD)
+	spec["aggregations"] = []
+	spec["group_by"] = []
+	spec["order_by"] = [{"field": "preciovale", "dir": "desc"}]
+	spec["limit"] = _top_de_la_pregunta(pregunta) or 50
+	spec.pop("render_chart", None)
+	spec.pop("min_ingresadas", None)
+	return spec
+
+
+def _etiqueta_filtro_listado(spec):
+	"""“del estado Chihuahua” / “de la marca Nissan” para el título."""
+	filtros = spec.get("filters") or {}
+	for campo, prefijo in (
+		("estadolocalidad", "del estado"),
+		("region_pais", "de la región"),
+		("id_plaza", "de la plaza"),
+		("taller_asignado", "del taller"),
+		("marca", "de la marca"),
+		("tipo", "de la submarca"),
+	):
+		valor = filtros.get(campo)
+		if isinstance(valor, list) and len(valor) >= 2:
+			valor = valor[1]
+		if isinstance(valor, str) and valor:
+			if campo == "tipo":
+				valor = valor.strip("%")
+			return f"{prefijo} {valor}"
+	return ""
+
+
+def _titulo_listado_no_recolectadas(spec):
+	"""“Piezas no recolectadas del estado Chihuahua (Top 50)”."""
+	base = "Piezas no recolectadas"
+	etiqueta = _etiqueta_filtro_listado(spec)
+	if etiqueta:
+		base += f" {etiqueta}"
+	limite = int(spec.get("limit") or 0)
+	if limite > 1:
+		base += f" (Top {limite})"
+	return base
+
+
 ESTATUS_NO_LOCALIZADA = 206
 
 
@@ -2250,7 +2447,15 @@ def _completar_siniestros_por_cdr(spec, pregunta):
 	return spec
 
 
-COLUMNAS_PRIORIDAD = ["siniestro", "marca", "modelo", "tipo", "piezades", "preciovale"]
+COLUMNAS_PRIORIDAD = [
+	"siniestro",
+	"marca",
+	"modelo",
+	"tipo",
+	"piezades",
+	"preciovale",
+	"id_estatus",
+]
 
 
 # Sinónimos de precio/costo (dueño, 2026-11-06).
@@ -2437,6 +2642,182 @@ def _completar_piezas_con_precio(spec, pregunta):
 	return spec
 
 
+# --- Piezas que ingresaron en una fecha (2026-12-01) ---------------------
+def _rango_de_ingreso(pregunta, spec=None):
+	"""Rango de "hoy", "ayer", "esta semana", "este mes" o el período indicado.
+
+	Para un rango explícito ("del 1 al 15 de septiembre") manda el `between` que
+	dejó el modelo en el spec; las fechas no se parsean del texto.
+	"""
+	texto = _sin_acentos(pregunta or "")
+	hoy = frappe.utils.getdate(frappe.utils.nowdate())
+	if re.search(r"\bayer\b", texto):
+		d = frappe.utils.add_days(hoy, -1)
+		return f"{_dia(d)} 00:00:00", f"{_dia(d)} 23:59:59"
+	if re.search(r"\bhoy\b", texto):
+		return f"{_dia(hoy)} 00:00:00", f"{_dia(hoy)} 23:59:59"
+	if re.search(r"\bultima\s+semana\b", texto):
+		return _rango_de_periodo("semana_pasada")
+	semana = _rango_de_semana_del_texto(texto)
+	if semana:
+		return semana
+	for dias, clave in (
+		(7, "ultimos_7"),
+		(30, "ultimos_30"),
+		(90, "ultimos_90"),
+		(365, "ultimos_365"),
+	):
+		if re.search(rf"\bultimos\s+{dias}\s+dias\b", texto):
+			return _rango_de_periodo(clave)
+	if spec is not None and _trae_rango_de_fechas(pregunta):
+		rango = _periodo_del_spec(spec)
+		if rango:
+			return rango
+	return _rango_de_comparacion(pregunta)
+
+
+def _pide_listado_ingreso(pregunta):
+	"""“Lista las piezas que ingresaron hoy/ayer/…” (50, por precio).
+
+	El dueño lo pidió el 2026-12-01: listar las piezas que ingresaron en una
+	fecha (hoy, ayer, esta semana, este mes o el período indicado), con un tope
+	de 50, de mayor a menor precio y filtrando por taller o plaza si los nombra.
+	"""
+	texto = _sin_acentos(pregunta or "")
+	if not re.search(r"\b(?:piezas?|refacciones?|autopartes?|partes?)\b", texto):
+		return False
+	if not re.search(
+		r"\b(?:ingresaron|ingreso|ingresos|ingresad[oa]s?|entraron|entro|entrad[oa]s?)\b",
+		texto,
+	):
+		return False
+	listado = bool(
+		re.search(
+			r"\b(?:lista|listar|listado|enumera|dame|dime|muestra|muestrame"
+			r"|ensename|detalle|ver|cuales)\b",
+			texto,
+		)
+	)
+	que_ingresaron = bool(re.search(r"\bque\s+(?:ingresaron|entraron)\b", texto))
+	if not (listado or que_ingresaron):
+		return False
+	tiene_periodo = bool(
+		_trae_periodo(pregunta)
+		or _trae_rango_de_fechas(pregunta)
+		or _bloque_de_la_pregunta(pregunta)
+	)
+	# Sin período, solo entra si la frase es "piezas que ingresaron": "dame las
+	# piezas ingresadas del taller X" sigue siendo el top por categoría.
+	if not (tiene_periodo or que_ingresaron):
+		return False
+	if re.search(
+		r"\b(?:pendiente|recolectad|rezagad|inconsistent|no recolectad"
+		r"|no entregad|no recuperad|estatus|status)\b",
+		texto,
+	):
+		return False
+	if _dimension_por_frase(pregunta):
+		return False
+	if (
+		_pide_promedio(pregunta)
+		or _pide_efectividad(pregunta)
+		or _pide_resumen(pregunta)
+		or _pide_ficha_taller(pregunta)
+		or _pide_solo_precios(pregunta)
+		or _pide_volumen(pregunta)
+		or _pide_prioridad_pendientes(pregunta)
+		or _pide_piezas_de_siniestro(pregunta)
+		or _pide_piezas_por_estatus(pregunta)
+		or _comparacion_clasificada(pregunta)
+		or _pide_mapa_efectividad(pregunta)
+		or bool(_pide_mezcla_volumen_efectividad(pregunta))
+		or _pide_anomalias(pregunta)
+	):
+		return False
+	return True
+
+
+def _completar_listado_ingreso(spec, pregunta):
+	"""Listado de las piezas que ingresaron: 50 filas, por precio."""
+	if not isinstance(spec, dict) or spec.get("out_of_scope") or spec.get("respuesta_directa"):
+		return spec
+	if not _pide_listado_ingreso(pregunta):
+		return spec
+	if spec.get("doctype") not in (None, "Pieza"):
+		return spec
+	desde, hasta = _rango_de_ingreso(pregunta, spec)
+	filtros = dict(spec.get("filters") or {})
+	for campo in ("fecha_hora_carga", "fecha_hora_recoleccion", "id_estatus", "recolectable"):
+		filtros.pop(campo, None)
+	filtros["fecha_hora_carga"] = ["between", desde, hasta]
+	filtros["recolectable"] = ["=", 1]
+	spec["filters"] = filtros
+	spec["fields"] = list(COLUMNAS_PRIORIDAD) + ["fecha_hora_carga", "taller_asignado"]
+	spec["aggregations"] = []
+	spec["group_by"] = []
+	spec["order_by"] = [{"field": "preciovale", "dir": "desc"}]
+	spec["limit"] = _top_de_la_pregunta(pregunta) or 50
+	spec.pop("render_chart", None)
+	spec.pop("min_ingresadas", None)
+	return spec
+
+
+def _titulo_listado_ingreso(pregunta, spec):
+	"""“Piezas ingresadas [del taller X / de la plaza Y] [hoy] (Top N)”."""
+	texto = _sin_acentos(pregunta or "")
+	base = "Piezas ingresadas"
+	filtros = spec.get("filters") or {}
+	taller, _ = _taller_mencionado(pregunta)
+	if not taller:
+		cond = filtros.get("taller_asignado")
+		if isinstance(cond, list) and len(cond) >= 2:
+			taller = cond[1]
+	if taller:
+		base += f" del taller {taller}"
+	else:
+		plaza, _ = _plaza_mencionada(pregunta)
+		if not plaza:
+			cond = filtros.get("id_plaza")
+			if isinstance(cond, list) and len(cond) >= 2:
+				plaza = cond[1]
+		if plaza:
+			base += f" de la plaza {plaza}"
+	for patron, etiqueta in (
+		(r"\bayer\b", "ayer"),
+		(r"\bhoy\b", "hoy"),
+		(r"\besta\s+semana\b", "esta semana"),
+		(r"\bsemana\s+(?:pasada|anterior)\b|\bultima\s+semana\b", "la semana pasada"),
+		(r"\beste\s+mes\b|\bmes\s+en\s+curso\b", "este mes"),
+		(r"\bmes\s+(?:pasado|anterior)\b", "el mes pasado"),
+		(r"\b(?:este|el)\s+ano\b|\bano\s+en\s+curso\b", "este año"),
+	):
+		if re.search(patron, texto):
+			base += f" {etiqueta}"
+			break
+	limite = int(spec.get("limit") or 0)
+	# El listado es un top por precio: el título lo dice aunque el tope sea 50
+	# (dueño, 2026-12-01).
+	if limite > 1:
+		base += f" (Top {limite})"
+	return base
+
+
+def _fechas_de_ingreso_piezas(resultado):
+	"""Fecha de ingreso sin hora y taller legible (la app los pinta)."""
+	columnas = [str(c).lower() for c in (resultado.get("columnas") or [])]
+	filas = [list(f) for f in (resultado.get("filas") or [])]
+	if "fecha_hora_carga" in columnas:
+		i = columnas.index("fecha_hora_carga")
+		for fila in filas:
+			fila[i] = str(fila[i])[:10] if fila[i] else "—"
+	if "taller_asignado" in columnas:
+		i = columnas.index("taller_asignado")
+		for fila in filas:
+			fila[i] = _valor_legible(fila[i], "taller_asignado")
+	return {**resultado, "filas": filas}
+
+
+
 def _completar_solo_precios(spec, pregunta):
 	"""Agregado de precios (“los precios”): suma, por dimensión si la nombran."""
 	if not isinstance(spec, dict) or spec.get("out_of_scope") or spec.get("respuesta_directa"):
@@ -2468,6 +2849,16 @@ def _completar_solo_precios(spec, pregunta):
 
 def _titulo_respuesta_para(spec, pregunta):
 	"""Título que distingue “Piezas con su precio” de “Piezas más caras”."""
+	if _pide_listado_no_recolectadas(pregunta):
+		return _titulo_listado_no_recolectadas(spec)
+	if _pide_listado_ingreso(pregunta):
+		return _titulo_listado_ingreso(pregunta, spec)
+	if _pide_top_precio_de_taller(pregunta):
+		_, etiqueta = _categoria_de_taller(pregunta)
+		taller, _ = _taller_mencionado(pregunta)
+		base = f"Piezas {etiqueta.lower()} más caras del taller {taller}"
+		limite = int(spec.get("limit") or 0)
+		return f"{base} (Top {limite})" if limite > 1 else base
 	if _es_listado_mas_caras(spec):
 		if _pide_piezas_con_precio(pregunta):
 			return "Piezas con su precio"
@@ -3470,19 +3861,23 @@ def _pide_crecimiento_dimension(pregunta):
 	dos últimos bloques completos (meses, trimestres o cuatrimestres).
 	"""
 	texto = _sin_acentos(pregunta or "")
-	if not any(
-		p in texto
-		for p in (
-			"crecimiento",
-			"creci",
-			"crece",
-			"decrec",
-			"evolucion",
-			"variacion",
-			"aument",
-			"disminuy",
-			"compara",
+	if not (
+		any(
+			p in texto
+			for p in (
+				"crecimiento",
+				"creci",
+				"crece",
+				"decrec",
+				"evolucion",
+				"variacion",
+				"aument",
+				"disminuy",
+			)
 		)
+		# "compara" como palabra: "comparativa" es una tabla cruzada, no una
+		# serie de crecimiento (dueño, 2026-12-01).
+		or re.search(r"\bcompara(?:r|s|ndo)?\b", texto)
 	):
 		return False
 	if " contra " in texto or _comparacion_clasificada(pregunta):
@@ -3666,19 +4061,22 @@ def _pide_crecimiento_periodos(pregunta):
 	piezas, siniestros y pendientes en las tres granularidades.
 	"""
 	texto = _sin_acentos(pregunta or "")
-	if not any(
-		p in texto
-		for p in (
-			"crecimiento",
-			"creci",
-			"crece",
-			"decrec",
-			"evolucion",
-			"variacion",
-			"aument",
-			"disminuy",
-			"compara",
+	if not (
+		any(
+			p in texto
+			for p in (
+				"crecimiento",
+				"creci",
+				"crece",
+				"decrec",
+				"evolucion",
+				"variacion",
+				"aument",
+				"disminuy",
+			)
 		)
+		# "compara" como palabra: "comparativa" es una tabla cruzada.
+		or re.search(r"\bcompara(?:r|s|ndo)?\b", texto)
 	):
 		return False
 	habla_bloques = bool(re.search(r"\btrimestres?\b|\bcuatrimestres?\b", texto))
@@ -4587,6 +4985,9 @@ DIMENSIONES_POR_FRASE = {
 	"estado": "estadolocalidad",
 	"modelos": "modelo",
 	"modelo": "modelo",
+	"semanal": "semana",
+	"semanas": "semana",
+	"semana": "semana",
 	"siniestros": "siniestro",
 	"siniestro": "siniestro",
 	"partes": "parte_pieza",
@@ -4603,7 +5004,7 @@ RE_DIMENSION_POR = re.compile(
 	r"tipo de pieza|tipo de autoparte|tipo de refacciones|tipo de refaccion|"
 	r"refacciones|refaccion|tipo cdr|tipo carga|pais de origen|pais|"
 	r"submarcas|submarca|marcas|marca|talleres|taller|regiones|region|"
-	r"plazas|plaza|estados|estado|modelos|modelo|siniestros|siniestro|"
+	r"plazas|plaza|estados|estado|modelos|modelo|semanas|semana|siniestros|siniestro|"
 	r"partes|parte|agencias|agencia"
 	r")\b"
 )
@@ -4910,6 +5311,16 @@ def _cada_como_por(pregunta):
 	return "".join(trozos)
 
 
+def _pregunta_det(pregunta):
+	"""Copia de la pregunta que usan las detecciones (nunca la que se guarda).
+
+	Tres pasos, en este orden: expande el vocabulario de negocio
+	(`vocabulario.normalizar`), convierte "¿de qué …?" en "¿qué …?" y "cada X"
+	en "por X". El texto original se conserva en la conversación y en el chat.
+	"""
+	return _cada_como_por(_sinonimo_de_que(_vocabulario.normalizar(pregunta)))
+
+
 def _pide_filtro_danadas(pregunta):
 	if _pide_promedio(pregunta):
 		return False
@@ -5072,6 +5483,29 @@ PALABRAS_GENERICAS = {
 	"SUBMARCAS",
 	"MODELO",
 	"MODELOS",
+	# Formas verbales que coinciden con valores del catálogo de `tipo` ("Van",
+	# "Va"…): "¿cómo van las recolecciones?" no debe filtrar la submarca Van.
+	# Con "marca"/"submarca"/"modelo" explícito sí se busca (ver
+	# `_completar_valor_especifico`).
+	"VA",
+	"VAN",
+	"VAMOS",
+	"ESTA",
+	"ESTAN",
+	"ESTAMOS",
+	"SON",
+	"HAY",
+	"TIENE",
+	"TIENEN",
+	"HACE",
+	"HACEN",
+	"PINTA",
+	"AVANZA",
+	"VIENE",
+	"QUEDA",
+	"QUEDANDO",
+	"EVOLUCIONA",
+	"COMPORTA",
 }
 
 
@@ -5109,6 +5543,9 @@ NOMBRES_DIMENSION = {
 	"estado": "estadolocalidad",
 	"modelos": "modelo",
 	"modelo": "modelo",
+	"semanal": "semana",
+	"semanas": "semana",
+	"semana": "semana",
 	"siniestros": "siniestro",
 	"siniestro": "siniestro",
 	"partes": "parte_pieza",
@@ -5147,6 +5584,54 @@ def _dimensiones_para_cruce(pregunta):
 	return dimensiones[:3]
 
 
+# Frases que piden explícitamente una tabla cruzada. El dueño lo pidió el
+# 2026-12-01: "de [dimensión] y de [dimensión]" sin el "por".
+RE_FRASE_CRUCE = re.compile(
+	r"\b(?:"
+	r"tabla\s+(?:cruzada|comparativa|dinamica|de\s+(?:doble|dos)\s+entradas?"
+	r"|de\s+contingencia|de\s+dos\s+dimensiones)"
+	r"|(?:doble|dos)\s+entradas?"
+	r"|cruce|cruzar|cruza|cruzando|cruzad[oa]s?"
+	r"|matriz|pivote|pivotar|pivotea"
+	r"|contingencia"
+	r")\b"
+)
+
+
+def _dimensiones_del_cruce(pregunta):
+	"""Dimensiones del cruce, también cuando van con "de … y de …".
+
+	Primero se usan las del "por …" (lo de siempre). Si la pregunta pide una
+	tabla cruzada explícita y no trae "por", se leen las dimensiones que siguen
+	a la frase ("tabla cruzada de marca y de región" → [marca, region]).
+	"""
+	dimensiones = list(_dimensiones_para_cruce(pregunta))
+	if len(dimensiones) >= 2:
+		return dimensiones[:3]
+	texto = _sin_acentos(pregunta or "")
+	m = RE_FRASE_CRUCE.search(texto)
+	if not m:
+		return dimensiones[:3]
+	resto = texto[m.end():]
+	# Quita los filtros con valor ("de la marca Nissan", "del taller CELLINI",
+	# "con la plaza MTY") para que no cuenten como dimensión del cruce. "de la
+	# marca y de la región" no es filtro: después de "marca" viene "y".
+	resto = re.sub(
+		r"\b(?:de|del|con|para)\s+(?:la\s+|el\s+|las\s+|los\s+)?"
+		r"(?:marca|submarca|modelo|taller|plaza|estado|region|pais)\s+"
+		r"(?!(?:y|o|e|de|del|con|en|para|que)\b)[\w./\-]+",
+		" ",
+		resto,
+	)
+	# Quita el conector inicial ("de", "del", "de la"…) y corta en el período.
+	resto = re.sub(r"^\s*(?:de\s+)?(?:la\s+|el\s+|las\s+|los\s+)?", "", resto)
+	resto = re.split(r"\b(?:en|que|para|entre|durante)\b", resto)[0]
+	for dimension in _dimensiones_de_la_pregunta(resto):
+		if dimension not in dimensiones:
+			dimensiones.append(dimension)
+	return dimensiones[:3]
+
+
 def _pide_tabla_comparativa(pregunta):
 	"""Tabla cruzada: la piden explícitamente o hay varias dimensiones.
 
@@ -5160,11 +5645,13 @@ def _pide_tabla_comparativa(pregunta):
 		# "A contra B" tiene su propio camino (`_completar_comparacion`): no es
 		# un cruce de dimensiones.
 		return False
-	pide = any(
-		frase in texto
-		for frase in ("comparativ", "tabla cruzada", "doble entrada", "cruce de")
-	)
-	dimensiones = _dimensiones_para_cruce(pregunta)
+	if _pide_semanas(pregunta) or _pide_anomalias(pregunta):
+		# El cruce dimensión × semana lo arma `_completar_semanas` con las
+		# semanas en orden cronológico (dueño, 2026-11-28); las anomalías tienen
+		# su propio análisis.
+		return False
+	pide = bool(RE_FRASE_CRUCE.search(texto)) or "comparativ" in texto
+	dimensiones = _dimensiones_del_cruce(pregunta)
 	if pide:
 		return len(dimensiones) >= 2
 	if len(dimensiones) < 2:
@@ -5242,15 +5729,20 @@ MEDIDAS_CONTRA = (
 	("totales", "ingresadas", "Ingresadas"),
 	("total", "ingresadas", "Ingresadas"),
 )
+_NUM_SEMANA = (
+	r"\d{1,2}(?:er|ro|do|da|to|ta)?|primer[ao]?|segund[ao]|tercer[ao]?|cuart[ao]|quint[ao]"
+)
 RE_RELLENO_LADO = re.compile(
 	r"\b(?:las?|los|el|del|de|en|al|para|por|con|piezas?|refacciones?|recoleccion"
-	r"|efectividad|porcentaje|tasa|nivel|indice)\b",
+	r"|efectividad|porcentaje|tasa|nivel|indice|compar\w*)\b",
 	re.IGNORECASE,
 )
 RE_PERIODO_LADO = re.compile(
 	rf"\b(?:{'|'.join(MESES_ES)})(?:\s+(?:de|del)\s+(?:19|20)\d{{2}})?\b"
 	r"|\b(?:este|el)\s+(?:mes|ano)\b|\bmes\s+(?:pasado|anterior)\b"
 	r"|\b(?:19|20)\d{2}\b"
+	r"|\b(?:esta\s+semana|semana\s+(?:pasada|anterior))\b"
+	rf"|\bsemana\s+{_NUM_SEMANA}\b|\b(?:la\s+)?{_NUM_SEMANA}\s+semana\b"
 	r"|\b(?:primer|primero|primera|segundo|segunda|tercer|tercero|tercera|cuarto|cuarta"
 	r"|1er|1ro|2do|3er|3ro|4to|4ta|actual|corriente|en\s+curso)?\s*"
 	r"(?:trimestres?|cuatrimestres?)\b",
@@ -5275,12 +5767,97 @@ def _lados_contra(pregunta):
 	return izq, der
 
 
+RE_SEMANA_N = re.compile(
+	rf"\bsemana\s+({_NUM_SEMANA})\b|\b(?:la\s+)?({_NUM_SEMANA})\s+semana\b",
+	re.IGNORECASE,
+)
+
+
+def _numero_de_semana(valor):
+	"""“3”, “3ra”, “tercera” → 3. Cualquier otra cosa, None."""
+	valor = _sin_acentos(valor or "").strip()
+	if valor.isdigit():
+		return int(valor)
+	inicio = re.match(r"(\d{1,2})", valor)
+	if inicio:
+		return int(inicio.group(1))
+	for prefijo, numero in (
+		("primer", 1),
+		("segund", 2),
+		("tercer", 3),
+		("cuart", 4),
+		("quint", 5),
+	):
+		if valor.startswith(prefijo):
+			return numero
+	return None
+
+
+def _mes_anio_de_texto(texto):
+	"""(año, mes) del mes nombrado en el texto, o (None, None)."""
+	texto = _sin_acentos(texto or "")
+	m = re.search(rf"\b({'|'.join(MESES_ES)})(?:\s+(?:de|del)\s+((?:19|20)\d{{2}}))?\b", texto)
+	if not m:
+		return None, None
+	anio = int(m.group(2)) if m.group(2) else None
+	return anio, MESES_ES.index(m.group(1)) + 1
+
+
+def _semana_de_texto(texto):
+	"""(número, mes, año) de “semana 3” / “la tercera semana [de septiembre]”."""
+	m = RE_SEMANA_N.search(_sin_acentos(texto or ""))
+	if not m:
+		return None
+	numero = _numero_de_semana(m.group(1) or m.group(2))
+	if not numero:
+		return None
+	anio, mes = _mes_anio_de_texto(texto)
+	if not anio:
+		otro = re.search(r"\b((?:19|20)\d{2})\b", _sin_acentos(texto or ""))
+		anio = int(otro.group(1)) if otro else None
+	return numero, mes, anio
+
+
+def _rango_de_semana(anio, mes, numero):
+	"""Días del bloque `numero` del mes: 1-7, 8-14, 15-21, 22-28 y el resto."""
+	primero = frappe.utils.getdate(f"{anio}-{mes:02d}-01")
+	ultimo = frappe.utils.getdate(frappe.utils.get_last_day(primero))
+	desde_dia = (numero - 1) * 7 + 1
+	if numero < 1 or desde_dia > ultimo.day:
+		return None
+	hasta_dia = min(numero * 7, ultimo.day)
+	return (
+		f"{anio}-{mes:02d}-{desde_dia:02d} 00:00:00",
+		f"{anio}-{mes:02d}-{hasta_dia:02d} 23:59:59",
+	)
+
+
+def _rango_de_semana_del_texto(texto):
+	""""semana 3 [de septiembre]", "esta semana" o "la semana pasada" → rango."""
+	texto = _sin_acentos(texto or "")
+	semana = _semana_de_texto(texto)
+	if semana:
+		numero, mes, anio = semana
+		hoy = frappe.utils.getdate(frappe.utils.nowdate())
+		return _rango_de_semana(anio or hoy.year, mes or hoy.month, numero)
+	if re.search(r"\besta\s+semana\b", texto):
+		return _rango_de_periodo("esta_semana")
+	if re.search(r"\bsemana\s+(?:pasada|anterior)\b", texto):
+		return _rango_de_periodo("semana_pasada")
+	return None
+
+
 def _rango_de_lado(texto):
 	"""Rango de fechas del lado si es un período ("septiembre", "este mes", "2026")."""
 	texto = _sin_acentos(texto or "").strip()
 	bloque = _bloque_de_la_pregunta(texto)
 	if bloque:
 		return bloque
+	# Las semanas van antes que el mes: "semana 1 de septiembre" es la primera
+	# semana, no todo septiembre.
+	semana = _rango_de_semana_del_texto(texto)
+	if semana:
+		return semana
 	hoy = frappe.utils.getdate(frappe.utils.nowdate())
 	m = re.search(rf"\b({'|'.join(MESES_ES)})(?:\s+(?:de|del)\s+((?:19|20)\d{{2}}))?\b", texto)
 	if m:
@@ -5309,6 +5886,21 @@ def _etiqueta_de_rango(rango):
 	desde, hasta = rango
 	d1 = frappe.utils.getdate(desde)
 	d2 = frappe.utils.getdate(hasta)
+	# "Semana 3 de septiembre de 2026": bloque de 7 días que empieza el 1/8/15/22/29.
+	if d1.year == d2.year and d1.month == d2.month and d1.day in (1, 8, 15, 22, 29):
+		ultimo = frappe.utils.getdate(frappe.utils.get_last_day(d1))
+		if d2.day == min(d1.day + 6, ultimo.day):
+			return f"Semana {(d1.day - 1) // 7 + 1} de {MESES_ES[d1.month - 1]} de {d1.year}"
+	for clave, etiqueta in (("esta_semana", "Esta semana"), ("semana_pasada", "La semana pasada")):
+		propio = _rango_de_periodo(clave)
+		if propio and (d1, d2) == (
+			frappe.utils.getdate(propio[0]),
+			frappe.utils.getdate(propio[1]),
+		):
+			return etiqueta
+	# Cualquier otra semana completa (lunes a domingo).
+	if (d2 - d1).days == 6 and d1.weekday() == 0:
+		return f"Semana del {_fecha_legible(desde)} al {_fecha_legible(hasta)}"
 	meses = (d2.year - d1.year) * 12 + d2.month - d1.month + 1
 	completo = d1.day == 1 and d2 == frappe.utils.getdate(
 		frappe.utils.get_last_day(frappe.utils.add_months(d1, meses - 1))
@@ -5527,6 +6119,15 @@ def _etiqueta_del_lado(lado):
 	return lado[3] if lado[0] == "grupo" else lado[2]
 
 
+def _lado_en_frase(etiqueta):
+	"""“La semana pasada” → “la semana pasada” cuando va dentro de una frase."""
+	texto = str(etiqueta)
+	for articulo in ("La ", "Las ", "El ", "Los "):
+		if texto.startswith(articulo):
+			return articulo.lower() + texto[len(articulo):]
+	return texto
+
+
 def _comparacion_clasificada(pregunta):
 	"""Los dos lados ya clasificados, o None si "contra" no compara dos cosas."""
 	lados = _lados_contra(pregunta)
@@ -5536,7 +6137,27 @@ def _comparacion_clasificada(pregunta):
 	der = _lado_comparado(lados[1])
 	if not izq or not der:
 		return None
+	if izq[0] == der[0] == "periodo":
+		izq, der = _heredar_mes_de_semana(lados[0], izq, lados[1], der)
 	return izq, der
+
+
+def _heredar_mes_de_semana(texto_a, clas_a, texto_b, clas_b):
+	"""“semana 1 contra semana 2 de septiembre”: el mes del segundo lado aplica al primero."""
+	anio, mes = _mes_anio_de_texto(texto_b)
+	if not mes:
+		anio, mes = _mes_anio_de_texto(texto_a)
+	if not mes:
+		return clas_a, clas_b
+	salida = []
+	for texto, clas in ((texto_a, clas_a), (texto_b, clas_b)):
+		semana = _semana_de_texto(texto)
+		if semana and semana[1] is None:
+			rango = _rango_de_semana(semana[2] or anio or frappe.utils.getdate(frappe.utils.nowdate()).year, mes, semana[0])
+			if rango:
+				clas = ("periodo", rango, _etiqueta_de_rango(rango))
+		salida.append(clas)
+	return salida[0], salida[1]
 
 
 def _medida_de_la_pregunta(pregunta):
@@ -5644,6 +6265,1407 @@ def _completar_comparacion(spec, pregunta):
 	return spec
 
 
+# --- Semanas (2026-11-28) ------------------------------------------------
+# El dueño pidió comparar semanas (efectividad, siniestros, etc.) y también por
+# dimensión, con el mes actual por defecto. La semana es el bloque de días
+# 1-7, 8-14, 15-21, 22-28 y el resto del mes (`semana` es un campo virtual).
+
+
+def _pide_semanas(pregunta):
+	"""True si la pregunta pide un desglose/serie por semana.
+
+	"Esta semana", "la semana pasada" y "la semana 3 de septiembre" son UN
+	período: esos se resuelven aparte (`_pide_semana_simple`). El desglose es
+	"por semana", "semanas de…", "semana a semana", "semanal".
+	"""
+	texto = _sin_acentos(pregunta or "")
+	if not re.search(r"\bsemanas?\b|\bsemanal\b", texto):
+		return False
+	if "semana a semana" in texto or re.search(r"\bsemanales?\b", texto):
+		return True
+	resto = RE_SEMANA_N.sub(" ", texto)
+	# "Esta semana" y "la semana pasada/actual" son un período; "la semana con
+	# más siniestros" es un ranking semanal y se queda.
+	resto = re.sub(r"\besta\s+semana\b", " ", resto)
+	resto = re.sub(
+		r"\b(?:la|de la|en la|durante la)\s+semana\s+"
+		r"(?:pasada|anterior|actual|en curso)\b",
+		" ",
+		resto,
+	)
+	return bool(re.search(r"\bsemanas?\b|\bsemanal\b", resto))
+
+
+def _pide_semana_simple(pregunta):
+	"""Una sola semana concreta ("esta semana", "semana 3 de septiembre")."""
+	if _pide_semanas(pregunta) or _comparacion_clasificada(pregunta):
+		return False
+	return bool(_rango_de_semana_del_texto(_sin_acentos(pregunta or "")))
+
+
+def _mide_efectividad_semanal(texto):
+	return any(
+		p in texto
+		for p in (
+			"efectividad",
+			"rendimiento",
+			"porcentaje",
+			"tasa de",
+			"nivel de",
+			"indice",
+			"cumplimiento",
+			"avance de",
+			"objetivo",
+			"meta de",
+			"recoleccion",
+		)
+	)
+
+
+def _medida_semanal(pregunta):
+	"""Medida de la tabla por semana: efectividad, siniestros, pendientes o piezas."""
+	texto = _sin_acentos(pregunta or "")
+	if _mide_efectividad_semanal(texto):
+		return "efectividad"
+	if re.search(r"\bsiniestro", texto):
+		return "siniestros"
+	if "pendiente" in texto:
+		return "pendientes"
+	if re.search(r"\bvolumen\b", texto):
+		return "piezas"
+	if re.search(r"\bpiezas?\b|\bingresad", texto):
+		return "piezas"
+	# "Compara las semanas": comparación de efectividad, como el resto de la app.
+	if re.search(r"\bcompar", texto):
+		return "efectividad"
+	return "piezas"
+
+
+def _pide_variacion_semanal(pregunta):
+	return bool(
+		re.search(
+			r"\b(?:crec|crecid|crece|decrec|evolucion|variacion|compar)",
+			_sin_acentos(pregunta or ""),
+		)
+	)
+
+
+def _pide_top_semanal(pregunta):
+	"""“Qué semana tuvo más siniestros”: un ranking de semanas, no una serie."""
+	texto = _sin_acentos(pregunta or "")
+	if _pide_variacion_semanal(pregunta) and not re.search(r"\b(?:mayor|menor)\b", texto):
+		return False
+	return bool(re.search(r"\b(?:mas|menos|mayor|menor|mejor|peor)\b", texto))
+
+
+def _periodo_de_semanas(pregunta):
+	"""Período de la serie semanal: el que nombre la pregunta o el mes en curso."""
+	texto = _sin_acentos(pregunta or "")
+	bloque = _bloque_de_la_pregunta(texto)
+	if bloque:
+		return bloque
+	if _pide_anio_en_curso(pregunta):
+		return _periodo_anio_actual()
+	anio, mes = _mes_anio_de_texto(texto)
+	if mes:
+		anio = anio or frappe.utils.getdate(frappe.utils.nowdate()).year
+		primero = frappe.utils.getdate(f"{anio}-{mes:02d}-01")
+		return (
+			f"{_dia(primero)} 00:00:00",
+			f"{_dia(frappe.utils.get_last_day(primero))} 23:59:59",
+		)
+	if re.search(r"\bmes\s+(?:pasado|anterior)\b", texto):
+		return _rango_de_periodo("mes_pasado")
+	if re.search(r"\b(?:este|el)\s+mes\b", texto):
+		return _rango_de_periodo("este_mes")
+	m = re.search(r"\b((?:19|20)\d{2})\b", texto)
+	if m:
+		anio = m.group(1)
+		return f"{anio}-01-01 00:00:00", f"{anio}-12-31 23:59:59"
+	return _periodo_mes_actual()
+
+
+def _aggs_semanales(medida, desde, hasta):
+	"""Agregaciones de una medida semanal (sin período: va en el WHERE global)."""
+	if medida == "efectividad":
+		return _aggs_efectividad(desde, hasta)
+	if medida == "siniestros":
+		# count_distinct no acepta filtro por agregación (COUNT(DISTINCT CASE…)
+		# no es SQL válido).
+		return [{"func": "count_distinct", "field": "siniestro", "alias": "siniestros"}]
+	if medida == "pendientes":
+		return [
+			{
+				"func": "count",
+				"field": "*",
+				"alias": "pendientes",
+				"filtros": {
+					"id_estatus": ["is", "empty"],
+					"fecha_hora_recoleccion": ["is", "empty"],
+				},
+			}
+		]
+	return [{"func": "count", "field": "*", "alias": "piezas"}]
+
+
+def _completar_semanas(spec, pregunta):
+	"""Armado de la tabla por semana (dueño, 2026-11-28).
+
+	Una fila por semana (bloque de días del mes) —o una fila por dimensión y
+	semana, que luego se cruza— con la medida de la pregunta: efectividad
+	(Ingresadas/Recolectadas/Efectividad/Objetivo), siniestros, pendientes o
+	piezas. Sin período se usa el mes en curso. Las preguntas de un solo período
+	("la semana pasada", "la semana 3 de septiembre") no entran aquí.
+	"""
+	if not isinstance(spec, dict) or spec.get("out_of_scope") or spec.get("respuesta_directa"):
+		return spec
+	if not _pide_semanas(pregunta):
+		return spec
+	if _comparacion_clasificada(pregunta) or spec.get("doctype") not in (None, "Pieza"):
+		return spec
+	if _pide_anomalias(pregunta) or _tiene_formato_propio(pregunta):
+		return spec
+	texto = _sin_acentos(pregunta or "")
+	# "Qué semana tuvo más siniestros" es un ranking de semanas: se consulta el
+	# desglose (el total suelto no permite contestarlo) y se ordena por la medida.
+	es_top = bool(_es_top_recoleccion(pregunta) or _pide_top_semanal(pregunta))
+	asc = any(x in texto for x in ("menos", "menor", "peor", "baja"))
+	desde, hasta = _periodo_de_semanas(pregunta)
+	filtros = dict(spec.get("filters") or {})
+	for campo in ("fecha_hora_carga", "fecha_hora_recoleccion", "recolectable", "id_estatus"):
+		filtros.pop(campo, None)
+	spec["filters"] = filtros
+	spec["fields"] = []
+	spec.pop("render_chart", None)
+	medida = _medida_semanal(pregunta)
+	dimensiones = [d for d in _dimensiones_tras_por(pregunta) if d != "semana"]
+	dimension = dimensiones[0] if dimensiones and not es_top else None
+	spec["group_by"] = ([dimension] if dimension else []) + ["semana"]
+	if es_top:
+		tope = _top_de_la_pregunta(pregunta) or _numero_por_singular_o_plural(pregunta)
+		if not tope and re.search(r"\bsemanas\b", texto):
+			# "¿Qué semanas tuvieron más…?" es plural: la lista, no una fila.
+			tope = 10
+		spec["limit"] = tope or 1
+	else:
+		spec["limit"] = 500
+		spec["order_by"] = [{"field": "semana", "dir": "asc"}]
+		if dimension:
+			spec["order_by"].append({"field": dimension, "dir": "asc"})
+	if medida == "efectividad":
+		# La fórmula de la efectividad lleva su período dentro de cada agregación
+		# (la unión mezcla las dos bases de fecha): nada de fecha global.
+		spec["aggregations"] = _aggs_efectividad(desde, hasta)
+		_aplicar_minimo_ingresadas(spec, pregunta)
+		if es_top:
+			spec["order_by"] = [{"field": "recolectadas", "dir": "asc" if asc else "desc"}]
+		return spec
+	# En los conteos el período va GLOBAL: dentro del CASE, el GROUP BY recorrería
+	# toda la tabla y devolvería semanas de otros meses en cero.
+	filtros["fecha_hora_carga"] = ["between", desde, hasta]
+	filtros["recolectable"] = ["=", 1]
+	spec["filters"] = filtros
+	spec.pop("min_ingresadas", None)
+	spec["aggregations"] = _aggs_semanales(medida, desde, hasta)
+	if es_top:
+		spec["order_by"] = [{"field": medida, "dir": "asc" if asc else "desc"}]
+	return spec
+
+
+def _es_semanal(spec, pregunta):
+	"""True para la serie/cruce/ranking semanal que arma `_completar_semanas`."""
+	if not isinstance(spec, dict) or not _pide_semanas(pregunta):
+		return False
+	if "semana" not in [str(g).lower() for g in spec.get("group_by") or []]:
+		return False
+	if _comparacion_clasificada(pregunta) or _pide_anomalias(pregunta):
+		return False
+	alias = {str(a.get("alias") or "").lower() for a in spec.get("aggregations") or []}
+	return _es_spec_efectividad(spec) or alias in (
+		{"piezas"},
+		{"ingresadas"},
+		{"siniestros"},
+		{"pendientes"},
+	)
+
+
+RE_CLAVE_SEMANA = re.compile(r"^(\d{4})-(\d{2})-S(\d{1,2})$")
+
+
+def _etiqueta_semana(clave, con_mes=False):
+	"""“2026-09-S3” → “Semana 3 (15–21 sep)”."""
+	m = RE_CLAVE_SEMANA.match(str(clave or ""))
+	if not m:
+		return clave
+	anio, mes, numero = int(m.group(1)), int(m.group(2)), int(m.group(3))
+	primero = frappe.utils.getdate(f"{anio}-{mes:02d}-01")
+	ultimo = frappe.utils.getdate(frappe.utils.get_last_day(primero))
+	d1 = min((numero - 1) * 7 + 1, ultimo.day)
+	d2 = min(numero * 7, ultimo.day)
+	mes_corto = MESES_ES[mes - 1][:3]
+	if con_mes:
+		return f"Semana {numero} de {mes_corto} ({d1}–{d2})"
+	return f"Semana {numero} ({d1}–{d2} {mes_corto})"
+
+
+def _semanas_legibles(spec, resultado):
+	"""Rota las claves de semana (“2026-09-S3”) a su etiqueta legible."""
+	columnas = [str(c).lower() for c in (resultado.get("columnas") or [])]
+	if "semana" not in columnas or not resultado.get("filas"):
+		return resultado
+	i = columnas.index("semana")
+	# El mes se muestra solo si el período cruza más de un mes (la serie de
+	# efectividad trae filas de rezagadas de meses anteriores que luego el piso
+	# descarta; el rango del spec es la fuente correcta).
+	rango = _rango_del_spec(spec)
+	con_mes = None
+	if rango:
+		try:
+			d1 = frappe.utils.getdate(rango[0])
+			d2 = frappe.utils.getdate(rango[1])
+			con_mes = (d1.year, d1.month) != (d2.year, d2.month)
+		except Exception:
+			con_mes = None
+	if con_mes is None:
+		claves = {str(f[i]) for f in resultado["filas"] if f[i]}
+		con_mes = len({c[:7] for c in claves}) > 1
+	filas = []
+	for fila in resultado["filas"]:
+		nueva = list(fila)
+		if nueva[i]:
+			nueva[i] = _etiqueta_semana(nueva[i], con_mes)
+		filas.append(nueva)
+	return {**resultado, "filas": filas}
+
+
+def _es_semana_actual(etiqueta):
+	"""True si la etiqueta es la semana en curso y todavía no termina."""
+	hoy = frappe.utils.getdate(frappe.utils.nowdate())
+	numero = (hoy.day - 1) // 7 + 1
+	fin = frappe.utils.getdate(frappe.utils.get_last_day(hoy))
+	fin_dia = min(numero * 7, fin.day)
+	if hoy.day >= fin_dia:
+		return False
+	clave = f"{hoy:%Y-%m}-S{numero}"
+	return str(etiqueta) in (
+		_etiqueta_semana(clave, False),
+		_etiqueta_semana(clave, True),
+	)
+
+
+def _serie_semanal(resultado):
+	"""Serie semanal de una medida con la variación contra la semana anterior."""
+	columnas = [str(c) for c in (resultado.get("columnas") or [])]
+	if "semana" not in [c.lower() for c in columnas] or len(columnas) < 2:
+		return resultado
+	filas = [list(f) for f in resultado.get("filas") or []]
+	# La semana en curso, si no ha terminado, no es una caída.
+	if filas and _es_semana_actual(filas[-1][0]):
+		filas = filas[:-1]
+	salida, previo = [], None
+	for fila in filas:
+		valor = fila[-1] or 0
+		salida.append(fila + [_variacion_pct(valor, previo)])
+		previo = valor
+	return {
+		**resultado,
+		"columnas": [columnas[0], columnas[-1], "variacion"],
+		"filas": salida,
+	}
+
+
+def _tabla_semanal_por_dimension(spec, resultado, pregunta):
+	"""Cruza dimensión × semana: una fila por dimensión, una columna por semana.
+
+	Devuelve (columnas, filas, dimensiones_omitidas, tope) o None. En la
+	efectividad cada celda es el porcentaje de esa semana (o "—" si no llega al
+	piso de ingresadas); en conteos, la medida. Se muestran las dimensiones con
+	más volumen.
+	"""
+	columnas = [str(c).lower() for c in (resultado.get("columnas") or [])]
+	dims = [str(g).lower() for g in spec.get("group_by") or []]
+	if "semana" not in columnas or not dims or dims[0] == "semana":
+		return None
+	dim = dims[0]
+	if dim not in columnas or not resultado.get("filas"):
+		return None
+	i_dim, i_sem = columnas.index(dim), columnas.index("semana")
+	efectividad = _es_spec_efectividad(spec)
+	piso = int(spec.get("min_ingresadas") or 0)
+	i_total = columnas.index("total") if "total" in columnas else None
+	i_rec = columnas.index("recolectadas") if "recolectadas" in columnas else None
+	i_inc = (
+		columnas.index("recolectadas_inconsistentes")
+		if "recolectadas_inconsistentes" in columnas
+		else None
+	)
+	valores, semanas, totales = {}, [], {}
+	for fila in resultado["filas"]:
+		clave_dim = _valor_legible(fila[i_dim], dim)
+		semana = fila[i_sem]
+		if efectividad:
+			total = (fila[i_total] if i_total is not None else 0) or 0
+			rec = (fila[i_rec] or 0) + (fila[i_inc] or 0)
+			valor = (
+				f"{round(rec / total * 100, 1):.1f}%" if total and total >= piso else "—"
+			)
+			# Las filas de la pata de rezagadas caen en semanas de meses
+			# anteriores con total 0: no son columnas de la tabla.
+			if valor != "—" and semana not in semanas:
+				semanas.append(semana)
+			totales[clave_dim] = totales.get(clave_dim, 0) + total
+		else:
+			if semana not in semanas:
+				semanas.append(semana)
+			valor = fila[-1]
+			if valor is None:
+				valor = "—"
+			totales[clave_dim] = totales.get(clave_dim, 0) + (fila[-1] or 0)
+		valores.setdefault(clave_dim, {})[semana] = valor
+	tope = _top_de_la_pregunta(pregunta) or 10
+	ordenadas = sorted(valores, key=lambda d: totales.get(d, 0), reverse=True)
+	if efectividad:
+		# Sin ingresadas no hay efectividad que medir (filas de la pata de
+		# rezagadas de otros meses).
+		ordenadas = [d for d in ordenadas if totales.get(d, 0)]
+	mostradas = ordenadas[:tope]
+	if not mostradas:
+		return None
+	etiqueta = ETIQUETAS_DIMENSION.get(dim, dim.replace("_", " ").title())
+	filas = [[d] + [valores[d].get(s, "—") for s in semanas] for d in mostradas]
+	return [etiqueta] + semanas, filas, len(ordenadas) - len(mostradas), tope
+
+
+def _titulo_semanal(spec, pregunta):
+	"""Título de una serie o ranking semanal."""
+	if not (_es_top_recoleccion(pregunta) or _pide_top_semanal(pregunta)):
+		return _titulo_respuesta(spec)
+	texto = _sin_acentos(pregunta or "")
+	asc = any(x in texto for x in ("menos", "menor", "peor", "baja"))
+	plural = int(spec.get("limit") or 0) > 1
+	if _es_spec_efectividad(spec):
+		return (
+			f"Semana{'s' if plural else ''} con "
+			f"{'menor' if asc else 'mayor'} efectividad"
+		)
+	medida = _medida_semanal(pregunta)
+	etiqueta = {
+		"siniestros": "siniestros",
+		"pendientes": "pendientes",
+		"piezas": "piezas",
+	}.get(medida, medida)
+	return f"Semana{'s' if plural else ''} con {'menos' if asc else 'más'} {etiqueta}"
+
+
+def _tiene_formato_propio(pregunta):
+	"""True para las familias que ya tienen su tabla/forma de respuesta."""
+	for familia in (
+		_pide_resumen,
+		_pide_ficha_taller,
+		_pide_mapa_efectividad,
+		_pide_promedio,
+		_pide_piezas_con_precio,
+		_pide_solo_precios,
+		_pide_prioridad_pendientes,
+		_pide_no_recuperadas,
+		_pide_no_localizadas,
+		_pide_siniestros_pendientes,
+		_pide_recolectadas,
+		_pide_recoleccion_por_bloque,
+		_pide_preferencia_region,
+		_pide_mezcla_volumen_efectividad,
+		_pide_porcentaje_de_categorias,
+		_es_listado,
+		_pide_lista_explicita,
+	):
+		if familia(pregunta):
+			return True
+	return False
+
+
+# --- Piezas por estatus y taller (2026-11-29) ---------------------------
+_ESTATUS_MEMO = {}
+# Alias inequívocos de un estatus; se aceptan sin la palabra "estatus" cuando la
+# pregunta es un listado y nombra un taller ("lista las piezas no localizadas
+# del taller X"). "no recolectadas"/"recolectadas" (femenino) NO entran: son
+# medidas del asistente, no el estatus.
+ALIAS_ESTATUS_LISTADO = (
+	("pieza no localizada", "206"),
+	("no localizada", "206"),
+	("no localizadas", "206"),
+	("perdida total", "202"),
+	("vehiculo en reparacion", "201"),
+	("pago de danos", "203"),
+	("incidencia", "204"),
+	("recolectado", "100"),
+	("no recolectado", "200"),
+)
+ALIAS_ESTATUS = (
+	("pieza no localizada", "206"),
+	("no localizada", "206"),
+	("no localizadas", "206"),
+	("no recolectado", "200"),
+	("no recolectada", "200"),
+	("no recolectadas", "200"),
+	("perdida total", "202"),
+	("vehiculo en reparacion", "201"),
+	("pago de danos", "203"),
+	("recolectado", "100"),
+	("recolectada", "100"),
+	("incidencia", "204"),
+)
+
+
+def _estatus_catalogo():
+	"""[(id, nombre)] del catálogo Estatus, los nombres más largos primero."""
+	if _ESTATUS_MEMO.get("valor"):
+		return _ESTATUS_MEMO["valor"]
+	filas = frappe.get_all("Estatus", fields=["name", "nombre"], order_by="name")
+	catalogo = [
+		(str(f.get("name")), str(f.get("nombre") or f.get("name")))
+		for f in filas
+		if f.get("name")
+	]
+	catalogo.sort(key=lambda par: len(_sin_acentos(par[1])), reverse=True)
+	_ESTATUS_MEMO["valor"] = catalogo
+	return catalogo
+
+
+def _estatus_mencionado(pregunta):
+	"""Estatus nombrado (“estatus Pieza no localizada”, “estatus 206”), o None.
+
+	Requiere la palabra "estatus"/"status": sin ella, "no recolectadas" u otras
+	expresiones son medidas del asistente, no el estatus del catálogo.
+	"""
+	texto = _sin_acentos(pregunta or "")
+	if not re.search(r"\b(?:estatus|status)\b", texto):
+		return None
+	if re.search(r"\b(?:estatus|status)\b[^.]{0,20}\bpendientes?\b", texto):
+		# En Pieza el pendiente es no tener estatus (300 es de Recolección).
+		return {"condicion": ["is", "empty"], "etiqueta": "Pendiente"}
+	m = re.search(
+		r"\b(?:estatus|status)\b[\"'“”]?\s*"
+		r"(?:=|:|#|n[uú]m(?:ero)?|no\.?)?\s*[\"'“”]?\s*(\d{3})\b",
+		texto,
+	)
+	if m:
+		for estatus_id, nombre in _estatus_catalogo():
+			if estatus_id == m.group(1):
+				return {"condicion": ["=", estatus_id], "etiqueta": nombre}
+	for estatus_id, nombre in _estatus_catalogo():
+		plano = _sin_acentos(nombre)
+		if len(plano) >= 3 and _contiene_frase(texto, plano):
+			return {"condicion": ["=", estatus_id], "etiqueta": nombre}
+	for alias, estatus_id in ALIAS_ESTATUS:
+		if _contiene_frase(texto, alias):
+			nombre = next(
+				(n for i, n in _estatus_catalogo() if i == estatus_id), estatus_id
+			)
+			return {"condicion": ["=", estatus_id], "etiqueta": nombre}
+	return None
+
+
+def _estatus_por_alias(texto, alias):
+	for frase, estatus_id in alias:
+		if _contiene_frase(texto, frase):
+			nombre = next(
+				(n for i, n in _estatus_catalogo() if i == estatus_id), estatus_id
+			)
+			return {"condicion": ["=", estatus_id], "etiqueta": nombre}
+	return None
+
+
+def _estatus_de_la_pregunta(pregunta):
+	"""Estatus con la palabra "estatus" o, en un listado con taller, por alias."""
+	estatus = _estatus_mencionado(pregunta)
+	if estatus:
+		return estatus
+	texto = _sin_acentos(pregunta or "")
+	if not re.search(
+		r"\b(?:lista|listar|listado|enumera|dame|dime|muestra|muestrame|ensename|detalle)\b",
+		texto,
+	):
+		return None
+	if _dimension_por_frase(pregunta):
+		# "lista las piezas no localizadas por taller" es el conteo por taller.
+		return None
+	if re.search(r"\bcuant|\bnumero\b|\btotal\b", texto):
+		return None
+	return _estatus_por_alias(texto, ALIAS_ESTATUS_LISTADO)
+
+
+def _taller_de_piezas(pregunta):
+	"""Taller cuando la pregunta pide las piezas de un taller concreto, o None.
+
+	Cubre el listado ("lista las piezas del taller X") y el conteo ("¿cuántas
+	piezas del taller X?"). El estatus tiene su propia familia; los listados de
+	precio, promedios, efectividad, resumen y pendientes conservan su camino.
+	"""
+	texto = _sin_acentos(pregunta or "")
+	taller, _ = _taller_mencionado(pregunta)
+	if not taller:
+		return None
+	if not re.search(
+		r"\b(?:lista|listar|listado|enumera|dame|dime|muestra|muestrame|ensename|detalle|cuant)",
+		texto,
+	):
+		return None
+	if not re.search(r"\bpiezas?\b|\brefacciones?\b|\bautopartes?\b|\bpartes?\b", texto):
+		return None
+	if _estatus_de_la_pregunta(pregunta):
+		return None
+	if _dimension_por_frase(pregunta):
+		return None
+	if "pendiente" in texto:
+		return None
+	if (
+		_pide_promedio(pregunta)
+		or _pide_efectividad(pregunta)
+		or _pide_resumen(pregunta)
+		or _pide_ficha_taller(pregunta)
+		or _pide_solo_precios(pregunta)
+		or _pide_piezas_con_precio(pregunta)
+		or _pide_piezas_caras(pregunta)
+		or _pide_recolectadas(pregunta)
+		or _pide_volumen(pregunta)
+		or _pide_piezas_de_siniestro(pregunta)
+		or _pide_filtro_danadas(pregunta)
+		or _comparacion_clasificada(pregunta)
+	):
+		return None
+	return taller
+
+
+def _pide_conteo_piezas_taller(pregunta):
+	"""“¿cuántas piezas del taller X?”: conteo, no listado."""
+	taller = _taller_de_piezas(pregunta)
+	if not taller:
+		return False
+	texto = _sin_acentos(pregunta or "")
+	if re.search(r"\b(?:lista|listar|listado|enumera|detalle)\b", texto):
+		return False
+	return bool(re.search(r"\bcuant|\bnumero\b|\btotal\b", texto))
+
+
+def _pide_piezas_de_taller(pregunta):
+	"""“Lista las piezas del taller X”: listado de las piezas del taller."""
+	return bool(_taller_de_piezas(pregunta)) and not _pide_conteo_piezas_taller(pregunta)
+
+
+def _pide_piezas_por_estatus(pregunta):
+	"""True para “piezas con estatus X [del taller Y]”."""
+	if not _estatus_de_la_pregunta(pregunta):
+		return False
+	if _pide_piezas_de_siniestro(pregunta):
+		# "estatus de las piezas del siniestro X" es el listado del siniestro.
+		return False
+	if _pide_promedio(pregunta) or _comparacion_clasificada(pregunta):
+		return False
+	texto = _sin_acentos(pregunta or "")
+	if not re.search(
+		r"\bpiezas?\b|\brefacciones?\b|\bautopartes?\b|\bpartes?\b"
+		r"|\blista|\bdam[eé]|\bdime|\bmuestra|\bens[eé][nñ]ame|\bdetalle\b",
+		texto,
+	):
+		return False
+	if (
+		re.search(r"\b(?:taller|cdr)\b", texto)
+		and not _taller_mencionado(pregunta)[0]
+		and _dimension_por_frase(pregunta) != "taller_asignado"
+	):
+		# Nombró un taller que no está en el catálogo: no se lista "sin filtro".
+		# "por taller" es una agrupación válida (2026-12-01), no un taller concreto.
+		return False
+	return True
+
+
+def _pide_conteo_piezas_estatus(pregunta):
+	if not _pide_piezas_por_estatus(pregunta):
+		return False
+	texto = _sin_acentos(pregunta or "")
+	if re.search(r"\b(?:lista|listar|dame|dime|muestra|muestrame|ensename|detalle)\b", texto):
+		return False
+	return bool(re.search(r"\bcuant|\bnumero\b|\btotal\b", texto))
+
+
+def _completar_piezas_por_estatus(spec, pregunta):
+	"""Listado (o conteo) de las piezas de un estatus y, si viene, de un taller."""
+	if not isinstance(spec, dict) or spec.get("out_of_scope") or spec.get("respuesta_directa"):
+		return spec
+	hay_estatus = bool(_pide_piezas_por_estatus(pregunta))
+	if not (hay_estatus or _pide_piezas_de_taller(pregunta) or _pide_conteo_piezas_taller(pregunta)):
+		return spec
+	if spec.get("doctype") not in (None, "Pieza"):
+		return spec
+	estatus = _estatus_de_la_pregunta(pregunta) if hay_estatus else None
+	taller, _ = _taller_mencionado(pregunta)
+	filtros = dict(spec.get("filters") or {})
+	for campo in (
+		"fecha_hora_carga",
+		"fecha_hora_recoleccion",
+		"recolectable",
+		"id_estatus",
+		"taller_asignado",
+	):
+		filtros.pop(campo, None)
+	if estatus:
+		filtros["id_estatus"] = estatus["condicion"]
+	if taller:
+		filtros["taller_asignado"] = ["=", taller]
+	# Período: si la pregunta lo trae, se toma del spec; si no, lo pone
+	# `_aplicar_periodo` (el selector, por defecto el mes en curso).
+	if (
+		_trae_periodo(pregunta)
+		or _trae_rango_de_fechas(pregunta)
+		or _bloque_de_la_pregunta(pregunta)
+	):
+		rango = _rango_del_spec(spec) or _rango_de_comparacion(pregunta)
+		if rango:
+			filtros["fecha_hora_carga"] = ["between", rango[0], rango[1]]
+	spec["filters"] = filtros
+	spec["fields"] = []
+	spec["aggregations"] = []
+	spec["group_by"] = []
+	spec["order_by"] = []
+	spec.pop("render_chart", None)
+	spec.pop("min_ingresadas", None)
+	dimensiones = _dimensiones_tras_por(pregunta)[:2]
+	if dimensiones:
+		# "piezas con estatus 206 por taller/marca/región…": desglose por la
+		# dimensión que pida la pregunta (dueño, 2026-12-01), no un listado de 100
+		# piezas ni un solo total.
+		spec["group_by"] = dimensiones
+		spec["aggregations"] = [{"func": "count", "field": "*", "alias": "piezas"}]
+		spec["order_by"] = [{"field": "piezas", "dir": "desc"}]
+		spec["limit"] = _top_de_la_pregunta(pregunta) or 50
+	elif _pide_conteo_piezas_estatus(pregunta) or _pide_conteo_piezas_taller(pregunta):
+		spec["aggregations"] = [{"func": "count", "field": "*", "alias": "piezas"}]
+		spec["limit"] = 1
+	else:
+		spec["fields"] = [
+			"siniestro",
+			"piezades",
+			"parte_pieza",
+			"id_estatus",
+			"fecha_hora_recoleccion",
+			"taller_asignado",
+		]
+		spec["order_by"] = [
+			{"field": "siniestro", "dir": "asc"},
+			{"field": "piezades", "dir": "asc"},
+		]
+		spec["limit"] = 100
+	return spec
+
+
+def _es_piezas_por_estatus(spec, pregunta):
+	if not isinstance(spec, dict):
+		return False
+	por_estatus = _pide_piezas_por_estatus(pregunta)
+	por_taller = _pide_piezas_de_taller(pregunta) or _pide_conteo_piezas_taller(pregunta)
+	if not (por_estatus or por_taller):
+		return False
+	filtros = spec.get("filters") or {}
+	if not isinstance(filtros, dict):
+		return False
+	return "id_estatus" in filtros if por_estatus else "taller_asignado" in filtros
+
+
+# --- Top por precio de una categoría en un taller (2026-12-01) -----------
+# El dueño lo pidió así: "cuando te pida piezas ingresadas o recolectadas o
+# pendientes o no recolectadas o rezagadas o inconsistentes, de algún taller,
+# dame un top 10 y que sea por precio". El orden de las raíces importa: "no
+# recolectadas" contiene "recolectad" y debe ganar.
+CATEGORIAS_DE_TALLER_POR_PRECIO = (
+	("no recolectad", "no_recolectadas", "No recolectadas"),
+	("no entregad", "no_recolectadas", "No recolectadas"),
+	("no recuperad", "no_recolectadas", "No recolectadas"),
+	("rezagad", "rezagadas", "Rezagadas"),
+	("inconsistent", "inconsistentes", "Inconsistentes"),
+	# La forma mal escrita del dueño ("incosistentes") también se reconoce.
+	("incosistent", "inconsistentes", "Inconsistentes"),
+	("pendiente", "pendientes", "Pendientes"),
+	("recolectad", "recolectadas", "Recolectadas"),
+	("ingresad", "ingresadas", "Ingresadas"),
+)
+ESTATUS_NO_RECOLECTADAS = ["200", "201", "202", "203", "204", "205", "206"]
+
+
+def _categoria_de_taller(pregunta):
+	"""Categoría de piezas que nombra la pregunta, o (None, None)."""
+	texto = _sin_acentos(pregunta or "")
+	for raiz, clave, etiqueta in CATEGORIAS_DE_TALLER_POR_PRECIO:
+		if re.search(rf"\b{raiz}", texto):
+			return clave, etiqueta
+	return None, None
+
+
+def _pide_top_precio_de_taller(pregunta):
+	"""True para "top 10 de piezas <categoría> del taller X", por precio.
+
+	Un conteo explícito ("¿cuántas piezas pendientes del taller X?") sigue
+	siendo un conteo, y una agrupación ("por tipo de pieza") conserva su tabla.
+	"""
+	texto = _sin_acentos(pregunta or "")
+	categoria, _ = _categoria_de_taller(pregunta)
+	if not categoria or not _taller_mencionado(pregunta)[0]:
+		return False
+	if re.search(r"\b(?:cuant|numero\b|total\b|porcentaje|por ciento|proporcion)", texto):
+		return False
+	if re.search(r"cuanto valen|valor total|\bsuma\b|\bmonto\b", texto):
+		return False
+	if _dimension_por_frase(pregunta):
+		return False
+	if (
+		_pide_promedio(pregunta)
+		or _pide_efectividad(pregunta)
+		or _pide_resumen(pregunta)
+		or _pide_ficha_taller(pregunta)
+		or _pide_solo_precios(pregunta)
+		or _pide_volumen(pregunta)
+		or _pide_prioridad_pendientes(pregunta)
+		or _pide_piezas_de_siniestro(pregunta)
+		or _pide_piezas_por_estatus(pregunta)
+		or _comparacion_clasificada(pregunta)
+		or bool(_pide_porcentaje_de_categorias(pregunta))
+		or bool(_pide_porcentaje_por_dimension(pregunta))
+		or _pide_mapa_efectividad(pregunta)
+		or bool(_pide_mezcla_volumen_efectividad(pregunta))
+		or _pide_anomalias(pregunta)
+	):
+		return False
+	return True
+
+
+def _tope_del_top_precio(pregunta):
+	"""N del top: el explícito, 1 en singular y 10 por defecto."""
+	tope = _top_de_la_pregunta(pregunta) or _numero_por_singular_o_plural(pregunta)
+	if tope is not None:
+		return tope
+	texto = _sin_acentos(pregunta or "")
+	return 1 if re.search(r"\b(?:la|una)\s+pieza\b", texto) else 10
+
+
+def _filtros_de_categoria_de_taller(categoria, taller, desde, hasta):
+	"""Condiciones de cada categoría sobre una pieza de un taller."""
+	filtros = {
+		"taller_asignado": ["=", taller],
+		"recolectable": ["=", 1],
+		"fecha_hora_carga": ["between", desde, hasta],
+	}
+	if categoria == "recolectadas":
+		# A1 "recolectadas en periodo": la recolección cae en el período y no es
+		# anterior a la carga. Rezagadas e inconsistentes se piden aparte.
+		filtros["id_estatus"] = ["=", "100"]
+		filtros["fecha_hora_recoleccion"] = [
+			["between", desde, hasta],
+			[">=", {"campo": "fecha_hora_carga"}],
+		]
+	elif categoria == "rezagadas":
+		filtros["id_estatus"] = ["=", "100"]
+		filtros["fecha_hora_carga"] = ["<", desde]
+		filtros["fecha_hora_recoleccion"] = ["between", desde, hasta]
+	elif categoria == "inconsistentes":
+		filtros["id_estatus"] = ["=", "100"]
+		filtros["fecha_hora_recoleccion"] = ["<", {"campo": "fecha_hora_carga"}]
+	elif categoria == "pendientes":
+		filtros["id_estatus"] = ["is", "empty"]
+		filtros["fecha_hora_recoleccion"] = ["is", "empty"]
+	elif categoria == "no_recolectadas":
+		filtros["id_estatus"] = ["in", list(ESTATUS_NO_RECOLECTADAS)]
+	# "ingresadas": solo recolectable y el período de carga.
+	return filtros
+
+
+def _completar_top_precio_de_taller(spec, pregunta):
+	"""Top N de una categoría de piezas de un taller, de mayor a menor precio.
+
+	Corre al final de la cadena para ganarle a recolectadas/no recolectadas/
+	pendientes y al listado de un taller: la categoría y el orden son del
+	código, no del modelo.
+	"""
+	if not isinstance(spec, dict) or spec.get("out_of_scope") or spec.get("respuesta_directa"):
+		return spec
+	if not _pide_top_precio_de_taller(pregunta):
+		return spec
+	if spec.get("doctype") not in (None, "Pieza"):
+		return spec
+	categoria, _ = _categoria_de_taller(pregunta)
+	taller, _ = _taller_mencionado(pregunta)
+	desde, hasta = _rango_de_comparacion(pregunta)
+	filtros = dict(spec.get("filters") or {})
+	for campo in (
+		"fecha_hora_carga",
+		"fecha_hora_recoleccion",
+		"recolectable",
+		"id_estatus",
+		"taller_asignado",
+	):
+		filtros.pop(campo, None)
+	filtros.update(_filtros_de_categoria_de_taller(categoria, taller, desde, hasta))
+	spec["filters"] = filtros
+	spec["fields"] = list(COLUMNAS_PRIORIDAD)
+	spec["aggregations"] = []
+	spec["group_by"] = []
+	spec["order_by"] = [{"field": "preciovale", "dir": "desc"}]
+	spec["limit"] = _tope_del_top_precio(pregunta)
+	spec.pop("render_chart", None)
+	spec.pop("min_ingresadas", None)
+	return spec
+
+
+# --- Anomalías / valores atípicos (2026-11-28) ---------------------------
+FRASES_ANOMALIA = (
+	"anomal",
+	"inusual",
+	"fuera de lo comun",
+	"fuera de lo normal",
+	"fuera de norma",
+	"atipic",
+	"anormal",
+	"irregular",
+	"raro",
+	"rara",
+	"extrano",
+	"extrana",
+)
+ETIQUETAS_MEDIDA_ANOMALIA = {
+	"siniestros": "Siniestros",
+	"pendientes": "Pendientes",
+	"piezas": "Piezas",
+}
+
+
+def _pide_anomalias(pregunta):
+	"""“anomalías”, “inusual”, “fuera de lo común”, “atípico”."""
+	texto = _sin_acentos(pregunta or "")
+	# "raro"/"rara" como palabra: como subcadena disparaban en "entraron" o
+	# "prepararon" (r-a-r-o dentro de la palabra) y esa pregunta no es una
+	# anomalía (2026-12-01).
+	if re.search(r"\b(?:raro|rara|raros|raras)\b", texto):
+		return True
+	return any(
+		frase in texto for frase in FRASES_ANOMALIA if frase not in ("raro", "rara")
+	)
+
+
+def _medida_anomalias(pregunta):
+	texto = _sin_acentos(pregunta or "")
+	# La efectividad explícita manda: "efectividad atípica por tipo de pieza"
+	# no es un conteo de piezas.
+	if _mide_efectividad_semanal(texto):
+		return "efectividad"
+	if re.search(r"\bsiniestro", texto):
+		return "siniestros"
+	if "pendiente" in texto:
+		return "pendientes"
+	if re.search(r"\bpiezas?\b|\bvolumen\b|\bingresad", texto):
+		return "piezas"
+	return "efectividad"
+
+
+def _dimension_para_anomalias(pregunta):
+	dimensiones = list(_dimensiones_tras_por(pregunta))
+	if dimensiones:
+		return dimensiones[0]
+	return _dimension_de_la_pregunta(pregunta) or "region_pais"
+
+
+def _revision_general_anomalias(pregunta):
+	"""“¿Hay algo fuera de lo normal este mes?” sin medida ni dimensión.
+
+	Es la revisión de varias dimensiones (región, tipo de pieza y marca) más la
+	comparación del total contra el mes anterior. Si la pregunta nombra una
+	medida o una dimensión, se usa el análisis de una dimensión.
+	"""
+	if not _pide_anomalias(pregunta):
+		return False
+	texto = _sin_acentos(pregunta or "")
+	if _mide_efectividad_semanal(texto):
+		return False
+	if re.search(r"\bsiniestro|\bpendiente|\bpiezas?\b|\bvolumen\b|\bingresad", texto):
+		return False
+	if _dimensiones_tras_por(pregunta) or _dimension_de_la_pregunta(pregunta):
+		return False
+	return True
+
+
+DIMENSIONES_REVISION = ("region_pais", "parte_pieza", "marca")
+
+
+def _spec_efectividad_por(dimension, desde, hasta):
+	return {
+		"doctype": "Pieza",
+		"fields": [],
+		"filters": {},
+		"aggregations": _aggs_efectividad(desde, hasta),
+		"group_by": [dimension] if dimension else [],
+		"order_by": [],
+		"limit": 500 if dimension else 1,
+	}
+
+
+def _totales_de_efectividad(desde, hasta, user, alcance):
+	spec = _spec_efectividad_por(None, desde, hasta)
+	resultado = ejecutar(spec, user, alcance=alcance)
+	porcentajes = _porcentajes(spec, resultado)
+	return porcentajes[0] if porcentajes else None
+
+
+def _hallazgos_de_revision(info, etiqueta):
+	if not info or info.get("motivo") or not info.get("atipicos"):
+		return []
+	# filas: [grupo, ingresadas, recolectadas, "pct%", "Por encima/Por debajo"]
+	return [
+		[etiqueta, fila[0], fila[3], fila[1], fila[4]]
+		for fila in info.get("filas") or []
+	]
+
+
+def _revision_general_anomalias_datos(spec, resultado, pregunta, user, alcance):
+	"""KPIs contra el mes anterior + atípicos en región, tipo de pieza y marca."""
+	rango = _periodo_del_spec(spec) or _periodo_mes_actual()
+	previo = _periodo_anterior(rango)
+	actual = _totales_de_efectividad(*rango, user, alcance)
+	anterior = _totales_de_efectividad(*previo, user, alcance)
+	cfg = _config_analisis()
+	umbral = cfg["umbral_pp"]
+	titulo = "Valores fuera de lo normal"
+	puntos, ojo = [], []
+	hallazgos, bajos = [], []
+	for dimension in DIMENSIONES_REVISION:
+		etiqueta = ETIQUETAS_DIMENSION.get(
+			dimension, dimension.replace("_", " ").title()
+		)
+		if dimension == str((spec.get("group_by") or [""])[0]):
+			info = _tabla_anomalias(spec, resultado, pregunta)
+		else:
+			spec_dim = _spec_efectividad_por(dimension, *rango)
+			try:
+				info = _tabla_anomalias(
+					spec_dim, ejecutar(spec_dim, user, alcance=alcance), pregunta
+				)
+			except (SpecInvalida, frappe.PermissionError):
+				info = None
+		hallazgos.extend(_hallazgos_de_revision(info, etiqueta))
+		if info and info.get("bajo"):
+			bajo = {**info["bajo"], "dimension": etiqueta}
+			# "Sin región"/"Sin taller" no es un grupo del negocio.
+			if not str(bajo.get("grupo") or "").startswith("Sin "):
+				bajos.append(bajo)
+	if actual:
+		puntos.append(
+			f"Este mes: {_numero_con_miles(actual.get('total') or 0)} ingresadas y "
+			f"{_numero_con_miles(actual.get('recuperadas') or 0)} recolectadas; "
+			f"efectividad {actual.get('pct') or 0:.1f}%."
+		)
+	if actual and anterior and anterior.get("total"):
+		pp = (actual.get("pct") or 0) - (anterior.get("pct") or 0)
+		puntos.append(
+			f"Contra el mes anterior: ingresadas "
+			f"{_variacion_pct(actual.get('total'), anterior.get('total'))}, "
+			f"recolectadas "
+			f"{_variacion_pct(actual.get('recuperadas'), anterior.get('recuperadas'))}, "
+			f"efectividad {pp:+.1f} pp."
+		)
+		if abs(pp) >= umbral:
+			ojo.append(
+				f"La efectividad se movió {abs(pp):.1f} pp frente al mes anterior "
+				f"(el umbral de alerta es {umbral:g} pp)."
+			)
+	elif actual:
+		ojo.append("No hay datos del mes anterior para comparar.")
+	if hallazgos:
+		dimensiones = []
+		for hallazgo in hallazgos:
+			if hallazgo[0] not in dimensiones:
+				dimensiones.append(hallazgo[0])
+		puntos.append(
+			f"Revisé región, tipo de pieza y marca: {len(hallazgos)} grupos fuera "
+			f"de lo normal ({', '.join(dimensiones)})."
+		)
+	else:
+		puntos.append(
+			"Revisé región, tipo de pieza y marca: ningún grupo a 2 desviaciones "
+			"o más del patrón."
+		)
+	if bajos:
+		bajo = min(bajos, key=lambda b: b.get("pct") or 0)
+		puntos.append(
+			f"El más bajo: {bajo.get('grupo')} ({bajo['dimension']}), "
+			f"{bajo.get('pct') or 0:.1f}% con "
+			f"{_numero_con_miles(bajo.get('base') or 0)} piezas."
+		)
+		if (bajo.get("base") or 0) >= cfg["min_base"] and (bajo.get("pct") or 0) < 10:
+			ojo.append(
+				f"{bajo.get('grupo')} está muy por debajo del resto "
+				f"({bajo.get('pct') or 0:.1f}%)."
+			)
+	if not actual or not actual.get("total"):
+		tabla = None
+		ojo.append("No hay piezas ingresadas en el período.")
+	elif hallazgos:
+		tabla = {
+			"columnas": [
+				"Dimensión",
+				"Grupo",
+				"Efectividad",
+				"Ingresadas",
+				"Desviación",
+			],
+			"filas": hallazgos[:10],
+		}
+	else:
+		cambio_ing = (
+			_variacion_pct(actual.get("total"), anterior.get("total"))
+			if anterior and anterior.get("total")
+			else "—"
+		)
+		cambio_rec = (
+			_variacion_pct(actual.get("recuperadas"), anterior.get("recuperadas"))
+			if anterior and anterior.get("total")
+			else "—"
+		)
+		cambio_pct = (
+			f"{(actual.get('pct') or 0) - (anterior.get('pct') or 0):+.1f} pp"
+			if anterior and anterior.get("total")
+			else "—"
+		)
+		tabla = {
+			"columnas": ["Indicador", "Este mes", "Mes anterior", "Cambio"],
+			"filas": [
+				[
+					"Ingresadas",
+					actual.get("total") or 0,
+					(anterior or {}).get("total") or 0,
+					cambio_ing,
+				],
+				[
+					"Recolectadas",
+					actual.get("recuperadas") or 0,
+					(anterior or {}).get("recuperadas") or 0,
+					cambio_rec,
+				],
+				[
+					"Efectividad",
+					f"{actual.get('pct') or 0:.1f}%",
+					f"{(anterior or {}).get('pct') or 0:.1f}%"
+					if anterior and anterior.get("total")
+					else "—",
+					cambio_pct,
+				],
+			],
+		}
+	return {"titulo": titulo, "puntos": puntos, "ojo": ojo, "tabla": tabla}
+
+
+# --- Piezas de un siniestro concreto (2026-11-28) -----------------------
+# El siniestro llega en la pregunta ("piezas del siniestro AFMX26967-25-2"):
+# el valor se usa como filtro exacto y se listan las piezas con su estatus.
+RE_SINIESTRO_VALOR = re.compile(
+	r"\bsiniestros?\b\s*(?:n[uú]m(?:ero)?|no\.?|nro\.?)?\s*[:#-]?\s*"
+	r"([A-Za-z0-9][A-Za-z0-9._/-]{2,})",
+	re.IGNORECASE,
+)
+RE_SOLO_ANIO = re.compile(r"^(?:19|20)\d{2}$")
+RE_ANIO_MES = re.compile(r"^(?:19|20)\d{2}-\d{2}$")
+
+
+def _siniestro_de_la_pregunta(pregunta):
+	"""Valor del siniestro nombrado (“del siniestro AFMX…-25-2”), o None.
+
+	Se exige al menos un dígito (los siniestros lo llevan) para no confundir
+	"del/con/pendientes" con un valor; los años y los meses sueltos se descartan.
+	"""
+	texto = _limpio(pregunta or "")
+	m = RE_SINIESTRO_VALOR.search(texto)
+	if not m:
+		return None
+	valor = m.group(1).strip(".,;:)]}")
+	if not any(c.isdigit() for c in valor):
+		return None
+	if RE_SOLO_ANIO.match(valor) or RE_ANIO_MES.match(valor):
+		return None
+	return valor
+
+
+def _pide_piezas_de_siniestro(pregunta):
+	"""True para “piezas (y estatus) del siniestro X”."""
+	if not _siniestro_de_la_pregunta(pregunta):
+		return False
+	texto = _sin_acentos(pregunta or "")
+	if "siniestro" not in texto:
+		return False
+	# Otras familias con siniestro: promedios y comparaciones.
+	if _pide_promedio(pregunta) or _comparacion_clasificada(pregunta):
+		return False
+	return True
+
+
+def _pide_piezas_de_siniestro_por_estatus(pregunta):
+	return _pide_piezas_de_siniestro(pregunta) and bool(
+		re.search(r"\bpor\s+(?:el\s+)?(?:estatus|status)\b", _sin_acentos(pregunta or ""))
+	)
+
+
+def _pide_conteo_piezas_siniestro(pregunta):
+	if not _pide_piezas_de_siniestro(pregunta):
+		return False
+	texto = _sin_acentos(pregunta or "")
+	if re.search(r"\b(?:estatus|status)\b", texto):
+		# "cuántas por estatus" ya es el desglose; "y su estatus" es el listado.
+		return False
+	if re.search(r"\b(?:lista|listar|dame|dime|muestra|muestrame|ensename|detalle)\b", texto):
+		return False
+	return bool(re.search(r"\bcuant|\bnumero\b|\btotal\b", texto))
+
+
+def _completar_piezas_de_siniestro(spec, pregunta):
+	"""Listado, conteo o desglose por estatus de las piezas de un siniestro."""
+	if not isinstance(spec, dict) or spec.get("out_of_scope") or spec.get("respuesta_directa"):
+		return spec
+	if not _pide_piezas_de_siniestro(pregunta):
+		return spec
+	if spec.get("doctype") not in (None, "Pieza"):
+		return spec
+	valor = _siniestro_de_la_pregunta(pregunta)
+	if not valor:
+		return spec
+	filtros = dict(spec.get("filters") or {})
+	for campo in (
+		"fecha_hora_carga",
+		"fecha_hora_recoleccion",
+		"recolectable",
+		"id_estatus",
+	):
+		filtros.pop(campo, None)
+	filtros["siniestro"] = ["=", valor]
+	# Un siniestro concreto no se acota al período del selector: se ven todas
+	# sus piezas. Solo se filtra si la pregunta nombra un período explícito.
+	if _trae_periodo(pregunta) or _trae_rango_de_fechas(pregunta):
+		rango = _rango_del_spec(spec) or _rango_de_comparacion(pregunta)
+		if rango:
+			filtros["fecha_hora_carga"] = ["between", rango[0], rango[1]]
+	spec["filters"] = filtros
+	spec["fields"] = []
+	spec["aggregations"] = []
+	spec["group_by"] = []
+	spec["order_by"] = []
+	spec.pop("render_chart", None)
+	spec.pop("min_ingresadas", None)
+	if _pide_piezas_de_siniestro_por_estatus(pregunta):
+		spec["aggregations"] = [{"func": "count", "field": "*", "alias": "piezas"}]
+		spec["group_by"] = ["id_estatus"]
+		spec["order_by"] = [{"field": "piezas", "dir": "desc"}]
+		spec["limit"] = 50
+	elif _pide_conteo_piezas_siniestro(pregunta):
+		spec["aggregations"] = [{"func": "count", "field": "*", "alias": "piezas"}]
+		spec["limit"] = 1
+	else:
+		spec["fields"] = [
+			"piezades",
+			"parte_pieza",
+			"id_estatus",
+			"fecha_hora_recoleccion",
+			"taller_asignado",
+		]
+		spec["order_by"] = [
+			{"field": "parte_pieza", "dir": "asc"},
+			{"field": "piezades", "dir": "asc"},
+		]
+		spec["limit"] = 100
+	return spec
+
+
+def _es_piezas_de_siniestro(spec, pregunta):
+	if not isinstance(spec, dict) or not _pide_piezas_de_siniestro(pregunta):
+		return False
+	filtros = spec.get("filters") or {}
+	return isinstance(filtros, dict) and "siniestro" in filtros
+
+
+def _estatus_y_fechas_piezas(resultado):
+	"""Estatus legible (no el id) y fecha de recolección sin hora."""
+	columnas = [str(c).lower() for c in (resultado.get("columnas") or [])]
+	filas = [list(f) for f in (resultado.get("filas") or [])]
+	if "id_estatus" in columnas:
+		mapa = _mapa_estatus(resultado)
+		filas = _estatus_legible(resultado, filas, mapa)
+		i = columnas.index("id_estatus")
+		for fila in filas:
+			if fila[i] in (None, ""):
+				fila[i] = "Pendiente"
+	if "fecha_hora_recoleccion" in columnas:
+		i = columnas.index("fecha_hora_recoleccion")
+		for fila in filas:
+			fila[i] = str(fila[i])[:10] if fila[i] else "—"
+	return {**resultado, "filas": filas}
+
+
+def _completar_anomalias(spec, pregunta):
+	"""Atípicos de una medida entre los grupos de una dimensión (dueño, 2026-11-28).
+
+	La detección la hace el código con la media y la desviación de los grupos
+	(z ≥ 2, con al menos 5 grupos). La efectividad solo cuenta grupos que llegan
+	al piso de ingresadas; el resto de medidas, todos los del período.
+	"""
+	if not isinstance(spec, dict) or spec.get("out_of_scope") or spec.get("respuesta_directa"):
+		return spec
+	if not _pide_anomalias(pregunta):
+		return spec
+	if _comparacion_clasificada(pregunta) or spec.get("doctype") not in (None, "Pieza"):
+		return spec
+	if _tiene_formato_propio(pregunta):
+		return spec
+	# Los precios tienen su camino (promedios, listados): aquí no se analizan.
+	if re.search(r"\bprecio|\bcosto|\bvalor", _sin_acentos(pregunta or "")):
+		return spec
+	# El período es el de la pregunta; sin período, el mes en curso (el selector
+	# lo puede mover después como en el resto de las familias).
+	desde, hasta = _periodo_de_semanas(pregunta)
+	medida = _medida_anomalias(pregunta)
+	dimension = _dimension_para_anomalias(pregunta)
+	filtros = dict(spec.get("filters") or {})
+	for campo in ("fecha_hora_carga", "fecha_hora_recoleccion", "recolectable", "id_estatus"):
+		filtros.pop(campo, None)
+	spec["filters"] = filtros
+	spec["fields"] = []
+	spec.pop("render_chart", None)
+	spec.pop("min_ingresadas", None)
+	spec.pop("order_by", None)
+	spec["group_by"] = [dimension]
+	spec["limit"] = 500
+	if medida == "efectividad":
+		spec["aggregations"] = _aggs_efectividad(desde, hasta)
+	else:
+		filtros["fecha_hora_carga"] = ["between", desde, hasta]
+		filtros["recolectable"] = ["=", 1]
+		spec["filters"] = filtros
+		spec["aggregations"] = _aggs_semanales(medida, desde, hasta)
+	return spec
+
+
+def _es_spec_anomalias(spec, pregunta):
+	if not isinstance(spec, dict) or not _pide_anomalias(pregunta):
+		return False
+	if _comparacion_clasificada(pregunta):
+		return False
+	alias = {str(a.get("alias") or "").lower() for a in spec.get("aggregations") or []}
+	return _es_spec_efectividad(spec) or alias in (
+		{"piezas"},
+		{"ingresadas"},
+		{"siniestros"},
+		{"pendientes"},
+	)
+
+
+def _titulo_anomalias(spec, pregunta):
+	dimension = _dimension_para_anomalias(pregunta)
+	etiqueta = ETIQUETAS_DIMENSION.get(dimension, dimension.replace("_", " ").title())
+	if _medida_anomalias(pregunta) == "efectividad":
+		return f"Efectividad atípica por {etiqueta}"
+	nombre = {
+		"siniestros": "Siniestros atípicos",
+		"pendientes": "Pendientes atípicos",
+		"piezas": "Piezas atípicas",
+	}.get(_medida_anomalias(pregunta), "Valores atípicos")
+	return f"{nombre} por {etiqueta}"
+
+
+def _tabla_anomalias(spec, resultado, pregunta):
+	"""Tabla de grupos a dos desviaciones o más de la media, o el contexto si no hay."""
+	columnas = [str(c).lower() for c in (resultado.get("columnas") or [])]
+	dims = [str(g).lower() for g in spec.get("group_by") or []]
+	if not dims or not columnas or not resultado.get("filas"):
+		return None
+	dim = dims[0]
+	if dim not in columnas:
+		return None
+	i_dim = columnas.index(dim)
+	etiqueta_dim = ETIQUETAS_DIMENSION.get(dim, dim.replace("_", " ").title())
+	efectividad = _es_spec_efectividad(spec)
+	tope = _top_de_la_pregunta(pregunta) or 10
+	if efectividad:
+		piso = _minimo_piezas_porcentaje()
+		pcts = _porcentajes(spec, resultado)
+		datos = [
+			{
+				"grupo": _valor_legible(fila[i_dim], dim),
+				"pct": p.get("pct"),
+				"base": p.get("total"),
+				"total": p.get("total"),
+				"recuperadas": p.get("recuperadas"),
+			}
+			for fila, p in zip(resultado["filas"], pcts)
+			if (p.get("total") or 0) >= piso
+		]
+		medida = "efectividad"
+	else:
+		medida = columnas[-1]
+		datos = [
+			{"grupo": _valor_legible(fila[i_dim], dim), "pct": fila[-1], "valor": fila[-1]}
+			for fila in resultado["filas"]
+			if fila[-1] is not None
+		]
+	contexto = {
+		"dimension": etiqueta_dim,
+		"medida": medida,
+		"grupos": len(datos),
+		"atipicos": 0,
+		"media": 0,
+		"desviacion": 0,
+		"filas": [],
+	}
+	if len(datos) < 5:
+		contexto["motivo"] = "grupos"
+		return contexto
+	valores = [float(d["pct"] or 0) for d in datos]
+	media = sum(valores) / len(valores)
+	desv = math.sqrt(sum((v - media) ** 2 for v in valores) / len(valores))
+	contexto.update({"media": media, "desviacion": desv})
+	if datos:
+		extremos = sorted(datos, key=lambda d: d.get("pct") or 0)
+		contexto["bajo"] = extremos[0]
+		contexto["alto"] = extremos[-1]
+	if desv <= 0:
+		return contexto
+	atipicos = []
+	for dato, valor in zip(datos, valores):
+		z = (valor - media) / desv
+		if abs(z) >= 2:
+			atipicos.append((dato, z))
+	atipicos.sort(key=lambda par: abs(par[1]), reverse=True)
+	contexto["atipicos"] = len(atipicos)
+	if not atipicos:
+		return contexto
+	if efectividad:
+		contexto["columnas"] = [
+			etiqueta_dim,
+			"Ingresadas",
+			"Recolectadas",
+			"Efectividad",
+			"Desviación",
+		]
+		contexto["filas"] = [
+			[
+				d["grupo"],
+				d["total"],
+				d["recuperadas"],
+				f"{d['pct']:.1f}%",
+				"Por encima" if z > 0 else "Por debajo",
+			]
+			for d, z in atipicos[:tope]
+		]
+	else:
+		etiqueta_medida = ETIQUETAS_MEDIDA_ANOMALIA.get(medida, medida.capitalize())
+		contexto["columnas"] = [etiqueta_dim, etiqueta_medida, "Desviación"]
+		contexto["filas"] = [
+			[d["grupo"], d["valor"], "Por encima" if z > 0 else "Por debajo"]
+			for d, z in atipicos[:tope]
+		]
+	return contexto
+
+
 def _comparacion_vacia(tabla):
 	"""True si la tabla de la comparación no tiene ninguna cifra."""
 	if not tabla:
@@ -5685,10 +7707,28 @@ def _spec_sin_modelo(pregunta):
 		or _pide_promedio_siniestros_taller(pregunta)
 		or _pide_mapa_efectividad(pregunta)
 		or _pide_mezcla_volumen_efectividad(pregunta)
-		or _pide_ficha_taller(pregunta)
 		or _pide_crecimiento_periodos(pregunta)
 		or _pide_crecimiento_dimension(pregunta)
 		or _pide_recoleccion_por_bloque(pregunta)
+		or _pide_semanas(pregunta)
+		or _pide_anomalias(pregunta)
+		or _pide_piezas_de_siniestro(pregunta)
+		or _pide_piezas_por_estatus(pregunta)
+		# Solo taller ("lista las piezas del taller X") y su conteo: el spec se
+		# arma completo aquí, sin depender de que el proveedor responda.
+		or _pide_piezas_de_taller(pregunta)
+		or _pide_conteo_piezas_taller(pregunta)
+		# Top por precio de una categoría en un taller.
+		or _pide_top_precio_de_taller(pregunta)
+		# El resumen de piezas (y "cómo va la recolección") se arma completo.
+		or _pide_resumen(pregunta)
+		# Piezas que ingresaron en una fecha: el código arma el spec salvo los
+		# rangos explícitos de días, que el modelo traduce a fechas.
+		or (_pide_listado_ingreso(pregunta) and not _trae_rango_de_fechas(pregunta))
+		# Tabla cruzada: las dimensiones y la medida las pone el código.
+		or (_pide_tabla_comparativa(pregunta) and not _trae_rango_de_fechas(pregunta))
+		# Listado de piezas no recolectadas (no entregadas): código, 50 por precio.
+		or (_pide_listado_no_recolectadas(pregunta) and not _trae_rango_de_fechas(pregunta))
 	):
 		return None
 	desde, hasta = _rango_de_comparacion(pregunta)
@@ -5866,6 +7906,154 @@ def _tabla_efectividad_entre_periodos(lados, spec, resultado_a, resultado_b):
 	return columnas, filas
 
 
+def _analisis_comparacion(tabla, lados, spec):
+	"""Lectura determinista de “A contra B” (Lo que veo / Ojo con esto).
+
+	Sale solo de la tabla de la comparación: efectividad en puntos porcentuales,
+	conteos con separador de miles y prueba de dos proporciones para el cambio.
+	No llama al modelo.
+	"""
+	if not tabla or not lados or len(lados) != 2:
+		return None
+	columnas, filas = tabla
+	if not columnas or not filas:
+		return None
+	col = [str(c) for c in columnas]
+	etiquetas = [_etiqueta_del_lado(lado) for lado in lados]
+	cfg = _config_analisis()
+	umbral = cfg["umbral_pp"]
+	objetivo = int(objetivo_efectividad() or 75)
+	puntos, ojo = [], []
+	tipo = "comparacion"
+
+	def pct_de(valor):
+		try:
+			return float(str(valor).replace("%", "").strip())
+		except (TypeError, ValueError):
+			return None
+
+	def estado_objetivo(estado):
+		estado = str(estado or "").strip()
+		if not estado:
+			return ""
+		if estado == "En el objetivo":
+			return f"en el objetivo de {objetivo}%"
+		return f"{estado.lower()} del objetivo de {objetivo}%"
+
+	def comparar_proporciones(rec_a, ing_a, rec_b, ing_b):
+		if not (ing_a and ing_b):
+			return
+		_, p = _prueba_dos_proporciones(rec_a, ing_a, rec_b, ing_b)
+		if p is not None and p < 0.05:
+			detalle = "p < 0.001" if p < 0.001 else f"p = {p:.3f}"
+			ojo.append(f"El cambio de efectividad es significativo ({detalle}).")
+
+	if col and col[0] == "Concepto":
+		# Dos períodos: Concepto | A | B (las filas son las categorías).
+		tipo = "efectividad"
+		por_fila = {str(f[0]): f for f in filas}
+
+		def dato(nombre, indice):
+			fila = por_fila.get(nombre) or []
+			return fila[indice] if indice < len(fila) else None
+
+		ing_a, ing_b = dato("Ingresadas", 1) or 0, dato("Ingresadas", 2) or 0
+		rec_a, rec_b = dato("Recolectadas", 1) or 0, dato("Recolectadas", 2) or 0
+		pct_a, pct_b = pct_de(dato("Efectividad", 1)), pct_de(dato("Efectividad", 2))
+		if ing_a or ing_b:
+			puntos.append(
+				f"Ingresadas: {_numero_con_miles(ing_a)} en {etiquetas[0]} y "
+				f"{_numero_con_miles(ing_b)} en {etiquetas[1]}."
+			)
+		if rec_a or rec_b:
+			puntos.append(
+				f"Recolectadas: {_numero_con_miles(rec_a)} en {etiquetas[0]} y "
+				f"{_numero_con_miles(rec_b)} en {etiquetas[1]}."
+			)
+		if pct_a is not None and pct_b is not None:
+			delta = pct_b - pct_a
+			puntos.append(
+				f"Efectividad: {pct_a:.1f}% en {etiquetas[0]} y {pct_b:.1f}% en "
+				f"{etiquetas[1]} ({delta:+.1f} pp)."
+			)
+			estado_a = estado_objetivo(dato("Objetivo", 1))
+			estado_b = estado_objetivo(dato("Objetivo", 2))
+			if estado_a and estado_b:
+				if estado_a == estado_b:
+					puntos.append(f"Las dos quedan {estado_a}.")
+				else:
+					puntos.append(
+						f"{etiquetas[0]} queda {estado_a}; {etiquetas[1]}, {estado_b}."
+					)
+			if abs(delta) >= umbral:
+				ojo.append(
+					f"La diferencia es de {abs(delta):.1f} pp (el umbral de alerta "
+					f"es {umbral:g} pp)."
+				)
+			comparar_proporciones(rec_a, ing_a, rec_b, ing_b)
+		for etiqueta, ing in ((etiquetas[0], ing_a), (etiquetas[1], ing_b)):
+			if not ing:
+				ojo.append(f"{etiqueta} no tiene piezas ingresadas en el período.")
+	elif "Efectividad" in col and len(filas) >= 2:
+		# Dos grupos: Dimensión | Ingresadas | Recolectadas | Efectividad | Objetivo.
+		tipo = "efectividad"
+		a, b = filas[0], filas[1]
+		pct_a, pct_b = pct_de(a[3]), pct_de(b[3])
+		if pct_a is not None and pct_b is not None:
+			puntos.append(
+				f"{a[0]}: {pct_a:.1f}% ({_numero_con_miles(a[2])} de "
+				f"{_numero_con_miles(a[1])} ingresadas); {b[0]}: {pct_b:.1f}% "
+				f"({_numero_con_miles(b[2])} de {_numero_con_miles(b[1])})."
+			)
+			delta = pct_b - pct_a
+			ganador = a[0] if pct_a > pct_b else b[0]
+			puntos.append(
+				f"{ganador} recolecta más: {abs(delta):.1f} pp de diferencia."
+			)
+			estado_a = estado_objetivo(a[4] if len(a) > 4 else "")
+			estado_b = estado_objetivo(b[4] if len(b) > 4 else "")
+			if estado_a and estado_b:
+				if estado_a == estado_b:
+					puntos.append(f"Las dos quedan {estado_a}.")
+				else:
+					puntos.append(f"{a[0]} queda {estado_a}; {b[0]}, {estado_b}.")
+			if abs(delta) >= umbral:
+				ojo.append(
+					f"La diferencia es de {abs(delta):.1f} pp (el umbral de alerta "
+					f"es {umbral:g} pp)."
+				)
+			comparar_proporciones(a[2], a[1], b[2], b[1])
+		for fila in (a, b):
+			if not fila[1]:
+				ojo.append(f"{fila[0]} no tiene piezas ingresadas en el período.")
+	elif len(col) >= 2 and len(filas) == 1 and len(filas[0]) >= 2:
+		# Dos períodos de un conteo o dos medidas: una fila con una columna por lado.
+		fila = filas[0]
+		valor_a, valor_b = fila[0], fila[1]
+		if isinstance(valor_a, (int, float)) or isinstance(valor_b, (int, float)):
+			puntos.append(
+				f"{col[0]}: {_numero_con_miles(valor_a)}; "
+				f"{col[1]}: {_numero_con_miles(valor_b)}."
+			)
+			if (
+				isinstance(valor_a, (int, float))
+				and isinstance(valor_b, (int, float))
+				and valor_a
+			):
+				var = _variacion_pct(valor_b, valor_a)
+				if var != "—":
+					direccion = "por encima" if valor_b >= valor_a else "por debajo"
+					puntos.append(
+						f"{col[1]} queda {var.lstrip('+-')} {direccion} de {col[0]}."
+					)
+			for etiqueta, valor in ((col[0], valor_a), (col[1], valor_b)):
+				if not valor:
+					ojo.append(f"No hay datos en {etiqueta}.")
+	if not puntos:
+		return None
+	return {"tipo": tipo, "puntos": puntos[:4], "ojo": ojo[:3]}
+
+
 def _completar_tabla_comparativa(spec, pregunta):
 	"""“Tabla comparativa … por X y Y”: tabla cruzada con las dos dimensiones.
 
@@ -5878,7 +8066,7 @@ def _completar_tabla_comparativa(spec, pregunta):
 		return spec
 	if spec.get("doctype") not in (None, "Pieza"):
 		return spec
-	dimensiones = _dimensiones_para_cruce(pregunta)[:2]
+	dimensiones = _dimensiones_del_cruce(pregunta)[:2]
 	desde, hasta = _periodo_del_spec(spec) or _periodo_mes_actual()
 	filtros = dict(spec.get("filters") or {})
 	for campo in ("fecha_hora_carga", "fecha_hora_recoleccion", "recolectable", "id_estatus"):
@@ -5952,7 +8140,16 @@ def _titulo_comparativa(spec):
 	prefijo = "Comparativa"
 	if len(aggs) == 1 and str(aggs[0].get("field") or "").lower() == "preciovale":
 		prefijo = "Valor" if str(aggs[0].get("func") or "").lower() == "sum" else "Precio promedio"
-	return f"{prefijo}: " + " por ".join(dims)
+	titulo = f"{prefijo}: " + " por ".join(dims)
+	# Si el cruce está filtrado por un estatus, el título lo dice (dueño,
+	# 2026-12-01): "Comparativa: Taller por Marca (Pieza no localizada)".
+	cond = (spec.get("filters") or {}).get("id_estatus")
+	if isinstance(cond, list) and len(cond) >= 2 and str(cond[0]) == "=":
+		nombre = next(
+			(n for i, n in _estatus_catalogo() if i == str(cond[1])), str(cond[1])
+		)
+		titulo += f" ({nombre})"
+	return titulo
 
 
 def _pivot(dimensiones, resultado, tope_columnas=12, vacio=0):
@@ -6026,6 +8223,17 @@ def _completar_valor_especifico(spec, pregunta):
 		texto_busqueda = re.sub(
 			r"(?<!\w)" + re.escape(_sin_acentos(mencion)) + r"(?!\w)", " ", texto_busqueda
 		)
+	# El id del estatus ("estatus 206") no es una submarca/marca/parte: se quita
+	# del texto de búsqueda para que no se cuele como filtro de catálogo (el
+	# catálogo `tipo` trae valores numéricos; con "marca" en la pregunta el
+	# número pasaba el filtro y dejaba la consulta en 0).
+	estatus_pregunta = _estatus_de_la_pregunta(pregunta)
+	if estatus_pregunta:
+		condicion = estatus_pregunta.get("condicion") or []
+		if len(condicion) >= 2 and re.fullmatch(r"\d{1,6}", str(condicion[1])):
+			texto_busqueda = re.sub(
+				r"(?<!\w)" + re.escape(str(condicion[1])) + r"(?!\w)", " ", texto_busqueda
+			)
 
 	def _exacto(cond):
 		return isinstance(cond, list) and len(cond) >= 2 and str(cond[0]) == "="
@@ -6051,7 +8259,10 @@ def _completar_valor_especifico(spec, pregunta):
 			v
 			for v in catalogos.get("tipo") or []
 			if _sin_acentos(str(v)).upper() not in marcas_planas
-			and _sin_acentos(str(v)).upper() not in PALABRAS_GENERICAS
+			# Las palabras genéricas y las formas verbales solo se descartan
+			# cuando la pregunta no habla de marca/submarca/modelo: con
+			# "submarca Van" el valor explícito manda.
+			and (habla_vehiculo or _sin_acentos(str(v)).upper() not in PALABRAS_GENERICAS)
 			# "con al menos 200 piezas": el número es un umbral, no una
 			# submarca (el catálogo trae valores sueltos como "200"). Los
 			# numéricos solo se buscan si la pregunta habla de submarca.
@@ -6331,15 +8542,21 @@ def _es_ranking_partes(spec):
 
 
 def _pide_ficha_taller(pregunta):
-	"""“Ficha del taller” = “resumen de taller” (dueño, 2026-11-10).
+	"""“Ficha del taller” = “resumen de taller/CDR” = “resumen <taller>”.
 
-	Necesita el taller: sin él no hay ficha que armar, y la pregunta sigue su
-	camino normal.
+	Dueño, 2026-11-10 y 2026-11-29: la expresión “resumen” (o “ficha”) con el
+	nombre de un taller es la misma ficha, sin necesidad de decir “taller” ni
+	“CDR” (“resumen CELLINI”, “ficha CELLINI”). Necesita el taller: sin él no hay
+	ficha que armar y la pregunta sigue su camino normal.
 	"""
 	texto = _sin_acentos(pregunta or "")
-	if "taller" not in texto and not re.search(r"\bcdr\b", texto):
-		return False
 	if not re.search(r"\b(?:ficha|resumen)\b", texto):
+		return False
+	# "resumen de la marca Nissan" no es una ficha: el nombre del taller puede
+	# coincidir con una marca. Con "taller"/"CDR" en la frase, manda el taller.
+	if re.search(r"\b(?:marca|submarca|modelo)\b", texto) and not re.search(
+		r"\b(?:taller|cdr)\b", texto
+	):
 		return False
 	taller, _ = _taller_mencionado(pregunta)
 	return bool(taller)
@@ -6503,6 +8720,7 @@ def _completar_sin_lista_de_precios(spec, pregunta):
 		or _pide_piezas_con_precio(pregunta)
 		or _pide_solo_precios(pregunta)
 		or _pide_prioridad_pendientes(pregunta)
+		or _pide_lista_explicita(pregunta)
 	):
 		return spec
 	spec["fields"] = []
@@ -6900,7 +9118,7 @@ def _log_llamada(
 			"analisis_omitido": 1 if analisis_omitido else 0,
 			"consultas_complementarias": info.get("consultas_complementarias") or 0,
 			"latencia_analisis_ms": info.get("latencia_analisis_ms") or 0,
-			"hallazgos": info.get("hallazgos") or "",
+			"hallazgos": str(info.get("hallazgos") or "")[:140],
 			"verificacion": info.get("verificacion") or "",
 		}
 	)
@@ -7080,10 +9298,11 @@ NOTA_TIEMPO_PREVISTO = (
 # El análisis completo es para periodos de hasta un mes por defecto (2026-11-11);
 # el tope es configurable en Settings porque los rangos largos consumen el
 # presupuesto de tiempo. Un periodo más largo responde en breve y lo dice.
-DIAS_MAXIMOS_ANALISIS = 31
+DIAS_MAXIMOS_ANALISIS = 366
 NOTA_PERIODO_LARGO = (
-	"El análisis completo solo está disponible para periodos de un mes. Este periodo es "
-	"más largo: se muestra la respuesta breve. Para analizarlo, elige un mes."
+	"El análisis completo solo está disponible para periodos de hasta {dias} días. "
+	"Este periodo es más largo: se muestra la respuesta breve. Para analizarlo, elige "
+	"un periodo más corto."
 )
 NOTA_SIN_TIEMPO = (
 	"No alcanzó el tiempo para redactar la respuesta. Reduce el período o acota una "
@@ -7557,15 +9776,8 @@ def _analisis_completo(spec, resultado, universo, user, alcance, presupuesto, re
 
 
 def _nota_periodo_largo():
-	"""Aviso de período largo con los días configurados (31 conserva el texto original)."""
-	dias = _dias_maximos_analisis()
-	if dias == DIAS_MAXIMOS_ANALISIS:
-		return NOTA_PERIODO_LARGO
-	return (
-		f"El análisis completo solo está disponible para periodos de hasta {dias} días. "
-		"Este periodo es más largo: se muestra la respuesta breve. Para analizarlo, elige "
-		"un periodo más corto."
-	)
+	"""Aviso de período largo con los días configurados (2026-12-01: un año)."""
+	return NOTA_PERIODO_LARGO.format(dias=_dias_maximos_analisis())
 
 
 def _dias_maximos_analisis():
@@ -7851,10 +10063,21 @@ def _metricas_analisis(pack):
 	"""Lo que el registro guarda del análisis: consultas extra, tiempo y hallazgos."""
 	if not pack:
 		return {}
+	# `hallazgos` es varchar(140): un año con muchos grupos atípicos genera más
+	# códigos de los que caben y el insert del log tronaba (2026-12-01). Se
+	# deduplican y se recortan.
+	codigos = []
+	for hallazgo in pack["hallazgos"]:
+		codigo = str(hallazgo.get("codigo") or "")
+		if codigo and codigo not in codigos:
+			codigos.append(codigo)
+	texto_hallazgos = ",".join(codigos)
+	if len(texto_hallazgos) > 140:
+		texto_hallazgos = texto_hallazgos[:139] + "…"
 	return {
 		"consultas_complementarias": pack["consultas"],
 		"latencia_analisis_ms": pack["latencia_ms"],
-		"hallazgos": ",".join(h["codigo"] for h in pack["hallazgos"]),
+		"hallazgos": texto_hallazgos,
 	}
 
 
@@ -7875,10 +10098,21 @@ def _explicacion_en_codigo(spec, pregunta):
 		or _es_crecimiento_dimension(spec, pregunta)
 		or _pide_mapa_efectividad(pregunta)
 		or bool(_pide_mezcla_volumen_efectividad(pregunta))
+		or _pide_ficha_taller(pregunta)
 		or _pide_recoleccion_por_bloque(pregunta)
 		or bool(_pide_porcentaje_de_categorias(pregunta))
 		or bool(_pide_porcentaje_por_dimension(pregunta))
 		or _es_tabla_comparativa(spec, pregunta)
+		or _es_semanal(spec, pregunta)
+		or _es_spec_anomalias(spec, pregunta)
+		or _pide_piezas_de_siniestro(pregunta)
+		or _pide_piezas_por_estatus(pregunta)
+		or _pide_piezas_de_taller(pregunta)
+		or _pide_conteo_piezas_taller(pregunta)
+		or _pide_top_precio_de_taller(pregunta)
+		or _es_resumen_corto(spec, pregunta)
+		or _pide_listado_ingreso(pregunta)
+		or _pide_listado_no_recolectadas(pregunta)
 		or _usa_tabla_servidor(spec)
 		or _es_listado(pregunta)
 	)
@@ -8013,7 +10247,7 @@ def ask(pregunta, conversacion=None, universo=None, periodo=None, desde=None, ha
 
 	historial = _historial_para_llm(conversacion, user)
 	# "¿de qué …?" = "¿qué …?" para las detecciones.
-	pregunta_det = _cada_como_por(_sinonimo_de_que(pregunta))
+	pregunta_det = _pregunta_det(pregunta)
 	intencion = intencion_de_pregunta(pregunta_det)
 	modo_pedido = _modo_de_respuesta(intencion)
 
@@ -8092,6 +10326,13 @@ def ask(pregunta, conversacion=None, universo=None, periodo=None, desde=None, ha
 	spec = _completar_singular_plural(spec, pregunta_det)
 	spec = _completar_recoleccion_por_bloque(spec, pregunta_det)
 	spec = _completar_comparacion(spec, pregunta_det)
+	spec = _completar_semanas(spec, pregunta_det)
+	spec = _completar_anomalias(spec, pregunta_det)
+	spec = _completar_piezas_de_siniestro(spec, pregunta_det)
+	spec = _completar_piezas_por_estatus(spec, pregunta_det)
+	spec = _completar_top_precio_de_taller(spec, pregunta_det)
+	spec = _completar_listado_ingreso(spec, pregunta_det)
+	spec = _completar_listado_no_recolectadas(spec, pregunta_det)
 	spec = _sanear_order_by(spec)
 	spec = _aplicar_periodo(spec, periodo, pregunta, desde, hasta)
 	if _pide_anio_en_curso(pregunta):
@@ -8223,6 +10464,12 @@ def ask(pregunta, conversacion=None, universo=None, periodo=None, desde=None, ha
 			else _promedio_sin_datos(spec, resultado)
 		)
 		and not (_trae_periodo(pregunta) or _trae_rango_de_fechas(pregunta))
+		# Un listado filtrado (estatus/taller, siniestro) no se amplía al año:
+		# si no hay piezas en el período, se dice, no se cambia la fecha.
+		and not _pide_piezas_por_estatus(pregunta_det)
+		and not _pide_piezas_de_taller(pregunta_det)
+		and not _pide_conteo_piezas_taller(pregunta_det)
+		and not _pide_piezas_de_siniestro(pregunta_det)
 	):
 		desde_anio, hasta_anio = _periodo_anio_actual()
 		if lados_contra:
@@ -8263,10 +10510,16 @@ def ask(pregunta, conversacion=None, universo=None, periodo=None, desde=None, ha
 	# Veredicto de la efectividad (dueño, 2026-11-21): intervalo de Wilson y
 	# cambio contra el período anterior. Solo para el total o un top de un
 	# grupo; el desglose completo ya trae el intervalo por fila.
+	# Las claves de semana ("2026-09-S3") se rotulan antes de explain para que el
+	# modelo y la tabla usen la misma etiqueta ("Semana 3 (15–21 sep)").
+	if "semana" in [str(g).lower() for g in spec.get("group_by") or []]:
+		resultado = _semanas_legibles(spec, resultado)
 	veredicto_efectividad = None
 	if (
 		not lados_contra
 		and not _pide_recoleccion_por_bloque(pregunta_det)
+		and not _es_semanal(spec, pregunta_det)
+		and not _es_spec_anomalias(spec, pregunta_det)
 		and _es_spec_efectividad(spec)
 	):
 		inicio_bd = time.perf_counter()
@@ -8575,6 +10828,7 @@ def ask(pregunta, conversacion=None, universo=None, periodo=None, desde=None, ha
 			partes.append("No hay datos en el período.")
 		explicacion = "\n\n".join(partes)
 
+
 	if _es_promedio_siniestros_taller(spec):
 		# "¿Cuántos siniestros atiende en promedio cada taller al mes?"
 		desde_t, hasta_t = _periodo_del_spec(spec) or _periodo_mes_actual()
@@ -8708,6 +10962,328 @@ def ask(pregunta, conversacion=None, universo=None, periodo=None, desde=None, ha
 
 	# Tabla comparativa: el cruce lo arma el código, no el modelo (`_pivot`).
 	tabla_comparativa = None
+
+	if _es_resumen_corto(spec, pregunta_det):
+		# Dueño 2026-12-01: la tabla corta del resumen la pinta el servidor. El
+		# modelo a veces devolvía solo el encabezado y la respuesta quedaba sin
+		# las cuatro filas (Ingresadas, Recolectadas, No recolectadas, Pendientes).
+		tabla_resumen = _tabla_resumen_corto(resultado)
+		if tabla_resumen:
+			partes = ["Resumen de piezas"]
+			periodo_txt = _texto_periodo(pregunta, spec)
+			if periodo_txt:
+				partes.append(periodo_txt)
+			explicacion = "\n\n".join(partes)
+			tabla_comparativa = {
+				"columnas": tabla_resumen[0],
+				"filas": tabla_resumen[1],
+			}
+
+	if _es_piezas_de_siniestro(spec, pregunta_det):
+		# Piezas de un siniestro con su estatus (dueño, 2026-11-28): el id del
+		# estatus no sale; la fecha de recolección va sin hora.
+		valor = _siniestro_de_la_pregunta(pregunta_det) or ""
+		resultado = _estatus_y_fechas_piezas(resultado)
+		partes = [f"Piezas del siniestro {valor}"]
+		if _pide_piezas_de_siniestro_por_estatus(pregunta_det):
+			tabla = {
+				"columnas": ["Estatus", "Piezas"],
+				"filas": [list(f) for f in resultado.get("filas") or []],
+			}
+			tabla_comparativa = tabla
+			partes[0] = f"Piezas por Estatus del siniestro {valor}"
+			total = sum((f[1] or 0) for f in tabla["filas"])
+			partes.append(f"{_numero_con_miles(total)} piezas en el siniestro.")
+		elif not spec.get("fields"):
+			total = 0
+			if resultado.get("filas"):
+				total = resultado["filas"][0][0] or 0
+			partes.append(
+				f"El siniestro {valor} tiene {_numero_con_miles(total)} piezas."
+			)
+		else:
+			cuantas = len(resultado.get("filas") or [])
+			if cuantas:
+				partes.append(f"{cuantas} piezas.")
+			else:
+				partes.append(f"No encontré piezas para el siniestro {valor}.")
+		periodo_txt = _texto_periodo(pregunta, spec)
+		if periodo_txt:
+			partes.insert(1, periodo_txt)
+		explicacion = "\n\n".join(partes)
+
+	if _es_piezas_por_estatus(spec, pregunta_det):
+		# Piezas de un estatus (y un taller/dimensión) o solo de un taller, con el
+		# estatus legible (dueño, 2026-11-29 / 2026-12-01).
+		estatus = _estatus_de_la_pregunta(pregunta_det) or {}
+		taller, _ = _taller_mencionado(pregunta_det)
+		resultado = _estatus_y_fechas_piezas(resultado)
+		dimensiones = [str(d) for d in spec.get("group_by") or []]
+		if dimensiones:
+			# "piezas con estatus 206 por taller/marca/región…": tabla dimensión |
+			# Piezas; la arma el servidor y el estatus va en el título.
+			etiquetas = [
+				ETIQUETAS_DIMENSION.get(d, d.replace("_", " ").title())
+				for d in dimensiones
+			]
+			if estatus:
+				titulo = (
+					f"Piezas con estatus {estatus.get('etiqueta') or ''} por "
+					+ " y ".join(etiquetas)
+				).strip()
+			else:
+				titulo = "Piezas por " + " y ".join(etiquetas)
+			partes = [titulo]
+			periodo_txt = _texto_periodo(pregunta, spec)
+			if periodo_txt:
+				partes.append(periodo_txt)
+			resultado["filas"] = _filas_legibles(
+				spec, resultado, resultado.get("filas") or []
+			)
+			if not resultado["filas"]:
+				partes.append("No hay piezas con ese estatus en el período.")
+			explicacion = "\n\n".join(partes)
+		else:
+			if estatus:
+				titulo = f"Piezas con estatus {estatus.get('etiqueta') or ''}".strip()
+				if taller:
+					titulo += f" del taller {taller}"
+			else:
+				titulo = f"Piezas del taller {taller}" if taller else "Piezas"
+			partes = [titulo]
+			periodo_txt = _texto_periodo(pregunta, spec)
+			if periodo_txt:
+				partes.append(periodo_txt)
+			if not spec.get("fields"):
+				total = 0
+				if resultado.get("filas"):
+					total = resultado["filas"][0][0] or 0
+				if estatus:
+					sufijo = f" en {taller}" if taller else ""
+				else:
+					sufijo = f" del taller {taller}" if taller else ""
+				partes.append(f"{_numero_con_miles(total)} piezas{sufijo}.")
+			else:
+				cuantas = len(resultado.get("filas") or [])
+				if cuantas:
+					partes.append(f"{cuantas} piezas.")
+					if cuantas >= 100:
+						# El taller y el estatus ya están aplicados: si se nombraron,
+						# lo único que queda por acotar es el período.
+						opciones = ["el período"]
+						if not taller:
+							opciones.append("el taller")
+						if not estatus:
+							opciones.append("el estatus")
+						partes.append(
+							f"Se muestran las primeras 100; acota {' o '.join(opciones)}."
+						)
+				elif estatus:
+					sufijo = f" en {taller}" if taller else ""
+					partes.append(f"No hay piezas con ese estatus{sufijo} en el período.")
+				else:
+					partes.append(f"No hay piezas del taller {taller} en el período.")
+			explicacion = "\n\n".join(partes)
+
+	if _es_semanal(spec, pregunta_det):
+		# Serie/ranking por semana (o cruce dimensión × semana): la tabla la arma
+		# el código y el texto es título + período (+ la frase del ranking).
+		grupo = [str(g).lower() for g in spec.get("group_by") or []]
+		con_dimension = any(g != "semana" for g in grupo)
+		texto_sem = _sin_acentos(pregunta_det or "")
+		asc_sem = any(x in texto_sem for x in ("menos", "menor", "peor", "baja"))
+		es_top_sem = bool(_es_top_recoleccion(pregunta_det) or _pide_top_semanal(pregunta_det))
+		titulo_sem = _titulo_semanal(spec, pregunta_det)
+		tabla_sem = None
+		frase_top = ""
+		columnas_r = [str(c).lower() for c in resultado.get("columnas") or []]
+		umbral = int(spec.get("min_ingresadas") or 0)
+		if _es_spec_efectividad(spec) and umbral and "total" in columnas_r:
+			i_total = columnas_r.index("total")
+			resultado["filas"] = [
+				f for f in resultado.get("filas") or [] if (f[i_total] or 0) >= umbral
+			]
+			titulo_sem += f" (con {umbral} o más ingresadas)"
+		if es_top_sem:
+			# El orden real es la medida: el porcentaje en efectividad (el
+			# `order_by` del SQL es un proxy) y el valor en los conteos. El corte
+			# del top se hace aquí: `explain` (que suele recortar) no corre.
+			tope_sem = int(spec.get("limit") or 1)
+			if _es_spec_efectividad(spec) and "total" in columnas_r:
+				i_total = columnas_r.index("total")
+				pares = list(zip(resultado.get("filas") or [], _porcentajes(spec, resultado)))
+				pares.sort(key=lambda par: par[0][i_total] or 0, reverse=True)
+				pares.sort(key=lambda par: par[1]["pct"], reverse=not asc_sem)
+				resultado["filas"] = [f for f, _ in pares][:tope_sem]
+				if tope_sem == 1 and resultado["filas"] and pares:
+					fila = resultado["filas"][0]
+					p = pares[0][1]
+					frase_top = (
+						f"{fila[0]} tuvo la {'menor' if asc_sem else 'mayor'} efectividad: "
+						f"{p.get('pct', 0):.1f}% ({p.get('recuperadas', 0):,} de "
+						f"{p.get('total', 0):,} ingresadas)."
+					)
+					tabla_efect = _tabla_efectividad(spec, _porcentajes(spec, resultado))
+					if tabla_efect:
+						tabla_comparativa = {
+							"columnas": tabla_efect[0],
+							"filas": tabla_efect[1],
+						}
+			elif columnas_r:
+				i_med = len(columnas_r) - 1
+				filas_top = [list(f) for f in resultado.get("filas") or []]
+				filas_top.sort(
+					key=lambda f: (f[i_med] is not None, f[i_med] or 0), reverse=not asc_sem
+				)
+				resultado["filas"] = filas_top[:tope_sem]
+				if len(resultado["filas"]) == 1:
+					alias_med = columnas_r[-1]
+					etiqueta_med = {
+						"siniestros": "siniestros",
+						"pendientes": "pendientes",
+						"piezas": "piezas",
+						"ingresadas": "piezas",
+					}.get(alias_med, ETIQUETAS_COLUMNA.get(alias_med, alias_med))
+					fila = resultado["filas"][0]
+					frase_top = (
+						f"{fila[0]} tuvo {'menos' if asc_sem else 'más'} "
+						f"{etiqueta_med}: {_numero_con_miles(fila[i_med])}."
+					)
+		elif con_dimension:
+			tabla_sem = _tabla_semanal_por_dimension(spec, resultado, pregunta_det)
+			if tabla_sem:
+				tabla_comparativa = {"columnas": tabla_sem[0], "filas": tabla_sem[1]}
+			else:
+				tabla_comparativa = {"columnas": None, "filas": None}
+		elif not _es_spec_efectividad(spec) and _pide_variacion_semanal(pregunta_det):
+			resultado = _serie_semanal(resultado)
+		partes = [titulo_sem]
+		periodo_txt = _texto_periodo(pregunta, spec)
+		if periodo_txt:
+			partes.append(periodo_txt)
+		if frase_top:
+			partes.append(frase_top)
+		if tabla_sem and tabla_sem[2]:
+			dim_sem = str(spec["group_by"][0])
+			etiqueta_sem = _plural_dimension(
+				ETIQUETAS_DIMENSION.get(dim_sem, dim_sem.replace("_", " ").title())
+			)
+			partes.append(
+				f"Se muestran las {tabla_sem[3]} {etiqueta_sem} con más volumen."
+			)
+		hay_sem = bool(tabla_sem) if con_dimension else bool(resultado.get("filas"))
+		if not hay_sem:
+			partes.append("No hay datos en el período.")
+		explicacion = "\n\n".join(partes)
+
+	if _es_spec_anomalias(spec, pregunta_det):
+		if _revision_general_anomalias(pregunta_det):
+			inicio_bd = time.perf_counter()
+			revision = _revision_general_anomalias_datos(
+				spec, resultado, pregunta_det, user, alcance
+			)
+			tiempos_etapas["bd_ms"] += int(
+				(time.perf_counter() - inicio_bd) * 1000
+			)
+			tabla_comparativa = revision["tabla"] or {
+				"columnas": None,
+				"filas": None,
+			}
+			partes = [revision["titulo"]]
+			periodo_txt = _texto_periodo(pregunta, spec)
+			if periodo_txt:
+				partes.append(periodo_txt)
+			if revision["puntos"]:
+				partes.append(
+					"**Lo que veo**\n"
+					+ "\n".join(f"- {punto}" for punto in revision["puntos"])
+				)
+			if revision["ojo"]:
+				partes.append(
+					"**Ojo con esto**\n"
+					+ "\n".join(f"- {aviso}" for aviso in revision["ojo"])
+				)
+			explicacion = "\n\n".join(partes)
+		else:
+			# Atípicos por grupo (z ≥ 2, mínimo 5 grupos): el texto y la tabla los
+			# arma el código (dueño, 2026-11-28).
+			info_anom = _tabla_anomalias(spec, resultado, pregunta_det)
+			partes = [_titulo_anomalias(spec, pregunta_det)]
+			periodo_txt = _texto_periodo(pregunta, spec)
+			if periodo_txt:
+				partes.append(periodo_txt)
+			if not info_anom:
+				tabla_comparativa = {"columnas": None, "filas": None}
+				partes.append("No hay datos para analizar en el período.")
+			elif info_anom.get("motivo") == "grupos":
+				tabla_comparativa = {"columnas": None, "filas": None}
+				partes.append(
+					"No hay suficientes grupos para detectar valores atípicos: "
+					f"se necesitan al menos 5 y hay {info_anom['grupos']}."
+				)
+			elif info_anom.get("atipicos"):
+				tabla_comparativa = {
+					"columnas": info_anom["columnas"],
+					"filas": info_anom["filas"],
+				}
+				n_atip = info_anom["atipicos"]
+				etiqueta_dim = info_anom["dimension"]
+				nombre_medida = {
+					"siniestros": "los siniestros",
+					"pendientes": "los pendientes",
+					"piezas": "las piezas",
+				}.get(info_anom["medida"], info_anom["medida"])
+				if n_atip == 1:
+					# Una sola: se nombra el grupo y su cifra.
+					fila = info_anom["filas"][0]
+					if info_anom["medida"] == "efectividad":
+						partes.append(
+							f"{fila[0]} queda fuera de lo común en la efectividad: "
+							f"{fila[3]} ({_numero_con_miles(fila[2])} de "
+							f"{_numero_con_miles(fila[1])} ingresadas). El promedio es "
+							f"{info_anom['media']:.1f}% (desviación "
+							f"{info_anom['desviacion']:.1f} pp)."
+						)
+					else:
+						partes.append(
+							f"{fila[0]} queda fuera de lo común en {nombre_medida}: "
+							f"{_numero_con_miles(fila[1])}. El promedio es "
+							f"{_numero_compacto(info_anom['media'])} (desviación "
+							f"{_numero_compacto(info_anom['desviacion'])})."
+						)
+				else:
+					sujeto = f"{n_atip} {_plural_dimension(etiqueta_dim)}"
+					if info_anom["medida"] == "efectividad":
+						partes.append(
+							f"{sujeto} quedan fuera de lo común en la efectividad: el "
+							f"promedio es {info_anom['media']:.1f}% (desviación "
+							f"{info_anom['desviacion']:.1f} pp)."
+						)
+					else:
+						partes.append(
+							f"{sujeto} quedan fuera de lo común en {nombre_medida}: el "
+							f"promedio es {_numero_compacto(info_anom['media'])} "
+							f"(desviación {_numero_compacto(info_anom['desviacion'])})."
+						)
+			else:
+				# Sin atípicos no se pinta el desglose completo: la tabla cruda
+				# contradiría el "no hay" (dueño, 2026-10-27).
+				tabla_comparativa = {"columnas": None, "filas": None}
+				if info_anom["medida"] == "efectividad":
+					detalle = (
+						f"{info_anom['grupos']} grupos; promedio "
+						f"{info_anom['media']:.1f}%, desviación "
+						f"{info_anom['desviacion']:.1f} pp"
+					)
+				else:
+					detalle = (
+						f"{info_anom['grupos']} grupos; promedio "
+						f"{_numero_compacto(info_anom['media'])}, desviación "
+						f"{_numero_compacto(info_anom['desviacion'])}"
+					)
+				partes.append(f"No hay valores atípicos en el período ({detalle}).")
+			explicacion = "\n\n".join(partes)
+
 	if _pide_recoleccion_por_bloque(pregunta_det):
 		# "Qué mes/bimestre/trimestre/cuatrimestre tiene mayor/menor
 		# recolección": efectividad por bloque del año, con la tabla completa y
@@ -8805,7 +11381,11 @@ def ask(pregunta, conversacion=None, universo=None, periodo=None, desde=None, ha
 
 	# El crecimiento ya armó su encabezado (con los meses comparados): este
 	# bloque no debe pisarlo.
-	if _usa_tabla_servidor(spec) and not _es_crecimiento_siniestros(spec):
+	if (
+		_usa_tabla_servidor(spec)
+		and not _es_crecimiento_siniestros(spec)
+		and not _es_spec_anomalias(spec, pregunta_det)
+	):
 		partes = [_titulo_respuesta_para(spec, pregunta_det)]
 		periodo_txt = _texto_periodo(pregunta, spec)
 		if periodo_txt:
@@ -8816,7 +11396,17 @@ def ask(pregunta, conversacion=None, universo=None, periodo=None, desde=None, ha
 			)
 		if not (resultado.get("filas") or []):
 			# Sin filas el encabezado solo dejaría la respuesta en blanco.
-			if _es_listado_prioridad(spec):
+			if _pide_listado_no_recolectadas(pregunta_det):
+				partes.append("No hay piezas no recolectadas en el período.")
+			elif _pide_listado_ingreso(pregunta_det):
+				partes.append("No hay piezas que ingresaron en el período.")
+			elif _pide_top_precio_de_taller(pregunta_det):
+				_, etiqueta = _categoria_de_taller(pregunta_det)
+				taller_nr, _ = _taller_mencionado(pregunta_det)
+				partes.append(
+					f"No hay piezas {etiqueta.lower()} del taller {taller_nr} en el período."
+				)
+			elif _es_listado_prioridad(spec):
 				partes.append("No hay piezas pendientes en el período.")
 			elif _es_listado_mas_caras(spec):
 				partes.append("No hay piezas en el período.")
@@ -8971,7 +11561,7 @@ def ask(pregunta, conversacion=None, universo=None, periodo=None, desde=None, ha
 			tabla_comparativa = {"columnas": tabla_contra[0], "filas": tabla_contra[1]}
 		partes = [
 			f"Comparación: {_etiqueta_del_lado(lados_contra[0])} contra "
-			f"{_etiqueta_del_lado(lados_contra[1])}"
+			f"{_lado_en_frase(_etiqueta_del_lado(lados_contra[1]))}"
 		]
 		if all(lado[0] == "periodo" for lado in lados_contra):
 			desde_a, hasta_a = lados_contra[0][1]
@@ -8987,6 +11577,23 @@ def ask(pregunta, conversacion=None, universo=None, periodo=None, desde=None, ha
 			partes.append(AVISO_ANIO)
 		if not tabla_contra:
 			partes.append("No hay piezas en el período.")
+		else:
+			# Lectura final de la comparación (dueño, 2026-11-28): "Lo que veo" y
+			# "Ojo con esto" en modo Analítico, y las preguntas sugeridas.
+			lectura = None
+			if modo_pedido == "Analítico" and not periodo_largo:
+				lectura = _analisis_comparacion(tabla_contra, lados_contra, spec)
+			if lectura:
+				seccion = ["**Lo que veo**"]
+				seccion.extend(f"- {punto}" for punto in lectura["puntos"])
+				if lectura["ojo"]:
+					seccion.extend(["", "**Ojo con esto**"])
+					seccion.extend(f"- {aviso}" for aviso in lectura["ojo"])
+				partes.append("\n".join(seccion))
+				# El pack mínimo habilita las preguntas sugeridas (Playbook de
+				# efectividad según el modo configurado); no hay lectura del
+				# modelo en código. Las preguntas del playbook son de la KPI.
+				pack = {"analisis": {"tipo": "efectividad"}, "hallazgos": []}
 		explicacion = "\n\n".join(partes)
 
 	# Etiqueta de alcance impuesta por el servidor: si la pregunta nombra otra
@@ -9015,6 +11622,13 @@ def ask(pregunta, conversacion=None, universo=None, periodo=None, desde=None, ha
 
 
 	porcentajes = (info_exp.get("datos") or {}).get("porcentajes") or []
+	if "id_estatus" in [str(c).lower() for c in (resultado.get("columnas") or [])]:
+		# El estatus va como texto, no como id (dueño, 2026-12-01), en cualquier
+		# listado de piezas o desglose por estatus.
+		resultado = _estatus_y_fechas_piezas(resultado)
+	if _pide_listado_ingreso(pregunta_det):
+		# La columna "Fecha de ingreso" va sin hora.
+		resultado = _fechas_de_ingreso_piezas(resultado)
 	mostrar = _tabla_para_chat(spec, resultado, porcentajes, info_exp.get("datos"))
 	if tabla_comparativa is not None:
 		mostrar = tabla_comparativa
@@ -9275,6 +11889,7 @@ ETIQUETAS_COLUMNA = {
 	"piezades": "Nombre pieza",
 	"siniestros": "Siniestros",
 	"mes": "Mes",
+	"semana": "Semana",
 	"trimestre": "Trimestre",
 	"cuatrimestre": "Cuatrimestre",
 	"variacion": "Variación",

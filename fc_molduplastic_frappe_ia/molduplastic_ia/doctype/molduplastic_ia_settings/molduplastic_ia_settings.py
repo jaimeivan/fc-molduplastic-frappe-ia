@@ -16,7 +16,7 @@ INTENTOS_MAXIMOS = 5
 DEFAULTS_EN_PARCHE = {
 	"objetivo_efectividad": 75,
 	"presupuesto_analisis_seg": PRESUPUESTO_MAXIMO_SEG,
-	"dias_maximos_analisis": 31,
+	"dias_maximos_analisis": 366,
 	"min_piezas_porcentaje": 50,
 	"umbral_caida_pp": 5,
 	"umbral_concentracion_pct": 60,

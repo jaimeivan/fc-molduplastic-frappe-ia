@@ -303,6 +303,13 @@ def _col(tabla, campo):
 		# YYYY-MM del ingreso. El %% es obligatorio: frappe hace `query % args` y
 		# un %Y pelado rompe con ValueError.
 		return f"DATE_FORMAT(`{tabla}`.`fecha_hora_carga`, '%%Y-%%m')"
+	if tabla == "tabPieza" and campo == "semana":
+		# Semana del mes de ingreso: "2026-09-S3". Bloques de 7 días (1-7, 8-14,
+		# 15-21, 22-28 y el resto). Ordenable como texto; api lo rotula.
+		return (
+			"CONCAT(DATE_FORMAT(`tabPieza`.`fecha_hora_carga`, '%%Y-%%m'), '-S', "
+			"FLOOR((DAYOFMONTH(`tabPieza`.`fecha_hora_carga`) - 1) / 7) + 1)"
+		)
 	if tabla == "tabPieza" and campo == "pais_origen":
 		# País de origen de la marca (Marcas.cat_origen es Link a Catalogo Datos).
 		# Pieza.marca guarda "Nissan" y el maestro "NISSAN": se compara en mayúsculas.
@@ -343,7 +350,7 @@ def _col(tabla, campo):
 
 
 def _es_virtual(tabla, campo):
-	if tabla == "tabPieza" and campo in ("region_pais", "pais_origen", "mes"):
+	if tabla == "tabPieza" and campo in ("region_pais", "pais_origen", "mes", "semana"):
 		return True
 	if campo == "estado" and tabla in ("tabRecoleccion", "tabTaller"):
 		return True

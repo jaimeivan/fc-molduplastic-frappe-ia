@@ -243,6 +243,21 @@ class TestMetricasDeEtapas(FrappeTestCase):
 		self.assertEqual(spec.latencia_bd_ms, 0)
 		self.assertEqual(spec.latencia_total_ms, 0)
 
+	def test_los_hallazgos_del_log_no_rebasan_el_campo(self):
+		# Un año con muchos grupos atípicos genera más de 140 caracteres; el
+		# campo es varchar(140) y el insert del log tronaba (2026-12-01).
+		pack = {
+			"analisis": {},
+			"hallazgos": [{"codigo": "grupo_atipico_efectividad"}] * 40,
+			"consultas": 1,
+			"latencia_ms": 5,
+		}
+		self.assertEqual(
+			api._metricas_analisis(pack)["hallazgos"], "grupo_atipico_efectividad"
+		)
+		pack["hallazgos"] = [{"codigo": f"hallazgo_{i}"} for i in range(40)]
+		self.assertLessEqual(len(api._metricas_analisis(pack)["hallazgos"]), 140)
+
 	@patch.object(api, "_explicacion_en_codigo", return_value=True)
 	@patch.object(api, "generate_spec", return_value=(SPEC_OK, INFO))
 	def test_respuesta_en_codigo_tambien_registra_las_etapas(self, mock_spec, mock_codigo):
@@ -1903,6 +1918,113 @@ class TestResumenDosMeses(FrappeTestCase):
 		self.assertIsNone(api._texto_periodo("muestra el resumen de piezas", {}))
 
 
+class TestResumenCorto(FrappeTestCase):
+	"""El resumen de piezas lo pinta el servidor, sin depender del modelo."""
+
+	COLUMNAS = [
+		"total",
+		"recolectadas",
+		"recolectadas_inconsistentes",
+		"recolectadas_periodo",
+		"no_recolectadas",
+		"pendientes",
+		"inconsistentes_recolectadas",
+		"inconsistentes_no_recolectadas",
+		"rezagadas_recolectadas",
+		"rezagadas_no_recolectadas",
+	]
+	VALORES = [5434, 1500, 14, 4000, 100, 300, 14, 7, 4000, 93]
+
+	def test_reconoce_las_variantes(self):
+		for pregunta in (
+			"¿cómo va la recolección?",
+			"¿cómo va la recolección este mes?",
+			"¿cómo está la recolección?",
+			"¿cómo vamos con la recolección?",
+			"¿cómo vamos con las recolecciones?",
+			"¿cómo llevamos la recolección?",
+			"¿qué tal va la recolección del mes?",
+			"¿cómo marcha la recolección?",
+			"¿cómo avanza la recolección?",
+			"¿cómo viene la recolección?",
+			"¿cómo va el proceso de recolección?",
+			"¿cómo va todo con las recolecciones?",
+			"¿cómo van las recolecciones?",
+			"¿cómo se está comportando la recolección?",
+			"¿cómo se está dando la recolección?",
+			"¿cómo pinta la recolección?",
+			"¿cómo evoluciona la recolección?",
+			"¿cómo va quedando la recolección?",
+			"¿cuál es el estado de la recolección?",
+			"estado de las recolecciones",
+			"¿cuál es la situación de la recolección?",
+			"resumen de la recolección",
+			"resumen de recolección",
+			"resumen de piezas",
+		):
+			self.assertTrue(api._pide_resumen(pregunta), pregunta)
+		for pregunta in (
+			"¿cuántas piezas hay?",
+			"efectividad por taller",
+			"piezas recolectadas por taller",
+			"¿cuántas recolecciones pendientes hay?",
+		):
+			self.assertFalse(api._pide_resumen(pregunta), pregunta)
+
+	def test_el_spec_se_arma_sin_modelo(self):
+		for pregunta in (
+			"¿cómo va la recolección?",
+			"¿cómo está la recolección?",
+			"resumen de piezas",
+		):
+			spec = api._spec_sin_modelo(pregunta)
+			self.assertIsNotNone(spec, pregunta)
+			self.assertEqual(spec["doctype"], "Pieza", pregunta)
+
+	def test_la_tabla_corta_sale_del_servidor(self):
+		def resultado():
+			return {
+				"columnas": list(self.COLUMNAS),
+				"filas": [list(self.VALORES)],
+				"cobertura": {},
+			}
+
+		with patch.object(api, "generate_spec", return_value=(SPEC_OK, INFO)) as gs, \
+			patch.object(api, "explain", return_value=("no debería llamarse", INFO)) as ex:
+			frappe.set_user("Administrator")
+			self.addCleanup(frappe.set_user, "Administrator")
+			with patch.object(api, "ejecutar", return_value=resultado()):
+				res = api.ask("¿cómo está la recolección?", universo="1")
+		self.assertIn("Resumen de piezas", res["respuesta"])
+		self.assertEqual(res["columnas"], ["Categoría", "Piezas"])
+		self.assertEqual(
+			[list(f) for f in res["filas"]],
+			[
+				["Ingresadas", "5,434"],
+				["Recolectadas", "1,514"],
+				["No recolectadas", "200"],
+				["Pendientes", "300"],
+			],
+		)
+		gs.assert_not_called()
+		ex.assert_not_called()
+
+	def test_el_detalle_sigue_pidiendo_las_dos_tablas(self):
+		self.assertTrue(api._pide_resumen("dame el resumen de piezas detallado"))
+		self.assertFalse(
+			api._es_resumen_corto(
+				{"aggregations": [{"alias": "total"}, {"alias": "recolectadas"}, {"alias": "pendientes"}]},
+				"dame el resumen de piezas detallado",
+			)
+		)
+		self.assertTrue(
+			api._es_resumen_corto(
+				{"aggregations": [{"alias": "total"}, {"alias": "recolectadas"}, {"alias": "pendientes"}]},
+				"¿cómo va la recolección?",
+			)
+		)
+
+
 class TestRangoDeFechasEnElChat(FrappeTestCase):
 	"""Toda pregunta con período muestra el mensaje "Del … al …"."""
 
@@ -2425,6 +2547,48 @@ class TestPeriodoSeleccionado(FrappeTestCase):
 		out = api._aplicar_periodo(self._spec(doctype="Taller"), "este_mes", "lista los talleres")
 		self.assertEqual(out["filters"], {})
 
+	def test_las_granularidades_no_cuentan_como_periodo(self):
+		# "del mes", "semana", "trimestre"… no fijan fechas: manda el selector.
+		for pregunta in (
+			"¿y del mes?",
+			"siniestros por semana",
+			"piezas del trimestre",
+			"el semestre",
+			"la quincena",
+		):
+			self.assertFalse(api._trae_periodo(pregunta), pregunta)
+		for pregunta in (
+			"esta semana",
+			"la semana pasada",
+			"la semana 3",
+			"el acumulado",
+			"todo el histórico",
+		):
+			self.assertTrue(api._trae_periodo(pregunta), pregunta)
+
+	def _spec_noviembre(self):
+		return self._spec(
+			{"fecha_hora_carga": ["between", "2026-11-01 00:00:00", "2026-11-30 23:59:59"]}
+		)
+
+	def test_el_selector_aplica_sin_periodo_especifico(self):
+		out = api._aplicar_periodo(self._spec_noviembre(), "mes_pasado", "¿y del mes?")
+		self.assertEqual(
+			out["filters"]["fecha_hora_carga"],
+			["between", "2026-10-01 00:00:00", "2026-10-31 23:59:59"],
+		)
+		out = api._aplicar_periodo(self._spec_noviembre(), "mes_pasado", "siniestros por semana")
+		self.assertEqual(
+			out["filters"]["fecha_hora_carga"],
+			["between", "2026-10-01 00:00:00", "2026-10-31 23:59:59"],
+		)
+		# "Acumulado"/"histórico" sí piden todo: el selector no acota.
+		out = api._aplicar_periodo(self._spec_noviembre(), "mes_pasado", "¿y el acumulado?")
+		self.assertEqual(
+			out["filters"]["fecha_hora_carga"],
+			["between", "2026-11-01 00:00:00", "2026-11-30 23:59:59"],
+		)
+
 	def test_la_pregunta_con_periodo_manda(self):
 		spec = self._spec({"fecha_hora_carga": ["between", "2026-09-01", "2026-09-30"]})
 		out = api._aplicar_periodo(spec, "este_anio", "piezas de septiembre")
@@ -2712,9 +2876,7 @@ class TestPrioridadPendientes(FrappeTestCase):
 		out = api._completar_prioridad_pendientes(
 			self._spec(), "¿cuál es la prioridad de las piezas pendientes?"
 		)
-		self.assertEqual(
-			out["fields"], ["siniestro", "marca", "modelo", "tipo", "piezades", "preciovale"]
-		)
+		self.assertEqual(out["fields"], api.COLUMNAS_PRIORIDAD)
 		self.assertEqual(out["aggregations"], [])
 		self.assertEqual(out["group_by"], [])
 		self.assertEqual(out["order_by"], [{"field": "preciovale", "dir": "desc"}])
@@ -2736,7 +2898,7 @@ class TestPrioridadPendientes(FrappeTestCase):
 
 	def test_titulo_y_columnas(self):
 		spec = {
-			"fields": ["siniestro", "marca", "modelo", "tipo", "piezades", "preciovale"],
+			"fields": list(api.COLUMNAS_PRIORIDAD),
 			"aggregations": [],
 			"filters": {
 				"id_estatus": ["is", "null"],
@@ -2751,6 +2913,7 @@ class TestPrioridadPendientes(FrappeTestCase):
 			("tipo", "Submarca"),
 			("piezades", "Nombre pieza"),
 			("preciovale", "Precio"),
+			("id_estatus", "Estatus"),
 		):
 			self.assertEqual(api._titulo_columna(campo), etiqueta)
 
@@ -2776,12 +2939,21 @@ class TestRespuestaDePrioridad(FrappeTestCase):
 
 	def test_columnas_exactas(self):
 		spec = {
-			"fields": ["siniestro", "marca", "modelo", "tipo", "piezades", "preciovale"],
+			"fields": list(api.COLUMNAS_PRIORIDAD),
 			"aggregations": [],
 		}
 		columnas = [api._titulo_columna(f) for f in spec["fields"]]
 		self.assertEqual(
-			columnas, ["Siniestro", "Marca", "Modelo", "Submarca", "Nombre pieza", "Precio"]
+			columnas,
+			[
+				"Siniestro",
+				"Marca",
+				"Modelo",
+				"Submarca",
+				"Nombre pieza",
+				"Precio",
+				"Estatus",
+			],
 		)
 
 
@@ -3811,6 +3983,17 @@ class TestSubmarcaSinLaPalabra(FrappeTestCase):
 		out = api._completar_valor_especifico(spec, "piezas de la marca Nissan en septiembre")
 		self.assertEqual(out["filters"]["marca"], ["=", "Nissan"])
 
+	def test_el_verbo_van_no_es_la_submarca_van(self):
+		out = api._completar_valor_especifico(
+			self._spec(), "¿cómo van las recolecciones?"
+		)
+		self.assertNotIn("tipo", out["filters"])
+		# Con "submarca" explícito el valor sí manda.
+		out = api._completar_valor_especifico(
+			self._spec(), "piezas de la submarca Van en septiembre"
+		)
+		self.assertEqual(out["filters"]["tipo"], ["like", "Van%"])
+
 
 class TestSinonimoDeQue(FrappeTestCase):
 	""""¿de qué …?" equivale a "¿qué …?"."""
@@ -3943,6 +4126,86 @@ class TestTablaComparativa(FrappeTestCase):
 		spec = {"doctype": "Taller", "fields": [], "filters": {}, "aggregations": []}
 		out = api._completar_dimension(spec, "talleres por región")
 		self.assertIs(out, spec)
+
+	def test_variantes_sin_por(self):
+		for pregunta in (
+			"tabla cruzada de marca y de región",
+			"tabla cruzada de la marca y de la región",
+			"tabla cruzada de marcas y regiones",
+			"tabla comparativa de marca y región",
+			"cruce de marca y región",
+			"cruza marca con región",
+			"cruzando marca y región",
+			"tabla de doble entrada de taller y tipo de pieza",
+			"tabla de dos dimensiones de marca y región",
+			"matriz de marca y región",
+			"pivote de marca y región",
+			"tabla de contingencia de marca y región",
+			"tabla dinámica de marca y región",
+			"tabla cruzada de marca y región del taller CELLINI",
+		):
+			self.assertTrue(api._pide_tabla_comparativa(pregunta), pregunta)
+		self.assertEqual(
+			api._dimensiones_del_cruce("tabla cruzada de marca y de región"),
+			["marca", "region_pais"],
+		)
+		self.assertEqual(
+			api._dimensiones_del_cruce(
+				"tabla de doble entrada de taller y tipo de pieza"
+			),
+			["taller_asignado", "parte_pieza"],
+		)
+		# Un solo lado no es cruce; un filtro de marca no se vuelve dimensión.
+		self.assertFalse(
+			api._pide_tabla_comparativa("tabla cruzada de región de la marca Nissan")
+		)
+		self.assertFalse(
+			api._pide_tabla_comparativa(
+				"tabla cruzada de la marca Nissan y de la región Norte"
+			)
+		)
+		self.assertFalse(api._pide_tabla_comparativa("tabla comparativa por marca"))
+
+	def test_comparativa_no_es_crecimiento(self):
+		pregunta = "tabla comparativa de siniestros por marca y región en septiembre"
+		self.assertTrue(api._pide_tabla_comparativa(pregunta))
+		self.assertFalse(api._pide_crecimiento_dimension(pregunta))
+		self.assertFalse(api._pide_crecimiento_periodos(pregunta))
+
+	def test_arma_el_cruce_sin_por(self):
+		out = api._completar_tabla_comparativa(
+			self._spec(), "tabla cruzada de marca y de región en septiembre"
+		)
+		self.assertEqual(out["group_by"], ["marca", "region_pais"])
+		self.assertEqual(out["aggregations"][0]["alias"], "piezas")
+		self.assertEqual(out["filters"]["fecha_hora_carga"][0], "between")
+
+	@patch.object(api, "explain", return_value=("no debería llamarse", INFO))
+	@patch.object(api, "generate_spec", return_value=(SPEC_OK, INFO))
+	@patch.object(
+		api,
+		"ejecutar",
+		return_value={
+			"columnas": ["marca", "region_pais", "piezas"],
+			"filas": [
+				["Nissan", "Norte", 10],
+				["Nissan", "CDMX y Área Metropolitana", 2],
+				["Vw", "Norte", 5],
+			],
+			"cobertura": {},
+		},
+	)
+	def test_ask_arma_el_cruce(self, mock_ejecutar, mock_spec, mock_exp):
+		frappe.set_user("Administrator")
+		self.addCleanup(frappe.set_user, "Administrator")
+		res = api.ask(
+			"tabla cruzada de marca y de región en septiembre", universo="1"
+		)
+		self.assertIn("Comparativa: Marca por Región", res["respuesta"])
+		self.assertEqual(res["columnas"], ["Marca", "Norte", "CDMX y Área Metropolitana"])
+		self.assertEqual(res["filas"], [["Nissan", "10", "2"], ["Vw", "5", "0"]])
+		mock_spec.assert_not_called()
+		mock_exp.assert_not_called()
 
 	def test_pivot_cruza_y_ordena(self):
 		resultado = {
@@ -4559,6 +4822,24 @@ class TestExplicacionEnCodigo(FrappeTestCase):
 		}
 		self.assertTrue(
 			api._explicacion_en_codigo(listado, "lista los talleres de la marca Nissan")
+		)
+
+	def test_la_ficha_del_taller_si(self):
+		ficha = {
+			"doctype": "Pieza",
+			"fields": [],
+			"filters": {"taller_asignado": ["=", "CELLINI"]},
+			"aggregations": [{"func": "count", "field": "*", "alias": "ingresadas"}],
+			"group_by": [],
+		}
+		self.assertTrue(
+			api._explicacion_en_codigo(ficha, "ficha del taller CELLINI")
+		)
+		self.assertTrue(
+			api._explicacion_en_codigo(ficha, "resumen del taller CELLINI en septiembre")
+		)
+		self.assertFalse(
+			api._explicacion_en_codigo(ficha, "efectividad del taller CELLINI")
 		)
 
 	def test_efectividad_y_conteos_no(self):
@@ -5695,6 +5976,1779 @@ class TestTrimestresYCuatrimestres(FrappeTestCase):
 		self.assertEqual(lados[1][1], ("2026-04-01 00:00:00", "2026-06-30 23:59:59"))
 
 
+class TestSemanas(FrappeTestCase):
+	"""Comparación de semanas: serie, cruce por dimensión y dos semanas."""
+
+	def test_pide_desglose_por_semana(self):
+		for pregunta in (
+			"siniestros por semana en septiembre",
+			"efectividad de las semanas de septiembre",
+			"crecimiento de piezas semana a semana",
+			"dame el reporte semanal",
+			"compara las semanas de septiembre",
+			"semanas por región",
+			"cada semana del mes",
+		):
+			self.assertTrue(api._pide_semanas(pregunta), pregunta)
+
+	def test_una_semana_no_es_desglose(self):
+		for pregunta in (
+			"piezas de esta semana",
+			"efectividad de la semana pasada",
+			"piezas de la semana 3 de septiembre",
+			"compara esta semana contra la semana pasada",
+			"¿cuántas piezas hay este mes?",
+		):
+			self.assertFalse(api._pide_semanas(pregunta), pregunta)
+
+	def test_rango_de_una_semana_del_mes(self):
+		self.assertEqual(
+			api._rango_de_lado("semana 3 de septiembre"),
+			("2026-09-15 00:00:00", "2026-09-21 23:59:59"),
+		)
+		self.assertEqual(
+			api._rango_de_lado("la primera semana de septiembre"),
+			("2026-09-01 00:00:00", "2026-09-07 23:59:59"),
+		)
+		self.assertEqual(
+			api._rango_de_lado("la semana 5 de septiembre"),
+			("2026-09-29 00:00:00", "2026-09-30 23:59:59"),
+		)
+		# En plural no es una semana concreta: es el mes completo.
+		self.assertEqual(
+			api._rango_de_lado("las semanas de septiembre"),
+			("2026-09-01 00:00:00", "2026-09-30 23:59:59"),
+		)
+
+	def test_esta_semana_y_la_pasada_son_lunes_a_domingo(self):
+		self.assertEqual(api._rango_de_lado("esta semana"), api._rango_de_periodo("esta_semana"))
+		self.assertEqual(
+			api._rango_de_lado("la semana pasada"), api._rango_de_periodo("semana_pasada")
+		)
+
+	def test_etiqueta_de_una_semana(self):
+		self.assertEqual(
+			api._etiqueta_de_rango(("2026-09-15 00:00:00", "2026-09-21 23:59:59")),
+			"Semana 3 de septiembre de 2026",
+		)
+		self.assertEqual(
+			api._etiqueta_de_rango(api._rango_de_periodo("esta_semana")), "Esta semana"
+		)
+		self.assertEqual(
+			api._etiqueta_de_rango(api._rango_de_periodo("semana_pasada")), "La semana pasada"
+		)
+
+	def test_etiqueta_de_la_clave(self):
+		self.assertEqual(api._etiqueta_semana("2026-09-S3"), "Semana 3 (15–21 sep)")
+		self.assertEqual(api._etiqueta_semana("2026-09-S3", True), "Semana 3 de sep (15–21)")
+		self.assertEqual(api._etiqueta_semana("semana 3"), "semana 3")
+
+	def test_compara_dos_semanas_del_mismo_mes(self):
+		izq, der = api._comparacion_clasificada("semana 1 contra semana 2 de septiembre")
+		self.assertEqual(izq[0], "periodo")
+		self.assertEqual(izq[1], ("2026-09-01 00:00:00", "2026-09-07 23:59:59"))
+		self.assertEqual(der[1], ("2026-09-08 00:00:00", "2026-09-14 23:59:59"))
+
+	def test_comparacion_de_esta_semana_contra_la_pasada(self):
+		izq, der = api._comparacion_clasificada("compara esta semana contra la semana pasada")
+		self.assertEqual(izq[0], "periodo")
+		self.assertEqual(izq[1], api._rango_de_periodo("esta_semana"))
+		self.assertEqual(der[1], api._rango_de_periodo("semana_pasada"))
+
+	def _spec(self):
+		return {
+			"doctype": "Pieza",
+			"fields": [],
+			"filters": {},
+			"aggregations": [{"func": "count", "field": "*", "alias": "piezas"}],
+			"group_by": [],
+			"order_by": [],
+			"limit": 10,
+		}
+
+	def test_serie_de_efectividad_por_semana(self):
+		out = api._completar_semanas(self._spec(), "efectividad por semana de septiembre")
+		self.assertEqual(out["group_by"], ["semana"])
+		self.assertEqual([a["alias"] for a in out["aggregations"]], list(api.ALIAS_EFECTIVIDAD))
+		self.assertEqual(out["order_by"], [{"field": "semana", "dir": "asc"}])
+		self.assertEqual(out["limit"], 500)
+		self.assertGreaterEqual(out.get("min_ingresadas") or 0, 1)
+
+	def test_serie_de_siniestros_por_semana(self):
+		out = api._completar_semanas(self._spec(), "siniestros por semana de septiembre")
+		agg = out["aggregations"][0]
+		self.assertEqual(agg["func"], "count_distinct")
+		self.assertEqual(agg["field"], "siniestro")
+		# count_distinct sin filtro propio (COUNT(DISTINCT CASE…) no es SQL).
+		self.assertNotIn("filtros", agg)
+		self.assertEqual(
+			out["filters"]["fecha_hora_carga"],
+			["between", "2026-09-01 00:00:00", "2026-09-30 23:59:59"],
+		)
+		self.assertEqual(out["group_by"], ["semana"])
+
+	def test_cruce_dimension_semana(self):
+		out = api._completar_semanas(
+			self._spec(), "siniestros por región por semana de septiembre"
+		)
+		self.assertEqual(out["group_by"], ["region_pais", "semana"])
+		self.assertEqual(out["order_by"][0], {"field": "semana", "dir": "asc"})
+
+	def test_sin_periodo_usa_el_mes_actual(self):
+		out = api._completar_semanas(self._spec(), "piezas por semana")
+		desde, hasta = api._periodo_mes_actual()
+		# El período va en el WHERE global: dentro del CASE el GROUP BY recorrería
+		# toda la tabla y devolvería semanas de otros meses en cero.
+		self.assertEqual(
+			out["filters"]["fecha_hora_carga"], ["between", desde, hasta]
+		)
+		self.assertNotIn("filtros", out["aggregations"][0])
+
+	def test_la_semana_con_mas_es_un_ranking(self):
+		self.assertTrue(api._pide_semanas("la semana con más siniestros"))
+		self.assertTrue(api._pide_top_semanal("la semana con más siniestros"))
+		self.assertFalse(api._pide_semanas("piezas de esta semana"))
+		self.assertFalse(api._pide_semanas("efectividad de la semana pasada"))
+
+	def test_ranking_semanal_de_siniestros(self):
+		out = api._completar_semanas(self._spec(), "¿qué semana tuvo más siniestros?")
+		self.assertEqual(out["group_by"], ["semana"])
+		self.assertEqual(out["limit"], 1)
+		self.assertEqual(out["order_by"], [{"field": "siniestros", "dir": "desc"}])
+		self.assertEqual(out["aggregations"][0]["alias"], "siniestros")
+
+	def test_ranking_semanal_de_menos_piezas(self):
+		out = api._completar_semanas(self._spec(), "la semana con menos piezas de septiembre")
+		self.assertEqual(out["limit"], 1)
+		self.assertEqual(out["order_by"], [{"field": "piezas", "dir": "asc"}])
+
+	def test_ranking_semanal_de_efectividad(self):
+		out = api._completar_semanas(self._spec(), "¿qué semana tuvo mayor efectividad?")
+		self.assertEqual(out["group_by"], ["semana"])
+		self.assertEqual(out["limit"], 1)
+		self.assertEqual(out["order_by"], [{"field": "recolectadas", "dir": "desc"}])
+		self.assertGreaterEqual(out.get("min_ingresadas") or 0, 1)
+
+	def test_ranking_semanal_en_plural(self):
+		out = api._completar_semanas(self._spec(), "¿qué semanas tuvieron más siniestros?")
+		self.assertEqual(out["limit"], 10)
+		out = api._completar_semanas(self._spec(), "las 3 semanas con más siniestros")
+		self.assertEqual(out["limit"], 3)
+
+	def test_titulo_del_ranking_semanal(self):
+		spec = {"group_by": ["semana"], "limit": 1, "aggregations": [{"alias": "siniestros"}]}
+		self.assertEqual(
+			api._titulo_semanal(spec, "¿qué semana tuvo más siniestros?"),
+			"Semana con más siniestros",
+		)
+
+	def test_una_semana_concreta_no_se_convierte_en_serie(self):
+		out = api._completar_semanas(self._spec(), "piezas de la semana 3 de septiembre")
+		self.assertEqual(out["group_by"], [])
+		self.assertEqual(out["aggregations"][0]["alias"], "piezas")
+
+	def test_cruce_de_efectividad_por_celdas(self):
+		spec = {
+			"group_by": ["region_pais", "semana"],
+			"aggregations": api._aggs_efectividad("2026-09-01", "2026-09-30"),
+			"min_ingresadas": 0,
+		}
+		resultado = {
+			"columnas": [
+				"region_pais",
+				"semana",
+				"total",
+				"recolectadas",
+				"recolectadas_inconsistentes",
+				"recolectadas_periodo",
+			],
+			"filas": [
+				["Norte", "Semana 1 (1–7 sep)", 100, 40, 10, 0],
+				["Norte", "Semana 2 (8–14 sep)", 50, 0, 0, 0],
+				["Sur", "Semana 1 (1–7 sep)", 20, 10, 0, 0],
+				# Rezagadas de agosto: no crean una columna ni una fila.
+				["Sin región", "Semana 3 (15–21 ago)", 0, 0, 0, 5],
+			],
+		}
+		tabla = api._tabla_semanal_por_dimension(
+			spec, resultado, "efectividad por región por semana"
+		)
+		self.assertEqual(tabla[0], ["Región", "Semana 1 (1–7 sep)", "Semana 2 (8–14 sep)"])
+		self.assertEqual(tabla[1], [["Norte", "50.0%", "0.0%"], ["Sur", "50.0%", "—"]])
+		self.assertEqual(tabla[2], 0)
+
+	def test_cruce_de_conteos(self):
+		spec = {
+			"group_by": ["marca", "semana"],
+			"aggregations": [{"func": "count", "field": "*", "alias": "siniestros"}],
+		}
+		resultado = {
+			"columnas": ["marca", "semana", "siniestros"],
+			"filas": [
+				["Nissan", "Semana 1", 10],
+				["Nissan", "Semana 2", 5],
+				["Vw", "Semana 1", 7],
+			],
+		}
+		tabla = api._tabla_semanal_por_dimension(
+			spec, resultado, "siniestros por marca por semana"
+		)
+		self.assertEqual(tabla[0], ["Marca", "Semana 1", "Semana 2"])
+		self.assertEqual(tabla[1], [["Nissan", 10, 5], ["Vw", 7, "—"]])
+
+	def test_serie_semanal_con_variacion(self):
+		resultado = {
+			"columnas": ["semana", "piezas"],
+			"filas": [["Semana 1 (1–7 sep)", 100], ["Semana 2 (8–14 sep)", 150]],
+		}
+		out = api._serie_semanal(resultado)
+		self.assertEqual(out["columnas"], ["semana", "piezas", "variacion"])
+		self.assertEqual(out["filas"][0][2], "—")
+		self.assertEqual(out["filas"][1][2], "+50.0%")
+
+	def test_la_semana_en_curso_no_se_compara_si_no_termino(self):
+		hoy = frappe.utils.getdate(frappe.utils.nowdate())
+		numero = (hoy.day - 1) // 7 + 1
+		ultimo = frappe.utils.getdate(frappe.utils.get_last_day(hoy))
+		if hoy.day >= min(numero * 7, ultimo.day):
+			self.skipTest("la semana en curso ya terminó")
+		etiqueta = api._etiqueta_semana(f"{hoy:%Y-%m}-S{numero}")
+		resultado = {
+			"columnas": ["semana", "piezas"],
+			"filas": [["Semana anterior", 100], [etiqueta, 10]],
+		}
+		out = api._serie_semanal(resultado)
+		self.assertEqual([f[0] for f in out["filas"]], ["Semana anterior"])
+
+	@patch.object(api, "explain", return_value=("no debería llamarse", INFO))
+	@patch.object(api, "generate_spec", return_value=(SPEC_OK, INFO))
+	@patch.object(
+		api,
+		"ejecutar",
+		return_value={
+			"columnas": ["semana", "siniestros"],
+			"filas": [["2026-09-S1", 10], ["2026-09-S4", 1053]],
+			"cobertura": {},
+		},
+	)
+	def test_el_ranking_semanal_no_depende_del_modelo(
+		self, mock_ejecutar, mock_spec, mock_exp
+	):
+		# El caso reportado: contestaba con el total del período ("5,753
+		# piezas") en vez de decir qué semana tuvo más siniestros.
+		frappe.set_user("Administrator")
+		self.addCleanup(frappe.set_user, "Administrator")
+		res = api.ask("¿qué semana tuvo más siniestros en septiembre?", universo="1")
+		self.assertEqual(res["filas"], [["Semana 4 (22–28 sep)", "1,053"]])
+		self.assertIn("Semana 4 (22–28 sep) tuvo más siniestros: 1,053.", res["respuesta"])
+		mock_exp.assert_not_called()
+
+	def test_semanas_legibles(self):
+		resultado = {"columnas": ["semana", "piezas"], "filas": [["2026-09-S1", 10]]}
+		out = api._semanas_legibles({"group_by": ["semana"]}, resultado)
+		self.assertEqual(out["filas"], [["Semana 1 (1–7 sep)", 10]])
+
+
+class TestAnalisisDeComparacion(FrappeTestCase):
+	"""Lectura determinista de “A contra B” (Lo que veo / Ojo con esto)."""
+
+	def _lados(self, pregunta="compara agosto contra julio"):
+		return api._comparacion_clasificada(pregunta)
+
+	def test_dos_periodos_de_efectividad(self):
+		tabla = (
+			["Concepto", "Agosto de 2026", "Julio de 2026"],
+			[
+				["Ingresadas", 3183, 7514],
+				["Recolectadas", 111, 3048],
+				["Efectividad", "3.5%", "40.6%"],
+				["Objetivo", "Por debajo", "Por debajo"],
+			],
+		)
+		out = api._analisis_comparacion(tabla, self._lados(), {})
+		self.assertEqual(out["tipo"], "efectividad")
+		self.assertTrue(
+			any("3.5%" in punto and "40.6%" in punto for punto in out["puntos"])
+		)
+		self.assertTrue(
+			any("significativo" in aviso for aviso in out["ojo"]), out["ojo"]
+		)
+		self.assertTrue(any("umbral de alerta" in a for a in out["ojo"]))
+
+	def test_dos_grupos(self):
+		lados = self._lados("efectividad de Nissan contra Chevrolet en septiembre")
+		tabla = (
+			["Marca", "Ingresadas", "Recolectadas", "Efectividad", "Objetivo"],
+			[
+				["Nissan", 1128, 805, "71.4%", "Por debajo"],
+				["Chevrolet", 669, 585, "87.4%", "Por encima"],
+			],
+		)
+		out = api._analisis_comparacion(tabla, lados, {})
+		self.assertIn("Chevrolet recolecta más: 16.0 pp de diferencia.", out["puntos"])
+
+	def test_dos_periodos_de_un_conteo(self):
+		lados = self._lados("piezas de agosto contra julio")
+		tabla = (["Agosto de 2026", "Julio de 2026"], [[3183, 7514]])
+		out = api._analisis_comparacion(tabla, lados, {})
+		self.assertTrue(
+			any("Julio de 2026 queda 136.1% por encima" in p for p in out["puntos"]),
+			out["puntos"],
+		)
+
+	def test_sin_tabla_no_hay_lectura(self):
+		self.assertIsNone(api._analisis_comparacion(None, self._lados(), {}))
+		self.assertIsNone(api._analisis_comparacion(([], []), self._lados(), {}))
+
+
+class TestPiezasDeSiniestro(FrappeTestCase):
+	"""Piezas y estatus de un siniestro concreto (dueño, 2026-11-28)."""
+
+	def test_extrae_el_siniestro(self):
+		for pregunta, valor in (
+			("piezas del siniestro AFMX26967-25-2", "AFMX26967-25-2"),
+			("¿cuántas piezas tiene el siniestro 123456?", "123456"),
+			("estatus de las piezas del siniestro 285886-1", "285886-1"),
+			("piezas del siniestro: AFCH10092-26-2", "AFCH10092-26-2"),
+			("piezas del siniestro No. 285886-1", "285886-1"),
+			("piezas del siniestro nro. AFMX26967-25-2", "AFMX26967-25-2"),
+		):
+			self.assertEqual(api._siniestro_de_la_pregunta(pregunta), valor, pregunta)
+
+	def test_no_confunde_periodos_ni_genericos(self):
+		for pregunta in (
+			"siniestros de 2026",
+			"piezas por siniestro de la marca Nissan",
+			"promedio de piezas por siniestro de la marca Nissan",
+			"¿cuántos siniestros hubo en septiembre?",
+			"siniestros con piezas pendientes",
+			"¿cuál es el siniestro con más piezas?",
+		):
+			self.assertIsNone(api._siniestro_de_la_pregunta(pregunta), pregunta)
+
+	def test_detecta_la_familia(self):
+		self.assertTrue(api._pide_piezas_de_siniestro("piezas del siniestro AFMX26967-25-2"))
+		self.assertTrue(
+			api._pide_piezas_de_siniestro("¿cuántas piezas tiene el siniestro 123456?")
+		)
+		self.assertFalse(api._pide_piezas_de_siniestro("piezas por siniestro de la marca Nissan"))
+		self.assertFalse(api._pide_piezas_de_siniestro("siniestros de 2026"))
+
+	def test_variantes(self):
+		pregunta = "piezas por estatus del siniestro AFMX26967-25-2"
+		self.assertTrue(api._pide_piezas_de_siniestro_por_estatus(pregunta))
+		self.assertFalse(api._pide_conteo_piezas_siniestro(pregunta))
+		self.assertTrue(
+			api._pide_conteo_piezas_siniestro("¿cuántas piezas tiene el siniestro 123456?")
+		)
+		self.assertFalse(
+			api._pide_conteo_piezas_siniestro("dame las piezas del siniestro 123456")
+		)
+		self.assertFalse(
+			api._pide_conteo_piezas_siniestro(
+				"¿cuántas piezas y su estatus tiene el siniestro 123456?"
+			)
+		)
+
+	def _spec(self):
+		return {
+			"doctype": "Pieza",
+			"fields": [],
+			"filters": {"fecha_hora_carga": ["between", "2026-09-01", "2026-09-30"]},
+			"aggregations": [{"func": "count", "field": "*", "alias": "piezas"}],
+			"group_by": [],
+			"order_by": [],
+			"limit": 10,
+		}
+
+	def test_listado_sin_periodo(self):
+		out = api._completar_piezas_de_siniestro(
+			self._spec(), "piezas del siniestro AFMX26967-25-2"
+		)
+		self.assertEqual(out["filters"], {"siniestro": ["=", "AFMX26967-25-2"]})
+		self.assertEqual(
+			out["fields"],
+			[
+				"piezades",
+				"parte_pieza",
+				"id_estatus",
+				"fecha_hora_recoleccion",
+				"taller_asignado",
+			],
+		)
+		self.assertEqual(out["aggregations"], [])
+		self.assertEqual(out["limit"], 100)
+
+	def test_conserva_los_filtros_de_valor(self):
+		spec = self._spec()
+		spec["filters"]["marca"] = ["=", "NISSAN"]
+		out = api._completar_piezas_de_siniestro(
+			spec, "piezas de la marca Nissan del siniestro AFMX26967-25-2"
+		)
+		self.assertEqual(out["filters"]["marca"], ["=", "NISSAN"])
+		self.assertEqual(out["filters"]["siniestro"], ["=", "AFMX26967-25-2"])
+
+	def test_semana_concreta_del_siniestro(self):
+		pregunta = "piezas del siniestro AFMX-1 en la semana 3 de septiembre"
+		spec = self._spec()
+		spec["filters"] = {
+			"fecha_hora_carga": ["between", *api._rango_de_comparacion(pregunta)]
+		}
+		out = api._completar_piezas_de_siniestro(spec, pregunta)
+		self.assertEqual(
+			out["filters"]["fecha_hora_carga"],
+			["between", "2026-09-15 00:00:00", "2026-09-21 23:59:59"],
+		)
+
+	def test_listado_con_periodo_explicito(self):
+		out = api._completar_piezas_de_siniestro(
+			self._spec(),
+			"piezas del siniestro AFMX26967-25-2 en septiembre",
+		)
+		self.assertEqual(
+			out["filters"]["fecha_hora_carga"],
+			["between", "2026-09-01", "2026-09-30"],
+		)
+
+	def test_conteo(self):
+		out = api._completar_piezas_de_siniestro(
+			self._spec(), "¿cuántas piezas tiene el siniestro AFMX26967-25-2?"
+		)
+		self.assertEqual(out["aggregations"][0]["alias"], "piezas")
+		self.assertEqual(out["group_by"], [])
+		self.assertEqual(out["limit"], 1)
+		self.assertEqual(out["fields"], [])
+
+	def test_por_estatus(self):
+		out = api._completar_piezas_de_siniestro(
+			self._spec(), "piezas por estatus del siniestro AFMX26967-25-2"
+		)
+		self.assertEqual(out["group_by"], ["id_estatus"])
+		self.assertEqual(out["order_by"], [{"field": "piezas", "dir": "desc"}])
+
+	def test_el_selector_no_acota_el_siniestro(self):
+		out = api._completar_piezas_de_siniestro(
+			self._spec(), "piezas del siniestro AFMX26967-25-2"
+		)
+		out = api._aplicar_periodo(out, "este_mes", "piezas del siniestro AFMX26967-25-2")
+		self.assertNotIn("fecha_hora_carga", out["filters"])
+
+	def test_estatus_y_fechas_legibles(self):
+		resultado = {
+			"columnas": ["id_estatus", "fecha_hora_recoleccion"],
+			"filas": [["100", "2026-09-30 10:00:00"], [None, None]],
+		}
+		out = api._estatus_y_fechas_piezas(resultado)
+		self.assertEqual(out["filas"][0], ["Recolectado", "2026-09-30"])
+		self.assertEqual(out["filas"][1], ["Pendiente", "—"])
+
+	@patch.object(api, "explain", return_value=("no debería llamarse", INFO))
+	@patch.object(api, "generate_spec", return_value=(SPEC_OK, INFO))
+	@patch.object(
+		api,
+		"ejecutar",
+		return_value={
+			"columnas": [
+				"piezades",
+				"parte_pieza",
+				"id_estatus",
+				"fecha_hora_recoleccion",
+				"taller_asignado",
+			],
+			"filas": [
+				["FACIA DEL.", "FACIA", "100", "2026-09-30 10:00:00", "CELLINI"],
+				["FARO I.", "FARO", None, None, "CELLINI"],
+			],
+			"cobertura": {},
+		},
+	)
+	def test_ask_lista_las_piezas_con_estatus(self, mock_ejecutar, mock_spec, mock_exp):
+		frappe.set_user("Administrator")
+		self.addCleanup(frappe.set_user, "Administrator")
+		res = api.ask("piezas del siniestro AFMX26967-25-2", universo="1")
+		self.assertIn("Piezas del siniestro AFMX26967-25-2", res["respuesta"])
+		self.assertIn("2 piezas.", res["respuesta"])
+		self.assertEqual(
+			res["columnas"],
+			["Nombre pieza", "Tipo de pieza", "Estatus", "Fecha de recolección", "Taller"],
+		)
+		self.assertEqual(res["filas"][0], ["FACIA DEL.", "FACIA", "Recolectado", "2026-09-30", "CELLINI"])
+		self.assertEqual(res["filas"][1][2], "Pendiente")
+		self.assertEqual(res["filas"][1][3], "—")
+		mock_exp.assert_not_called()
+
+
+class TestPiezasPorEstatus(FrappeTestCase):
+	"""Piezas de un estatus (y un taller) con el estatus legible."""
+
+	def test_estatus_mencionado(self):
+		self.assertEqual(
+			api._estatus_mencionado("piezas con estatus Pieza no localizada")["condicion"],
+			["=", "206"],
+		)
+		self.assertEqual(
+			api._estatus_mencionado("lista las piezas con estatus 100")["condicion"],
+			["=", "100"],
+		)
+		self.assertEqual(
+			api._estatus_mencionado('piezas con estatus "206"')["condicion"],
+			["=", "206"],
+		)
+		self.assertEqual(
+			api._estatus_mencionado("piezas con status No recolectado")["condicion"],
+			["=", "200"],
+		)
+		self.assertEqual(
+			api._estatus_mencionado("piezas con estatus perdida total")["condicion"],
+			["=", "202"],
+		)
+		self.assertEqual(
+			api._estatus_mencionado("piezas con estatus pendiente")["condicion"],
+			["is", "empty"],
+		)
+		# Sin la palabra estatus no es un filtro de estatus.
+		self.assertIsNone(api._estatus_mencionado("piezas no recolectadas del taller X"))
+
+	def test_detecta_la_familia(self):
+		for pregunta in (
+			"lista las piezas con estatus Pieza no localizada del taller CELLINI",
+			"piezas con estatus 206",
+			"¿cuántas piezas con estatus 206 del taller CELLINI?",
+			"dame las piezas con status No recolectado del CDR CRASH AUTOMOTRIZ",
+		):
+			self.assertTrue(api._pide_piezas_por_estatus(pregunta), pregunta)
+		for pregunta in (
+			"estatus de las piezas del taller CELLINI",
+			"piezas con estatus 206 del siniestro AFMX26967-25-2",
+			"piezas con estatus 206 del taller INEXISTENTE XYZ",
+			"piezas no recolectadas del taller CELLINI",
+		):
+			self.assertFalse(api._pide_piezas_por_estatus(pregunta), pregunta)
+
+	def test_conteo(self):
+		self.assertTrue(
+			api._pide_conteo_piezas_estatus(
+				"¿cuántas piezas con estatus 206 del taller CELLINI?"
+			)
+		)
+		self.assertFalse(
+			api._pide_conteo_piezas_estatus(
+				"lista las piezas con estatus 206 del taller CELLINI"
+			)
+		)
+
+	def _spec(self):
+		return {
+			"doctype": "Pieza",
+			"fields": [],
+			"filters": {"fecha_hora_carga": ["between", "2026-09-01", "2026-09-30"]},
+			"aggregations": [{"func": "count", "field": "*", "alias": "piezas"}],
+			"group_by": [],
+			"order_by": [],
+			"limit": 10,
+		}
+
+	def test_listado_con_taller_y_sin_periodo(self):
+		out = api._completar_piezas_por_estatus(
+			self._spec(),
+			"lista las piezas con estatus Pieza no localizada del taller CELLINI",
+		)
+		self.assertEqual(out["filters"]["id_estatus"], ["=", "206"])
+		self.assertEqual(out["filters"]["taller_asignado"], ["=", "CELLINI"])
+		self.assertNotIn("fecha_hora_carga", out["filters"])
+		self.assertEqual(out["aggregations"], [])
+		self.assertEqual(out["fields"][0], "siniestro")
+		self.assertEqual(out["limit"], 100)
+
+	def test_conserva_los_filtros_de_valor(self):
+		spec = self._spec()
+		spec["filters"]["marca"] = ["=", "NISSAN"]
+		out = api._completar_piezas_por_estatus(
+			spec, "lista las piezas con estatus 206 de la marca Nissan del taller CELLINI"
+		)
+		self.assertEqual(out["filters"]["marca"], ["=", "NISSAN"])
+		self.assertEqual(out["filters"]["id_estatus"], ["=", "206"])
+		self.assertEqual(out["filters"]["taller_asignado"], ["=", "CELLINI"])
+
+	def test_listado_con_periodo_explicito(self):
+		out = api._completar_piezas_por_estatus(
+			self._spec(),
+			"lista las piezas con estatus 206 del taller CELLINI en septiembre",
+		)
+		self.assertEqual(
+			out["filters"]["fecha_hora_carga"],
+			["between", "2026-09-01", "2026-09-30"],
+		)
+
+	def test_el_selector_acota_el_listado(self):
+		out = api._completar_piezas_por_estatus(
+			self._spec(), "lista las piezas con estatus 206 del taller CELLINI"
+		)
+		out = api._aplicar_periodo(
+			out, "este_mes", "lista las piezas con estatus 206 del taller CELLINI"
+		)
+		self.assertIn("fecha_hora_carga", out["filters"])
+
+	def test_conteo_y_pendientes(self):
+		out = api._completar_piezas_por_estatus(
+			self._spec(), "¿cuántas piezas con estatus pendiente del taller CELLINI?"
+		)
+		self.assertEqual(out["filters"]["id_estatus"], ["is", "empty"])
+		self.assertEqual(out["aggregations"][0]["alias"], "piezas")
+		self.assertEqual(out["group_by"], [])
+		self.assertEqual(out["limit"], 1)
+
+	def test_estatus_legible(self):
+		self.assertTrue(
+			api._es_piezas_por_estatus(
+				{"filters": {"id_estatus": ["=", "206"]}},
+				"piezas con estatus 206 del taller CELLINI",
+			)
+		)
+
+	def test_valores_como_parametros(self):
+		self.assertEqual(
+			api._estatus_mencionado('status="206"')["condicion"], ["=", "206"]
+		)
+		self.assertEqual(
+			api._estatus_mencionado('status="Pieza no localizada"')["condicion"],
+			["=", "206"],
+		)
+		self.assertEqual(
+			api._estatus_mencionado('{"status": "206"}')["condicion"], ["=", "206"]
+		)
+		self.assertTrue(
+			api._pide_piezas_por_estatus(
+				'lista las piezas status="Pieza no localizada" taller="CELLINI"'
+			)
+		)
+		self.assertEqual(
+			api._taller_mencionado('status=206 taller=CELLINI')[0], "CELLINI"
+		)
+
+	def test_lista_sin_la_palabra_estatus(self):
+		out = api._completar_piezas_por_estatus(
+			self._spec(), "lista las piezas no localizadas del taller CELLINI"
+		)
+		self.assertEqual(out["filters"]["id_estatus"], ["=", "206"])
+		self.assertEqual(out["filters"]["taller_asignado"], ["=", "CELLINI"])
+		self.assertEqual(out["aggregations"], [])
+		self.assertEqual(out["fields"][0], "siniestro")
+
+	def test_lista_por_estatus_sin_taller(self):
+		out = api._completar_piezas_por_estatus(
+			self._spec(), "lista las piezas no localizadas"
+		)
+		self.assertEqual(out["filters"]["id_estatus"], ["=", "206"])
+		self.assertNotIn("taller_asignado", out["filters"])
+		self.assertEqual(out["fields"][0], "siniestro")
+
+	def test_por_taller_con_listado_no_es_estatus(self):
+		# "lista ... por taller" es el conteo por taller, no el estatus 206.
+		self.assertFalse(
+			api._pide_piezas_por_estatus("lista las piezas no localizadas por taller")
+		)
+		self.assertTrue(
+			api._pide_no_localizadas("lista las piezas no localizadas por taller")
+		)
+		self.assertFalse(api._pide_piezas_por_estatus("lista las piezas recolectadas"))
+
+	def test_lista_las_piezas_de_un_taller(self):
+		out = api._completar_piezas_por_estatus(
+			self._spec(), "lista las piezas del taller CELLINI"
+		)
+		self.assertEqual(out["filters"]["taller_asignado"], ["=", "CELLINI"])
+		self.assertNotIn("id_estatus", out["filters"])
+		self.assertEqual(out["aggregations"], [])
+		self.assertEqual(out["limit"], 100)
+
+	def test_cuenta_las_piezas_de_un_taller(self):
+		out = api._completar_piezas_por_estatus(
+			self._spec(), "¿cuántas piezas del taller CELLINI?"
+		)
+		self.assertEqual(out["filters"]["taller_asignado"], ["=", "CELLINI"])
+		self.assertEqual(out["aggregations"][0]["alias"], "piezas")
+		self.assertEqual(out["limit"], 1)
+
+	def test_el_spec_se_arma_sin_modelo(self):
+		# El listado y el conteo de un taller no dependen del proveedor.
+		for pregunta in (
+			"lista las piezas del taller CELLINI",
+			"¿cuántas piezas del taller CELLINI?",
+			"lista las piezas con estatus 206 del taller CELLINI",
+		):
+			spec = api._spec_sin_modelo(pregunta)
+			self.assertIsNotNone(spec, pregunta)
+			self.assertEqual(spec["doctype"], "Pieza", pregunta)
+		# Las familias con formato propio conservan su camino.
+		# El resumen de piezas también se arma en código (2026-12-01).
+		self.assertIsNotNone(api._spec_sin_modelo("muestra el resumen de piezas"))
+		self.assertIsNone(api._spec_sin_modelo("efectividad por taller"))
+
+	@patch.object(api, "explain", return_value=("no debería llamarse", INFO))
+	@patch.object(api, "generate_spec", return_value=(SPEC_OK, INFO))
+	@patch.object(
+		api,
+		"ejecutar",
+		return_value={"columnas": ["piezas"], "filas": [[0]], "cobertura": {}},
+	)
+	def test_el_conteo_del_taller_no_se_amplia_al_anio(
+		self, mock_ejecutar, mock_spec, mock_exp
+	):
+		frappe.set_user("Administrator")
+		self.addCleanup(frappe.set_user, "Administrator")
+		res = api.ask("¿cuántas piezas del taller CELLINI?", universo="1")
+		self.assertFalse(res["periodo_del_texto"])
+		desde, _ = api._periodo_mes_actual()
+		self.assertEqual(res["rango"]["desde"], desde)
+		self.assertIn("0 piezas del taller CELLINI.", res["respuesta"])
+		mock_spec.assert_not_called()
+		mock_exp.assert_not_called()
+
+	@patch.object(api, "explain", return_value=("no debería llamarse", INFO))
+	@patch.object(api, "generate_spec", return_value=(SPEC_OK, INFO))
+	def test_el_aviso_de_100_no_sugiere_lo_que_ya_esta_filtrado(
+		self, mock_spec, mock_exp
+	):
+		frappe.set_user("Administrator")
+		self.addCleanup(frappe.set_user, "Administrator")
+		filas = [
+			[f"AF{i}-26-2", "FACIA DEL.", "FACIA", "100", "2026-11-21", "CELLINI"]
+			for i in range(100)
+		]
+		with patch.object(
+			api,
+			"ejecutar",
+			return_value={
+				"columnas": [
+					"siniestro",
+					"piezades",
+					"parte_pieza",
+					"id_estatus",
+					"fecha_hora_recoleccion",
+					"taller_asignado",
+				],
+				"filas": filas,
+				"cobertura": {},
+			},
+		):
+			res = api.ask(
+				"lista las piezas con estatus Recolectado del taller CELLINI",
+				universo="1",
+			)
+		self.assertIn(
+			"Se muestran las primeras 100; acota el período.", res["respuesta"]
+		)
+		self.assertNotIn("acota el período o el estatus", res["respuesta"])
+		with patch.object(
+			api,
+			"ejecutar",
+			return_value={
+				"columnas": [
+					"siniestro",
+					"piezades",
+					"parte_pieza",
+					"id_estatus",
+					"fecha_hora_recoleccion",
+					"taller_asignado",
+				],
+				"filas": filas,
+				"cobertura": {},
+			},
+		):
+			res = api.ask("lista las piezas del taller CELLINI", universo="1")
+		self.assertIn(
+			"Se muestran las primeras 100; acota el período o el estatus.",
+			res["respuesta"],
+		)
+		mock_spec.assert_not_called()
+		mock_exp.assert_not_called()
+
+
+	def test_no_pisa_los_listados_de_precio_del_taller(self):
+		for pregunta in (
+			"lista los precios de las piezas del taller CELLINI",
+			"lista las piezas más caras del taller CELLINI",
+			"lista las piezas con su precio del taller CELLINI",
+			"lista las piezas pendientes del taller CELLINI",
+		):
+			self.assertFalse(api._taller_de_piezas(pregunta), pregunta)
+
+	@patch.object(api, "explain", return_value=("no debería llamarse", INFO))
+	@patch.object(api, "generate_spec", return_value=(SPEC_OK, INFO))
+	@patch.object(
+		api,
+		"ejecutar",
+		return_value={
+			"columnas": [
+				"siniestro",
+				"piezades",
+				"parte_pieza",
+				"id_estatus",
+				"fecha_hora_recoleccion",
+				"taller_asignado",
+			],
+			"filas": [
+				["AFMX1-26-2", "FACIA DEL.", "FACIA", None, None, "CELLINI"],
+			],
+			"cobertura": {},
+		},
+	)
+	def test_ask_lista_las_piezas_de_un_taller(
+		self, mock_ejecutar, mock_spec, mock_exp
+	):
+		frappe.set_user("Administrator")
+		self.addCleanup(frappe.set_user, "Administrator")
+		res = api.ask("lista las piezas del taller CELLINI", universo="1")
+		self.assertIn("Piezas del taller CELLINI", res["respuesta"])
+		self.assertIn("1 piezas", res["respuesta"])
+		mock_exp.assert_not_called()
+
+	@patch.object(api, "explain", return_value=("no debería llamarse", INFO))
+	@patch.object(api, "generate_spec", return_value=(SPEC_OK, INFO))
+	@patch.object(
+		api,
+		"ejecutar",
+		return_value={
+			"columnas": [
+				"siniestro",
+				"piezades",
+				"parte_pieza",
+				"id_estatus",
+				"fecha_hora_recoleccion",
+				"taller_asignado",
+			],
+			"filas": [],
+			"cobertura": {},
+		},
+	)
+	def test_sin_piezas_no_amplia_al_anio(self, mock_ejecutar, mock_spec, mock_exp):
+		frappe.set_user("Administrator")
+		self.addCleanup(frappe.set_user, "Administrator")
+		res = api.ask(
+			"lista las piezas con estatus Pieza no localizada del taller CELLINI",
+			universo="1",
+		)
+		self.assertFalse(res["periodo_del_texto"])
+		desde, _ = api._periodo_mes_actual()
+		self.assertEqual(res["rango"]["desde"], desde)
+		self.assertIn("No hay piezas con ese estatus", res["respuesta"])
+
+	@patch.object(api, "explain", return_value=("no debería llamarse", INFO))
+	@patch.object(api, "generate_spec", return_value=(SPEC_OK, INFO))
+	@patch.object(
+		api,
+		"ejecutar",
+		return_value={
+			"columnas": [
+				"siniestro",
+				"piezades",
+				"parte_pieza",
+				"id_estatus",
+				"fecha_hora_recoleccion",
+				"taller_asignado",
+			],
+			"filas": [
+				["AFMX1-26-2", "FACIA DEL.", "FACIA", "206", "2026-11-22", "CELLINI"],
+				["AFMX2-26-2", "FARO I.", "FARO", None, None, "CELLINI"],
+			],
+			"cobertura": {},
+		},
+	)
+	def test_ask_lista_las_piezas_por_estatus(self, mock_ejecutar, mock_spec, mock_exp):
+		frappe.set_user("Administrator")
+		self.addCleanup(frappe.set_user, "Administrator")
+		res = api.ask(
+			"lista las piezas con estatus Pieza no localizada del taller CELLINI",
+			universo="1",
+		)
+		self.assertIn("Piezas con estatus Pieza no localizada del taller CELLINI", res["respuesta"])
+		self.assertIn("2 piezas.", res["respuesta"])
+		self.assertEqual(
+			res["columnas"],
+			[
+				"Siniestro",
+				"Nombre pieza",
+				"Tipo de pieza",
+				"Estatus",
+				"Fecha de recolección",
+				"Taller",
+			],
+		)
+		self.assertEqual(res["filas"][0][3], "Pieza no localizada")
+		self.assertEqual(res["filas"][1][3], "Pendiente")
+		mock_exp.assert_not_called()
+
+	def test_desglose_por_dimension(self):
+		for pregunta, dimension in (
+			("lista las piezas con estatus 206 por taller", "taller_asignado"),
+			("¿cuántas piezas con estatus 206 hay por taller?", "taller_asignado"),
+			("piezas con estatus Recolectado por región", "region_pais"),
+			("piezas con estatus no localizada por plaza", "id_plaza"),
+			("piezas con estatus 206 por tipo de pieza", "parte_pieza"),
+		):
+			out = api._completar_piezas_por_estatus(self._spec(), pregunta)
+			self.assertEqual(out["group_by"], [dimension], pregunta)
+			self.assertEqual(out["aggregations"][0]["alias"], "piezas")
+			self.assertEqual(out["order_by"], [{"field": "piezas", "dir": "desc"}])
+			self.assertEqual(out["limit"], 50)
+			self.assertIn("id_estatus", out["filters"])
+
+	def test_conserva_los_filtros_de_la_dimension(self):
+		spec = self._spec()
+		spec["filters"]["marca"] = ["=", "NISSAN"]
+		out = api._completar_piezas_por_estatus(
+			spec, "lista las piezas con estatus 206 de la marca Nissan por taller"
+		)
+		self.assertEqual(out["group_by"], ["taller_asignado"])
+		self.assertEqual(out["filters"]["marca"], ["=", "NISSAN"])
+		self.assertEqual(out["filters"]["id_estatus"], ["=", "206"])
+
+	def test_el_id_del_estatus_no_es_submarca(self):
+		# El catálogo `tipo` trae valores numéricos ("206"): el id del estatus no
+		# debe entrar como filtro de submarca.
+		out = api._completar_valor_especifico(
+			self._spec(), "lista las piezas con estatus 206 de la marca Nissan"
+		)
+		self.assertNotIn("tipo", out["filters"])
+		self.assertEqual(out["filters"]["marca"], ["=", "NISSAN"])
+
+	@patch.object(api, "explain", return_value=("no debería llamarse", INFO))
+	@patch.object(api, "generate_spec", return_value=(SPEC_OK, INFO))
+	@patch.object(
+		api,
+		"ejecutar",
+		return_value={
+			"columnas": ["taller_asignado", "piezas"],
+			"filas": [
+				["QUALITY CAR MORELIA", 18],
+				["REPARACIONES AL MOMENTO", 17],
+			],
+			"cobertura": {},
+		},
+	)
+	def test_ask_desglose_por_taller(
+		self, mock_ejecutar, mock_spec, mock_exp
+	):
+		frappe.set_user("Administrator")
+		self.addCleanup(frappe.set_user, "Administrator")
+		res = api.ask(
+			"lista las piezas con estatus 206 por taller", universo="1"
+		)
+		self.assertIn(
+			"Piezas con estatus Pieza no localizada por Taller", res["respuesta"]
+		)
+		self.assertEqual(res["columnas"], ["Taller", "Piezas"])
+		self.assertEqual(
+			res["filas"],
+			[["QUALITY CAR MORELIA", "18"], ["REPARACIONES AL MOMENTO", "17"]],
+		)
+		self.assertEqual(res["spec"]["filters"]["id_estatus"], ["=", "206"])
+		mock_spec.assert_not_called()
+		mock_exp.assert_not_called()
+
+
+class TestTopPorPrecioDeTaller(FrappeTestCase):
+	"""Top 10 por precio de una categoría de piezas de un taller (2026-12-01)."""
+
+	def test_detecta_las_categorias(self):
+		for pregunta, clave in (
+			("dame las piezas ingresadas del taller CELLINI", "ingresadas"),
+			("top 10 de piezas recolectadas del taller CELLINI", "recolectadas"),
+			("las piezas pendientes del taller CELLINI", "pendientes"),
+			("piezas no recolectadas del taller CELLINI", "no_recolectadas"),
+			("dame las no entregadas del taller CELLINI", "no_recolectadas"),
+			("piezas rezagadas del taller CELLINI", "rezagadas"),
+			("top 10 inconsistentes del taller CELLINI", "inconsistentes"),
+			("top 10 incosistentes del taller CELLINI", "inconsistentes"),
+		):
+			self.assertTrue(api._pide_top_precio_de_taller(pregunta), pregunta)
+			self.assertEqual(api._categoria_de_taller(pregunta)[0], clave, pregunta)
+
+	def test_no_aplica(self):
+		for pregunta in (
+			"¿cuántas piezas pendientes del taller CELLINI?",
+			"piezas ingresadas del taller CELLINI por tipo de pieza",
+			"piezas ingresadas del taller CELLINI en el año",
+			"efectividad del taller CELLINI",
+			"piezas del taller CELLINI",
+			"piezas ingresadas de la marca Nissan",
+			"precio promedio de las piezas del taller CELLINI",
+			"dame los precios de las piezas del taller CELLINI",
+		):
+			if "en el año" in pregunta:
+				# No es una exclusión: sigue siendo el top por precio del año.
+				self.assertTrue(api._pide_top_precio_de_taller(pregunta), pregunta)
+				continue
+			self.assertFalse(api._pide_top_precio_de_taller(pregunta), pregunta)
+
+	def _spec(self):
+		return {
+			"doctype": "Pieza",
+			"fields": [],
+			"filters": {"fecha_hora_carga": ["between", "2026-09-01", "2026-09-30"]},
+			"aggregations": [{"func": "count", "field": "*", "alias": "piezas"}],
+			"group_by": [],
+			"order_by": [],
+			"limit": 10,
+		}
+
+	def test_arma_el_top_de_cada_categoria(self):
+		casos = (
+			("ingresadas", "ingresadas", {}),
+			("recolectadas", "recolectadas", {"id_estatus": ["=", "100"]}),
+			("pendientes", "pendientes", {"id_estatus": ["is", "empty"]}),
+			(
+				"no recolectadas",
+				"no_recolectadas",
+				{
+					"id_estatus": [
+						"in",
+						["200", "201", "202", "203", "204", "205", "206"],
+					]
+				},
+			),
+			("inconsistentes", "inconsistentes", {"id_estatus": ["=", "100"]}),
+		)
+		for frase, categoria, extra in casos:
+			pregunta = f"top 10 de piezas {frase} del taller CELLINI en septiembre"
+			out = api._completar_top_precio_de_taller(self._spec(), pregunta)
+			self.assertEqual(out["fields"], api.COLUMNAS_PRIORIDAD, categoria)
+			self.assertEqual(out["aggregations"], [], categoria)
+			self.assertEqual(out["group_by"], [], categoria)
+			self.assertEqual(out["order_by"], [{"field": "preciovale", "dir": "desc"}])
+			self.assertEqual(out["limit"], 10)
+			self.assertEqual(out["filters"]["taller_asignado"], ["=", "CELLINI"])
+			self.assertEqual(out["filters"]["recolectable"], ["=", 1])
+			for campo, valor in extra.items():
+				self.assertEqual(out["filters"][campo], valor, (categoria, campo))
+		# Rezagadas: la carga queda antes del período y la recolección dentro.
+		rez = api._completar_top_precio_de_taller(
+			self._spec(), "piezas rezagadas del taller CELLINI en septiembre"
+		)
+		desde, hasta = api._rango_de_comparacion(
+			"piezas rezagadas del taller CELLINI en septiembre"
+		)
+		self.assertEqual(rez["filters"]["id_estatus"], ["=", "100"])
+		self.assertEqual(rez["filters"]["fecha_hora_carga"], ["<", desde])
+		self.assertEqual(
+			rez["filters"]["fecha_hora_recoleccion"], ["between", desde, hasta]
+		)
+		# Recolectadas e inconsistentes comparan las fechas entre sí.
+		rec = api._completar_top_precio_de_taller(
+			self._spec(), "recolectadas del taller CELLINI en septiembre"
+		)
+		self.assertEqual(
+			rec["filters"]["fecha_hora_recoleccion"][1],
+			[">=", {"campo": "fecha_hora_carga"}],
+		)
+		inc = api._completar_top_precio_de_taller(
+			self._spec(), "inconsistentes del taller CELLINI en septiembre"
+		)
+		self.assertEqual(
+			inc["filters"]["fecha_hora_recoleccion"],
+			["<", {"campo": "fecha_hora_carga"}],
+		)
+
+	def test_conserva_los_filtros_de_valor(self):
+		spec = self._spec()
+		spec["filters"]["marca"] = ["=", "NISSAN"]
+		out = api._completar_top_precio_de_taller(
+			spec, "piezas pendientes de la marca Nissan del taller CELLINI"
+		)
+		self.assertEqual(out["filters"]["marca"], ["=", "NISSAN"])
+		self.assertEqual(out["filters"]["taller_asignado"], ["=", "CELLINI"])
+
+	def test_tope(self):
+		self.assertEqual(
+			api._tope_del_top_precio("las 5 piezas pendientes del taller CELLINI"), 5
+		)
+		self.assertEqual(
+			api._tope_del_top_precio("piezas pendientes del taller CELLINI"), 10
+		)
+		self.assertEqual(
+			api._tope_del_top_precio("la pieza ingresada más cara del taller CELLINI"), 1
+		)
+
+	def test_el_spec_se_arma_sin_modelo(self):
+		self.assertIsNotNone(
+			api._spec_sin_modelo("top 10 de piezas pendientes del taller CELLINI")
+		)
+
+	@patch.object(api, "explain", return_value=("no debería llamarse", INFO))
+	@patch.object(api, "generate_spec", return_value=(SPEC_OK, INFO))
+	@patch.object(
+		api,
+		"ejecutar",
+		return_value={
+			"columnas": [
+				"siniestro",
+				"marca",
+				"modelo",
+				"tipo",
+				"piezades",
+				"preciovale",
+				"id_estatus",
+			],
+			"filas": [
+				["AFMX1-26-2", "Nissan", 2024, "Versa", "MOTOR", 895673.0, None],
+			],
+			"cobertura": {},
+		},
+	)
+	def test_ask_responde_con_la_tabla_del_servidor(
+		self, mock_ejecutar, mock_spec, mock_exp
+	):
+		frappe.set_user("Administrator")
+		self.addCleanup(frappe.set_user, "Administrator")
+		res = api.ask(
+			"top 10 de piezas pendientes del taller CELLINI en noviembre",
+			universo="1",
+		)
+		self.assertIn(
+			"Piezas pendientes más caras del taller CELLINI (Top 10)", res["respuesta"]
+		)
+		self.assertEqual(res["columnas"][0], "Siniestro")
+		self.assertEqual(res["columnas"][-2], "Precio")
+		self.assertEqual(res["columnas"][-1], "Estatus")
+		self.assertEqual(res["filas"][0][-2], "$895,673.00")
+		self.assertEqual(res["filas"][0][-1], "Pendiente")
+		mock_spec.assert_not_called()
+		mock_exp.assert_not_called()
+
+	@patch.object(api, "explain", return_value=("no debería llamarse", INFO))
+	@patch.object(api, "generate_spec", return_value=(SPEC_OK, INFO))
+	@patch.object(
+		api,
+		"ejecutar",
+		return_value={"columnas": [], "filas": [], "cobertura": {}},
+	)
+	def test_sin_piezas_lo_dice(self, mock_ejecutar, mock_spec, mock_exp):
+		frappe.set_user("Administrator")
+		self.addCleanup(frappe.set_user, "Administrator")
+		res = api.ask(
+			"piezas rezagadas del taller CELLINI en noviembre", universo="1"
+		)
+		self.assertIn(
+			"No hay piezas rezagadas del taller CELLINI en el período.", res["respuesta"]
+		)
+
+
+class TestListadoDeIngreso(FrappeTestCase):
+	"""Piezas que ingresaron hoy/ayer/…: 50 filas, por precio (2026-12-01)."""
+
+	def test_detecta_el_listado(self):
+		for pregunta in (
+			"lista las piezas que ingresaron hoy",
+			"dame las piezas que ingresaron ayer",
+			"muéstrame las piezas que ingresaron esta semana",
+			"lista las piezas ingresadas este mes",
+			"dame las piezas que ingresaron del taller CELLINI en septiembre",
+			"lista las piezas que entraron hoy",
+			"muestra las piezas que ingresaron del 1 al 15 de septiembre",
+		):
+			self.assertTrue(api._pide_listado_ingreso(pregunta), pregunta)
+		for pregunta in (
+			"dame las piezas ingresadas del taller CELLINI",
+			"¿cuántas piezas ingresaron hoy?",
+			"piezas recolectadas del taller CELLINI en noviembre",
+			"piezas ingresadas por tipo de pieza",
+			"lista las piezas del taller CELLINI",
+		):
+			self.assertFalse(api._pide_listado_ingreso(pregunta), pregunta)
+
+	def test_el_titulo_dice_que_es_un_top(self):
+		self.assertEqual(
+			api._titulo_listado_ingreso(
+				"lista las piezas que ingresaron este mes", {"limit": 50}
+			),
+			"Piezas ingresadas este mes (Top 50)",
+		)
+		self.assertEqual(
+			api._titulo_listado_ingreso(
+				"las 5 piezas que ingresaron ayer", {"limit": 5}
+			),
+			"Piezas ingresadas ayer (Top 5)",
+		)
+		self.assertEqual(
+			api._titulo_listado_ingreso(
+				"la pieza que ingresó ayer", {"limit": 1}
+			),
+			"Piezas ingresadas ayer",
+		)
+
+	def test_taller_vacio_es_legible(self):
+		out = api._fechas_de_ingreso_piezas(
+			{
+				"columnas": ["fecha_hora_carga", "taller_asignado"],
+				"filas": [["2026-11-30 10:00:00", None]],
+			}
+		)
+		self.assertEqual(out["filas"][0], ["2026-11-30", "Sin taller asignado"])
+
+	def test_rango_de_ingreso(self):
+		hoy = frappe.utils.getdate(frappe.utils.nowdate())
+		ayer = frappe.utils.add_days(hoy, -1)
+		self.assertEqual(
+			api._rango_de_ingreso("piezas que ingresaron hoy"),
+			(f"{hoy} 00:00:00", f"{hoy} 23:59:59"),
+		)
+		self.assertEqual(
+			api._rango_de_ingreso("piezas que ingresaron ayer"),
+			(f"{ayer} 00:00:00", f"{ayer} 23:59:59"),
+		)
+		self.assertEqual(
+			api._rango_de_ingreso("piezas que ingresaron esta semana"),
+			api._rango_de_periodo("esta_semana"),
+		)
+		self.assertEqual(
+			api._rango_de_ingreso("piezas que ingresaron este mes"),
+			api._rango_de_periodo("este_mes"),
+		)
+		self.assertEqual(
+			api._rango_de_ingreso("piezas que ingresaron en septiembre"),
+			("2026-09-01 00:00:00", "2026-09-30 23:59:59"),
+		)
+
+	def test_arma_el_listado(self):
+		spec = {
+			"doctype": "Pieza",
+			"fields": [],
+			"filters": {
+				"marca": ["=", "NISSAN"],
+				"taller_asignado": ["=", "CELLINI"],
+				"id_plaza": ["=", "MTY"],
+			},
+			"aggregations": [{"func": "count", "field": "*", "alias": "piezas"}],
+			"group_by": [],
+			"order_by": [],
+			"limit": 10,
+		}
+		out = api._completar_listado_ingreso(
+			spec,
+			"lista las piezas que ingresaron hoy del taller CELLINI de la plaza MTY",
+		)
+		self.assertEqual(
+			out["fields"],
+			list(api.COLUMNAS_PRIORIDAD) + ["fecha_hora_carga", "taller_asignado"],
+		)
+		self.assertEqual(out["aggregations"], [])
+		self.assertEqual(out["group_by"], [])
+		self.assertEqual(out["order_by"], [{"field": "preciovale", "dir": "desc"}])
+		self.assertEqual(out["limit"], 50)
+		self.assertEqual(out["filters"]["marca"], ["=", "NISSAN"])
+		self.assertEqual(out["filters"]["taller_asignado"], ["=", "CELLINI"])
+		self.assertEqual(out["filters"]["id_plaza"], ["=", "MTY"])
+		hoy = frappe.utils.getdate(frappe.utils.nowdate())
+		self.assertEqual(
+			out["filters"]["fecha_hora_carga"],
+			["between", f"{hoy} 00:00:00", f"{hoy} 23:59:59"],
+		)
+
+	def test_el_spec_se_arma_sin_modelo(self):
+		self.assertIsNotNone(
+			api._spec_sin_modelo("lista las piezas que ingresaron hoy")
+		)
+		# Los rangos explícitos de días los traduce el modelo a fechas.
+		self.assertIsNone(
+			api._spec_sin_modelo("lista las piezas que ingresaron del 1 al 15 de septiembre")
+		)
+
+	@patch.object(api, "explain", return_value=("no debería llamarse", INFO))
+	@patch.object(api, "generate_spec", return_value=(SPEC_OK, INFO))
+	@patch.object(
+		api,
+		"ejecutar",
+		return_value={
+			"columnas": [
+				"siniestro",
+				"marca",
+				"modelo",
+				"tipo",
+				"piezades",
+				"preciovale",
+				"id_estatus",
+				"fecha_hora_carga",
+				"taller_asignado",
+			],
+			"filas": [
+				[
+					"AFMX1-26-2",
+					"Nissan",
+					2024,
+					"Versa",
+					"MOTOR",
+					45000.0,
+					"100",
+					f"{frappe.utils.nowdate()} 10:00:00",
+					"CELLINI",
+				]
+			],
+			"cobertura": {},
+		},
+	)
+	def test_ask_lista_por_precio_y_fecha(self, mock_ejecutar, mock_spec, mock_exp):
+		frappe.set_user("Administrator")
+		self.addCleanup(frappe.set_user, "Administrator")
+		res = api.ask(
+			"lista las piezas que ingresaron hoy del taller CELLINI",
+			universo="1",
+		)
+		self.assertIn(
+			"Piezas ingresadas del taller CELLINI hoy (Top 50)", res["respuesta"]
+		)
+		self.assertEqual(
+			res["columnas"],
+			[
+				"Siniestro",
+				"Marca",
+				"Modelo",
+				"Submarca",
+				"Nombre pieza",
+				"Precio",
+				"Estatus",
+				"Fecha de ingreso",
+				"Taller",
+			],
+		)
+		self.assertEqual(res["filas"][0][-4], "$45,000.00")
+		self.assertEqual(res["filas"][0][-3], "Recolectado")
+		self.assertEqual(res["filas"][0][-2], frappe.utils.nowdate())
+		self.assertEqual(res["filas"][0][-1], "CELLINI")
+		self.assertEqual(res["spec"]["limit"], 50)
+		self.assertEqual(
+			res["spec"]["filters"]["taller_asignado"], ["=", "CELLINI"]
+		)
+		mock_spec.assert_not_called()
+		mock_exp.assert_not_called()
+
+	@patch.object(api, "explain", return_value=("no debería llamarse", INFO))
+	@patch.object(api, "generate_spec", return_value=(SPEC_OK, INFO))
+	@patch.object(
+		api,
+		"ejecutar",
+		return_value={"columnas": [], "filas": [], "cobertura": {}},
+	)
+	def test_sin_piezas_lo_dice(self, mock_ejecutar, mock_spec, mock_exp):
+		frappe.set_user("Administrator")
+		self.addCleanup(frappe.set_user, "Administrator")
+		res = api.ask("lista las piezas que ingresaron ayer", universo="1")
+		self.assertIn(
+			"No hay piezas que ingresaron en el período.", res["respuesta"]
+		)
+
+
+def _spec_listado_no_recolectadas():
+	return {
+		"doctype": "Pieza",
+		"fields": [],
+		"filters": {"estadolocalidad": ["=", "Chihuahua"]},
+		"aggregations": [{"func": "count", "field": "*", "alias": "piezas"}],
+		"group_by": [],
+		"order_by": [],
+		"limit": 10,
+	}
+
+
+class TestListadoNoRecolectadas(FrappeTestCase):
+	"""“Lista piezas no entregadas de Chihuahua”: 50 por precio (2026-12-01)."""
+
+	def test_detecta_el_listado(self):
+		for pregunta in (
+			"lista piezas no entregadas de Chihuahua",
+			"lista las piezas no recolectadas del estado Jalisco",
+			"dame las piezas no recuperadas de la marca Nissan",
+			"muéstrame las no entregadas del taller CELLINI",
+		):
+			self.assertTrue(api._pide_listado_no_recolectadas(pregunta), pregunta)
+		for pregunta in (
+			"¿cuántas piezas no entregadas hay?",
+			"no entregadas por taller",
+			"porcentaje de piezas no entregadas sobre ingresadas",
+			"efectividad de las no recolectadas",
+			"lista las piezas con estatus Pieza no localizada de Chihuahua",
+		):
+			self.assertFalse(api._pide_listado_no_recolectadas(pregunta), pregunta)
+
+	def test_arma_el_listado(self):
+		out = api._completar_listado_no_recolectadas(
+			_spec_listado_no_recolectadas(),
+			"lista piezas no entregadas de Chihuahua",
+		)
+		self.assertEqual(out["fields"], api.COLUMNAS_PRIORIDAD)
+		self.assertEqual(out["aggregations"], [])
+		self.assertEqual(out["group_by"], [])
+		self.assertEqual(out["order_by"], [{"field": "preciovale", "dir": "desc"}])
+		self.assertEqual(out["limit"], 50)
+		self.assertEqual(out["filters"]["estadolocalidad"], ["=", "Chihuahua"])
+		self.assertEqual(out["filters"]["recolectable"], ["=", 1])
+		self.assertEqual(
+			out["filters"]["id_estatus"],
+			["in", ["200", "201", "202", "203", "204", "205", "206"]],
+		)
+
+	def test_el_spec_se_arma_sin_modelo(self):
+		self.assertIsNotNone(
+			api._spec_sin_modelo("lista piezas no entregadas de Chihuahua")
+		)
+
+	@patch.object(api, "explain", return_value=("no debería llamarse", INFO))
+	@patch.object(api, "generate_spec", return_value=(SPEC_OK, INFO))
+	@patch.object(
+		api,
+		"ejecutar",
+		return_value={
+			"columnas": [
+				"siniestro",
+				"marca",
+				"modelo",
+				"tipo",
+				"piezades",
+				"preciovale",
+				"id_estatus",
+			],
+			"filas": [
+				["AFCH10709-26-2", "Nissan", 2025, "Sentra", "PARRILLA", 7717.88, "206"]
+			],
+			"cobertura": {},
+		},
+	)
+	def test_ask_lista_por_precio_y_estatus_texto(
+		self, mock_ejecutar, mock_spec, mock_exp
+	):
+		frappe.set_user("Administrator")
+		self.addCleanup(frappe.set_user, "Administrator")
+		res = api.ask("lista piezas no entregadas de Chihuahua", universo="1")
+		self.assertIn(
+			"Piezas no recolectadas del estado Chihuahua (Top 50)", res["respuesta"]
+		)
+		self.assertEqual(
+			res["columnas"],
+			[
+				"Siniestro",
+				"Marca",
+				"Modelo",
+				"Submarca",
+				"Nombre pieza",
+				"Precio",
+				"Estatus",
+			],
+		)
+		self.assertEqual(res["filas"][0][-2], "$7,717.88")
+		self.assertEqual(res["filas"][0][-1], "Pieza no localizada")
+		self.assertEqual(res["spec"]["limit"], 50)
+		self.assertEqual(res["spec"]["filters"]["estadolocalidad"], ["=", "Chihuahua"])
+		self.assertEqual(
+			res["spec"]["filters"]["id_estatus"],
+			["in", ["200", "201", "202", "203", "204", "205", "206"]],
+		)
+		mock_spec.assert_not_called()
+		mock_exp.assert_not_called()
+
+	@patch.object(api, "explain", return_value=("no debería llamarse", INFO))
+	@patch.object(api, "generate_spec", return_value=(SPEC_OK, INFO))
+	@patch.object(
+		api,
+		"ejecutar",
+		return_value={"columnas": [], "filas": [], "cobertura": {}},
+	)
+	def test_sin_piezas_lo_dice(self, mock_ejecutar, mock_spec, mock_exp):
+		frappe.set_user("Administrator")
+		self.addCleanup(frappe.set_user, "Administrator")
+		res = api.ask(
+			"lista piezas no entregadas del taller CELLINI", universo="1"
+		)
+		self.assertIn(
+			"No hay piezas no recolectadas en el período.", res["respuesta"]
+		)
+
+
+class TestAnomalias(FrappeTestCase):
+	"""Anomalías / inusual / fuera de lo común / atípico (dueño, 2026-11-28)."""
+
+	def test_detecta_las_frases(self):
+		for pregunta in (
+			"¿hay anomalías en septiembre?",
+			"¿algo inusual en la efectividad por taller?",
+			"qué está fuera de lo común en las recolecciones",
+			"talleres atípicos del mes",
+			"detecta valores anómalos por región",
+		):
+			self.assertTrue(api._pide_anomalias(pregunta), pregunta)
+
+	def test_no_confunde_otras_preguntas(self):
+		for pregunta in (
+			"piezas por taller en septiembre",
+			"efectividad por región",
+			"¿cuántas piezas hay?",
+		):
+			self.assertFalse(api._pide_anomalias(pregunta), pregunta)
+
+	def _spec(self):
+		return {
+			"doctype": "Pieza",
+			"fields": [],
+			"filters": {},
+			"aggregations": [{"func": "count", "field": "*", "alias": "piezas"}],
+			"group_by": [],
+			"order_by": [],
+			"limit": 10,
+		}
+
+	def test_efectividad_por_region_por_defecto(self):
+		out = api._completar_anomalias(self._spec(), "¿hay algo inusual?")
+		self.assertEqual(out["group_by"], ["region_pais"])
+		self.assertEqual([a["alias"] for a in out["aggregations"]], list(api.ALIAS_EFECTIVIDAD))
+		self.assertEqual(out["limit"], 500)
+		self.assertNotIn("min_ingresadas", out)
+
+	def test_usa_la_dimension_que_nombra(self):
+		out = api._completar_anomalias(self._spec(), "talleres atípicos de septiembre")
+		self.assertEqual(out["group_by"], ["taller_asignado"])
+		self.assertNotIn("order_by", out)
+
+	def test_medida_de_siniestros(self):
+		out = api._completar_anomalias(self._spec(), "marcas inusuales en siniestros")
+		self.assertEqual(out["group_by"], ["marca"])
+		self.assertEqual(out["aggregations"][0]["alias"], "siniestros")
+		self.assertEqual(
+			out["filters"]["fecha_hora_carga"],
+			["between", *api._periodo_mes_actual()],
+		)
+
+	def test_periodo_de_la_pregunta(self):
+		out = api._completar_anomalias(
+			self._spec(), "anomalías de efectividad por taller en septiembre"
+		)
+		self.assertEqual(
+			out["aggregations"][0]["filtros"]["fecha_hora_carga"],
+			["between", "2026-09-01 00:00:00", "2026-09-30 23:59:59"],
+		)
+
+	def test_la_efectividad_explicita_gana_a_pieza(self):
+		self.assertEqual(
+			api._medida_anomalias("efectividad atípica por tipo de pieza"),
+			"efectividad",
+		)
+		self.assertEqual(api._medida_anomalias("piezas atípicas por taller"), "piezas")
+
+	def test_titulos(self):
+		spec = {"group_by": ["taller_asignado"]}
+		self.assertEqual(
+			api._titulo_anomalias(spec, "talleres atípicos"),
+			"Efectividad atípica por Taller",
+		)
+		self.assertEqual(
+			api._titulo_anomalias(spec, "siniestros inusuales por taller"),
+			"Siniestros atípicos por Taller",
+		)
+
+	def _resultado_efectividad(self):
+		columnas = [
+			"region_pais",
+			"total",
+			"recolectadas",
+			"recolectadas_inconsistentes",
+			"recolectadas_periodo",
+		]
+		filas = [[f"R{i}", 100, 50, 0, 0] for i in range(1, 10)]
+		filas.append(["Norte", 100, 0, 0, 0])
+		filas.append(["Chica", 10, 0, 0, 0])  # debajo del piso: no cuenta
+		return {"columnas": columnas, "filas": filas}
+
+	def _efectividad(self, columna, grupos):
+		filas = [[grupo, 100, 50, 0, 0] for grupo in grupos]
+		filas[-1] = [filas[-1][0], 100, 0, 0, 0]
+		return {
+			"columnas": [
+				columna,
+				"total",
+				"recolectadas",
+				"recolectadas_inconsistentes",
+				"recolectadas_periodo",
+			],
+			"filas": filas,
+			"cobertura": {},
+		}
+
+	def _total(self, total, rec):
+		return {
+			"columnas": [
+				"total",
+				"recolectadas",
+				"recolectadas_inconsistentes",
+				"recolectadas_periodo",
+			],
+			"filas": [[total, rec, 0, 0]],
+			"cobertura": {},
+		}
+
+	@patch.object(api, "ejecutar")
+	def test_revision_general_multi_dimension(self, mock_ejecutar):
+		rango = ("2026-11-01 00:00:00", "2026-11-30 23:59:59")
+		main = self._efectividad("region_pais", [f"R{i}" for i in range(6)])
+		mock_ejecutar.side_effect = [
+			self._total(1000, 280),
+			self._total(800, 20),
+			self._efectividad("parte_pieza", [f"P{i}" for i in range(6)]),
+			self._efectividad("marca", [f"M{i}" for i in range(6)]),
+		]
+		spec = api._spec_efectividad_por("region_pais", *rango)
+		out = api._revision_general_anomalias_datos(
+			spec, main, "¿hay algo fuera de lo normal este mes?", "Administrator", "1"
+		)
+		self.assertEqual(out["titulo"], "Valores fuera de lo normal")
+		self.assertTrue(any("Este mes: 1,000" in p for p in out["puntos"]), out["puntos"])
+		self.assertTrue(any("Contra el mes anterior" in p for p in out["puntos"]))
+		self.assertTrue(any("3 grupos fuera de lo normal" in p for p in out["puntos"]))
+		self.assertEqual(
+			out["tabla"]["columnas"],
+			["Dimensión", "Grupo", "Efectividad", "Ingresadas", "Desviación"],
+		)
+		self.assertEqual(len(out["tabla"]["filas"]), 3)
+		self.assertEqual(
+			[fila[0] for fila in out["tabla"]["filas"]],
+			["Región", "Tipo de pieza", "Marca"],
+		)
+
+	@patch.object(api, "ejecutar")
+	def test_revision_sin_atipicos_pinta_los_kpis(self, mock_ejecutar):
+		rango = ("2026-11-01 00:00:00", "2026-11-30 23:59:59")
+		main = self._efectividad("region_pais", ["Norte", "Bajío"])
+		mock_ejecutar.side_effect = [
+			self._total(1000, 280),
+			self._total(800, 200),
+			self._efectividad("parte_pieza", ["FACIA"]),
+			self._efectividad("marca", ["Nissan"]),
+		]
+		spec = api._spec_efectividad_por("region_pais", *rango)
+		out = api._revision_general_anomalias_datos(
+			spec, main, "¿hay algo fuera de lo normal este mes?", "Administrator", "1"
+		)
+		self.assertTrue(any("ningún grupo" in p for p in out["puntos"]), out["puntos"])
+		self.assertEqual(
+			out["tabla"]["columnas"], ["Indicador", "Este mes", "Mes anterior", "Cambio"]
+		)
+
+	def test_detecta_las_nuevas_frases(self):
+		for pregunta in (
+			"¿Hay algo fuera de lo normal este mes?",
+			"¿algo anormal en las recolecciones?",
+			"¿hay algo irregular en las piezas?",
+			"¿algo raro este mes?",
+		):
+			self.assertTrue(api._pide_anomalias(pregunta), pregunta)
+		self.assertFalse(api._pide_anomalias("¿es normal que bajen las piezas?"))
+
+	def test_revision_general_solo_sin_medida_ni_dimension(self):
+		self.assertTrue(
+			api._revision_general_anomalias("¿Hay algo fuera de lo normal este mes?")
+		)
+		self.assertFalse(
+			api._revision_general_anomalias("¿algo raro en los siniestros este mes?")
+		)
+		self.assertFalse(
+			api._revision_general_anomalias("¿algo raro por región este mes?")
+		)
+
+	def test_atipicos_de_efectividad(self):
+		spec = {
+			"group_by": ["region_pais"],
+			"aggregations": api._aggs_efectividad("2026-09-01", "2026-09-30"),
+		}
+		info = api._tabla_anomalias(
+			spec, self._resultado_efectividad(), "anomalías de efectividad"
+		)
+		self.assertEqual(info["grupos"], 10)
+		self.assertEqual(info["atipicos"], 1)
+		self.assertEqual(
+			info["columnas"],
+			["Región", "Ingresadas", "Recolectadas", "Efectividad", "Desviación"],
+		)
+		self.assertEqual(info["filas"], [["Norte", 100, 0, "0.0%", "Por debajo"]])
+
+	def test_atipicos_de_conteos(self):
+		spec = {
+			"group_by": ["marca"],
+			"aggregations": [{"func": "count", "field": "*", "alias": "siniestros"}],
+		}
+		resultado = {
+			"columnas": ["marca", "siniestros"],
+			"filas": [
+				["A", 10],
+				["B", 10],
+				["C", 10],
+				["D", 10],
+				["E", 10],
+				["Nissan", 100],
+			],
+		}
+		info = api._tabla_anomalias(
+			spec, resultado, "siniestros inusuales por marca"
+		)
+		self.assertEqual(info["columnas"], ["Marca", "Siniestros", "Desviación"])
+		self.assertEqual(info["filas"], [["Nissan", 100, "Por encima"]])
+
+	def test_pocos_grupos(self):
+		spec = {
+			"group_by": ["region_pais"],
+			"aggregations": api._aggs_efectividad("2026-09-01", "2026-09-30"),
+		}
+		columnas = [
+			"region_pais",
+			"total",
+			"recolectadas",
+			"recolectadas_inconsistentes",
+			"recolectadas_periodo",
+		]
+		resultado = {
+			"columnas": columnas,
+			"filas": [["A", 100, 50, 0, 0], ["B", 100, 50, 0, 0],
+				["C", 100, 50, 0, 0], ["D", 100, 50, 0, 0]],
+		}
+		info = api._tabla_anomalias(spec, resultado, "anomalías de efectividad")
+		self.assertEqual(info["motivo"], "grupos")
+		self.assertEqual(info["grupos"], 4)
+
+	def test_sin_atipicos(self):
+		spec = {
+			"group_by": ["region_pais"],
+			"aggregations": api._aggs_efectividad("2026-09-01", "2026-09-30"),
+		}
+		resultado = {
+			"columnas": [
+				"region_pais",
+				"total",
+				"recolectadas",
+				"recolectadas_inconsistentes",
+				"recolectadas_periodo",
+			],
+			"filas": [[f"R{i}", 100, 50, 0, 0] for i in range(6)],
+		}
+		info = api._tabla_anomalias(spec, resultado, "anomalías de efectividad")
+		self.assertEqual(info["atipicos"], 0)
+		self.assertEqual(info["filas"], [])
+
+	@patch.object(api, "explain", return_value=("no debería llamarse", INFO))
+	@patch.object(api, "generate_spec", return_value=(SPEC_OK, INFO))
+	def test_ask_de_anomalias_no_usa_el_modelo(self, mock_spec, mock_exp):
+		frappe.set_user("Administrator")
+		self.addCleanup(frappe.set_user, "Administrator")
+		with patch.object(
+			api,
+			"ejecutar",
+			return_value={**self._resultado_efectividad(), "cobertura": {}},
+		):
+			res = api.ask(
+				"¿hay algo inusual en la efectividad por región en septiembre?",
+				universo="1",
+			)
+		self.assertIn("fuera de lo común", res["respuesta"])
+		self.assertIn("Norte", res["respuesta"])
+		self.assertEqual(res["filas"][0], ["Norte", "100", "0", "0.0%", "Por debajo"])
+		mock_exp.assert_not_called()
+
+
 class TestCrecimientoEntrePeriodos(FrappeTestCase):
 	"""Crecimiento/decrecimiento entre meses, trimestres o cuatrimestres."""
 
@@ -5870,19 +7924,23 @@ class TestCrecimientoPorDimension(FrappeTestCase):
 		self.assertTrue(1 <= bloques_cuat[-1][1] <= 3)
 
 	def test_tabla_con_variacion_y_orden(self):
+		# Los dos bloques completos dependen de la fecha de hoy (el mes en curso
+		# cuenta el último día): se arman desde `_bloques_completos`.
+		bloques = api._bloques_completos("mes")
+		claves = [f"{anio}-{mes:02d}" for anio, mes in bloques]
 		resultado = {
 			"columnas": ["marca", "mes", "piezas"],
 			"filas": [
-				["Nissan", "2026-09", 100],
-				["Nissan", "2026-10", 150],
-				["Vw", "2026-09", 80],
-				["Vw", "2026-10", 40],
-				["Ford", "2026-10", 10],
+				["Nissan", claves[0], 100],
+				["Nissan", claves[1], 150],
+				["Vw", claves[0], 80],
+				["Vw", claves[1], 40],
+				["Ford", claves[1], 10],
 			],
 		}
 		filas, etiquetas, medida = api._crecimiento_por_bloque_dimension(resultado, "mes")
 		self.assertEqual(medida, "piezas")
-		self.assertEqual(etiquetas, ["sep 2026", "oct 2026"])
+		self.assertEqual(len(etiquetas), 2)
 		self.assertEqual(filas[0][0], "Nissan")
 		self.assertEqual(filas[0][3], "+50.0%")
 		self.assertEqual(filas[1][0], "Vw")
@@ -6436,9 +8494,15 @@ class TestFichaTaller(FrappeTestCase):
 		self.assertTrue(api._pide_ficha_taller("ficha del taller CELLINI"))
 		self.assertTrue(api._pide_ficha_taller("resumen de taller CRASH AUTOMOTRIZ"))
 		self.assertTrue(api._pide_ficha_taller("ficha del CDR CELLINI"))
+		# "resumen"/"ficha" + el nombre del taller, sin decir "taller" ni "CDR".
+		self.assertTrue(api._pide_ficha_taller("resumen CELLINI"))
+		self.assertTrue(api._pide_ficha_taller("ficha CELLINI"))
+		self.assertTrue(api._pide_ficha_taller("resumen del CDR CELLINI"))
+		self.assertTrue(api._pide_ficha_taller("resumen de CELLINI en septiembre"))
 		# Sin taller no hay ficha; "resumen de piezas" es otro camino.
 		self.assertFalse(api._pide_ficha_taller("ficha del taller"))
 		self.assertFalse(api._pide_ficha_taller("resumen de piezas"))
+		self.assertFalse(api._pide_ficha_taller("resumen de la marca Nissan"))
 
 	def test_arma_las_siete_cifras(self):
 		out = api._completar_ficha_taller(self._spec(), "ficha del taller CELLINI en septiembre")

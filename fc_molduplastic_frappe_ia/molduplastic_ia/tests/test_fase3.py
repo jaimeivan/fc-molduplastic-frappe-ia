@@ -265,6 +265,50 @@ class TestPreguntasSugeridas(ConfigFase3):
 		self.assertEqual(res["texto_sugerencias"], "")
 
 
+class TestLecturaDeComparacion(ConfigFase3):
+	"""La comparación “A contra B” también muestra lectura y sugerencias."""
+
+	def _resultado(self, total, rec):
+		return {
+			"columnas": [
+				"total",
+				"recolectadas",
+				"recolectadas_inconsistentes",
+				"recolectadas_periodo",
+			],
+			"filas": [[total, rec, 0, 0]],
+			"cobertura": {},
+		}
+
+	def _preguntar(self):
+		with patch.object(
+			api,
+			"ejecutar",
+			side_effect=[self._resultado(3183, 111), self._resultado(7514, 3048)],
+		):
+			return api.ask("Compara agosto contra julio")
+
+	@patch.object(api, "explain", return_value=("no debería llamarse", INFO))
+	@patch.object(api, "generate_spec", return_value=(SPEC, INFO))
+	def test_agrega_lectura_y_sugerencias(self, mock_spec, mock_exp):
+		self.configurar(modo_sugerencias="Playbook")
+		res = self._preguntar()
+		self.assertIn("**Lo que veo**", res["respuesta"])
+		self.assertIn("**Ojo con esto**", res["respuesta"])
+		self.assertIn("3.5%", res["respuesta"])
+		self.assertTrue(res["preguntas_sugeridas"])
+		self.assertEqual(res["sugerencias_modo"], "Playbook")
+		mock_exp.assert_not_called()
+
+	@patch.object(api, "explain", return_value=("no debería llamarse", INFO))
+	@patch.object(api, "generate_spec", return_value=(SPEC, INFO))
+	def test_en_breve_no_agrega_lectura(self, mock_spec, mock_exp):
+		self.configurar(modo_respuesta="Breve", modo_sugerencias="Playbook")
+		res = self._preguntar()
+		self.assertNotIn("**Lo que veo**", res["respuesta"])
+		self.assertEqual(res["preguntas_sugeridas"], [])
+
+
 class TestPlaybooks(FrappeTestCase):
 	def test_cada_pregunta_cae_en_la_familia_de_su_playbook(self):
 		for tipo, playbook in playbooks.PLAYBOOKS.items():
@@ -567,11 +611,17 @@ SPEC_MES = {**SPEC, "filters": {"fecha_hora_carga": ["between", "2026-09-01 00:0
 
 
 class TestPeriodoLargo(ConfigFase3):
-	def test_un_mes_no_es_largo_y_un_anio_si(self):
+	def test_un_mes_no_es_largo_y_dos_anios_si(self):
 		self.assertFalse(api._periodo_es_largo(SPEC_MES))
-		self.assertTrue(api._periodo_es_largo(SPEC_ANIO))
+		# 2026-12-01: el tope por defecto es un año, así que un año sí se analiza.
+		self.assertFalse(api._periodo_es_largo(SPEC_ANIO))
+		dos_anios = {**SPEC, "filters": {
+			"fecha_hora_carga": ["between", "2025-01-01 00:00:00", "2026-12-31 23:59:59"]}}
+		self.assertTrue(api._periodo_es_largo(dos_anios))
 
 	def test_treinta_y_uno_dias_no_es_largo_treinta_y_dos_si(self):
+		# Con el tope configurable en un mes se conserva el comportamiento viejo.
+		self.configurar(dias_maximos_analisis=31)
 		treinta_y_uno = {**SPEC, "filters": {"fecha_hora_carga": ["between", "2026-01-01 00:00:00", "2026-01-31 23:59:59"]}}
 		treinta_y_dos = {**SPEC, "filters": {"fecha_hora_carga": ["between", "2026-01-01 00:00:00", "2026-02-01 23:59:59"]}}
 		self.assertFalse(api._periodo_es_largo(treinta_y_uno))
@@ -581,22 +631,32 @@ class TestPeriodoLargo(ConfigFase3):
 		self.assertFalse(api._periodo_es_largo(SPEC))
 
 	@patch.object(api, "generate_spec", return_value=(SPEC_ANIO, INFO))
-	def test_anual_en_analitico_responde_breve_con_aviso_y_sin_analisis(self, _spec):
+	def test_anual_en_analitico_si_analiza(self, _spec):
+		with patch.object(api, "_analisis_completo", return_value=PACK) as analisis, \
+			patch.object(api, "explain", return_value=("Analítico.", _info())):
+			res = api.ask("piezas recolectadas en el año 2026")
+		analisis.assert_called_once()
+		self.assertNotIn(api._nota_periodo_largo(), res["respuesta"])
+
+	@patch.object(api, "generate_spec", return_value=(SPEC_ANIO, INFO))
+	def test_periodo_mas_largo_que_el_tope_responde_breve_con_aviso(self, _spec):
+		self.configurar(dias_maximos_analisis=31)
 		with patch.object(api, "_analisis_completo") as analisis, \
 			patch.object(api, "explain", return_value=("Breve.", INFO)) as mock_exp:
 			res = api.ask("piezas recolectadas en el año 2026")
 		analisis.assert_not_called()
 		self.assertNotIn("analisis", mock_exp.call_args.kwargs)
-		self.assertIn(api.NOTA_PERIODO_LARGO, res["respuesta"])
+		self.assertIn(api._nota_periodo_largo(), res["respuesta"])
 		self.assertEqual(res["preguntas_sugeridas"], [])
 
 	@patch.object(api, "generate_spec", return_value=(SPEC_ANIO, INFO))
-	def test_anual_en_codigo_tambien_avisa(self, _spec):
+	def test_periodo_largo_en_codigo_tambien_avisa(self, _spec):
+		self.configurar(dias_maximos_analisis=31)
 		with patch.object(api, "_explicacion_en_codigo", return_value=True), \
 			patch.object(api, "explain") as mock_exp:
 			res = api.ask("piezas recolectadas en el año 2026")
 		mock_exp.assert_not_called()
-		self.assertIn(api.NOTA_PERIODO_LARGO, res["respuesta"])
+		self.assertIn(api._nota_periodo_largo(), res["respuesta"])
 
 	@patch.object(api, "generate_spec", return_value=(SPEC_MES, INFO))
 	def test_mes_en_analitico_si_analiza(self, _spec):
@@ -604,17 +664,17 @@ class TestPeriodoLargo(ConfigFase3):
 			patch.object(api, "explain", return_value=("El total es 80.0%.", _info())):
 			res = api.ask("piezas recolectadas en septiembre de 2026")
 		analisis.assert_called_once()
-		self.assertNotIn(api.NOTA_PERIODO_LARGO, res["respuesta"])
+		self.assertNotIn(api._nota_periodo_largo(), res["respuesta"])
 
 	@patch.object(api, "generate_spec", return_value=(SPEC_ANIO, INFO))
 	def test_anual_en_breve_no_avisa(self, _spec):
 		self.configurar(modo_respuesta="Breve")
 		with patch.object(api, "explain", return_value=("Breve.", INFO)):
 			res = api.ask("piezas recolectadas en el año 2026")
-		self.assertNotIn(api.NOTA_PERIODO_LARGO, res["respuesta"])
+		self.assertNotIn(api._nota_periodo_largo(), res["respuesta"])
 
 	def test_el_umbral_sale_de_configuracion(self):
-		self.assertEqual(api._dias_maximos_analisis(), 31)
+		self.assertEqual(api._dias_maximos_analisis(), 366)
 		self.configurar(dias_maximos_analisis=60)
 		self.assertEqual(api._dias_maximos_analisis(), 60)
 
@@ -631,7 +691,7 @@ class TestPeriodoLargo(ConfigFase3):
 		self.configurar(dias_maximos_analisis=60)
 		self.assertIn("60 días", api._nota_periodo_largo())
 		self.configurar(dias_maximos_analisis=31)
-		self.assertEqual(api._nota_periodo_largo(), api.NOTA_PERIODO_LARGO)
+		self.assertIn("31 días", api._nota_periodo_largo())
 
 	def test_un_valor_invalido_cae_al_default(self):
 		# La validación impide guardarlo; el respaldo protege un dato corrupto en BD.

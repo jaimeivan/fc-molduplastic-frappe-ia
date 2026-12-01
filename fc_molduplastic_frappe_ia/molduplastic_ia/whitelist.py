@@ -31,6 +31,13 @@ VIRTUALES = {
 			"label": "Mes de ingreso",
 			"fieldtype": "Virtual",
 			"origen": "fecha_hora_carga",
+		},
+		# Semana del mes de ingreso ("YYYY-MM-Sn"): días 1-7, 8-14, 15-21,
+		# 22-28 y el resto. Ordenable y rotulada en api._semanas_legibles.
+		"semana": {
+			"label": "Semana del mes",
+			"fieldtype": "Virtual",
+			"origen": "fecha_hora_carga",
 		}
 	},
 	"Recoleccion": {
@@ -80,7 +87,7 @@ FIELDTYPES_NUMERICOS = {"Int", "Float", "Currency", "Percent"}
 # para que los specs guardados sigan funcionando).
 CAMPOS_OCULTOS = {"Pieza": {"fechaingreso"}}
 
-CACHE_KEY = "molduplastic_ia:whitelist:v3"
+CACHE_KEY = "molduplastic_ia:whitelist:v4"
 CACHE_TTL = 24 * 60 * 60
 
 

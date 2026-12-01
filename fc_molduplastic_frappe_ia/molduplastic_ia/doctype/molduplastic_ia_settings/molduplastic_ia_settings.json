@@ -269,11 +269,11 @@
    "reqd": 1
   },
   {
-   "default": "31",
+   "default": "366",
    "fieldname": "dias_maximos_analisis",
    "fieldtype": "Int",
    "label": "Días máximos para el análisis completo",
-   "description": "Un período de más días responde en breve con un aviso, aunque el modo sea Analítico. Medido el 2026-11-11: los rangos largos consumen el presupuesto y dejan la respuesta sin análisis. 31 = un mes.",
+   "description": "Un período de más días responde en breve con un aviso, aunque el modo sea Analítico. 366 = un año (trimestres, semestres y años se analizan); el presupuesto de tiempo sigue protegiendo la respuesta. Medido el 2026-11-11: los rangos largos consumen el presupuesto y dejan la respuesta sin análisis.",
    "reqd": 1
   },
   {

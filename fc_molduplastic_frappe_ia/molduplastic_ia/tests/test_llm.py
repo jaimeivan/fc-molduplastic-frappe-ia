@@ -221,6 +221,13 @@ class TestPromptSpec(FrappeTestCase):
 		self.assertIn(f"El objetivo de efectividad es {F.objetivo_efectividad()}%", prompt)
 		self.assertNotIn("{objetivo_efectividad}", prompt)
 
+	def test_prompt_lleva_el_vocabulario_de_negocio(self):
+		prompt = self._prompt_generado("¿cuántas piezas se recuperaron?")
+		self.assertIn("Vocabulario del negocio", prompt)
+		self.assertIn("recuperadas", prompt)
+		self.assertIn("taller_asignado", prompt)
+		self.assertNotIn("{vocabulario}", prompt)
+
 	def test_prompt_trata_cdr_como_taller_y_no_inventa_capacidad(self):
 		self.assertIn("significa taller/Centro de Reparación", F.SYSTEM_SPEC)
 		self.assertIn("capacidad máxima teórica", F.SYSTEM_SPEC)
@@ -328,6 +335,28 @@ class TestPromptExplain(FrappeTestCase):
 		self.assertIn("separador de miles", F.SYSTEM_EXPLAIN)
 		self.assertIn("sin coma (2024)", F.SYSTEM_EXPLAIN)
 		self.assertIn("separador de miles", F.SYSTEM_EXPLAIN_ANALITICO)
+
+	def test_prompt_documenta_las_anomalias(self):
+		self.assertIn("Situaciones inusuales (dueño, 2026-11-28)", F.SYSTEM_SPEC)
+		self.assertIn('"fuera de lo común"', F.SYSTEM_SPEC)
+
+	def test_prompt_documenta_las_semanas(self):
+		self.assertIn("Semanas (dueño, 2026-11-28)", F.SYSTEM_SPEC)
+		self.assertIn('"por semana" → ["semana"]', F.SYSTEM_SPEC)
+
+	def test_la_serie_semanal_no_se_reordena(self):
+		spec = {
+			"group_by": ["semana"],
+			"order_by": [{"field": "semana", "dir": "asc"}],
+			"aggregations": [
+				{"func": "count", "field": "*", "alias": "total"},
+				{"func": "count", "field": "*", "alias": "recolectadas"},
+			],
+		}
+		filas = [["Semana 1 (1–7 sep)", 10, 1], ["Semana 2 (8–14 sep)", 9, 8]]
+		porcentajes = [{"pct": 10.0, "total": 10}, {"pct": 88.9, "total": 9}]
+		out, _, _ = F._ordenar(spec, filas, porcentajes)
+		self.assertEqual([f[0] for f in out], ["Semana 1 (1–7 sep)", "Semana 2 (8–14 sep)"])
 
 	def test_grupos_sin_ingresadas_no_aparecen_en_la_tabla(self):
 		"""Un grupo que solo tiene rezagadas daría 0.0% por construcción."""

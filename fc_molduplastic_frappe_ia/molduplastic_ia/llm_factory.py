@@ -21,6 +21,7 @@ import requests
 from fc_molduplastic_frappe_ia.molduplastic_ia.hallazgos import es_pendiente
 from fc_molduplastic_frappe_ia.molduplastic_ia.regiones import resumen_regiones
 from fc_molduplastic_frappe_ia.molduplastic_ia.whitelist import get_contexto_destilado
+from fc_molduplastic_frappe_ia.molduplastic_ia.vocabulario import bloque_para_prompt
 
 MENSAJE_FUERA_DE_ALCANCE = (
 	"Esa información está fuera de mi alcance. Solo puedo ayudarte con datos de "
@@ -104,11 +105,48 @@ cuatrimestre" son esos bloques del año que diga la pregunta (o del año en
 curso); "trimestre actual", "este trimestre" y "cuatrimestre actual" son el
 bloque de hoy (hasta hoy, como "este mes"). Si pones el between, que sea el del
 bloque completo: día 1 00:00:00 del primer mes al último día 23:59:59.
+
+Semanas (dueño, 2026-11-28): la semana es el BLOQUE DE DÍAS DEL MES de
+fecha_hora_carga —1-7, 8-14, 15-21, 22-28 y el resto— y es el campo virtual
+"semana" ("2026-09-S3"; la app lo rotula "Semana 3 (15–21 sep)"). "por semana",
+"cada semana", "semanal", "semana a semana" y "las semanas de <mes>" piden el
+desglose: group_by ["semana"], y si además dicen una dimensión ("por región por
+semana"), group_by [dimensión, "semana"]. Sin período, el MES ACTUAL (día 1 a
+hoy). "Esta semana" y "la semana pasada" son el lunes a domingo; "la semana 3
+[de septiembre]" es ese bloque del mes (día 15 al 21 si es la 3). Esos son
+períodos de UN solo rango, no un desglose. Una comparación "semana 1 contra
+semana 2 de septiembre" se resuelve como dos períodos. "Qué semana tuvo
+más/menos siniestros" (o piezas, o efectividad) es un ranking: group_by
+["semana"] y order_by por la medida (desc para más/mejor, asc para menos/peor),
+con el mes actual si no hay período; nunca contestes con el total suelto.
 Si la pregunta no fija un período, NO lo dejes sin filtro: usa el mes
 actual sobre fecha_hora_carga, del día 1 a hoy 23:59:59. "Dame el total de
 piezas" sin más significa el total de piezas que ingresaron este mes, no el
 histórico. Solo se omite el filtro si piden el histórico así ("de toda la
 base", "acumulado", "histórico").
+
+Situaciones inusuales (dueño, 2026-11-28): "anomalías", "anómalo", "inusual",
+"fuera de lo común" y "atípico" piden los grupos que se salen del patrón. La app
+lo arma en código: mide la media y la desviación de los grupos de la dimensión
+(efectividad por defecto, o siniestros/piezas/pendientes si se nombran) y marca
+los que están a 2 desviaciones o más (mínimo 5 grupos; en efectividad solo los
+que llegan al piso de ingresadas). Sin dimensión analiza por región; sin período,
+el mes actual. Si armas el spec, agrupa por la dimensión pedida y no contestes
+con el total suelto ni con una lista completa sin señalar los atípicos.
+
+Piezas de un siniestro concreto (dueño, 2026-11-28): si la pregunta trae un valor
+("piezas del siniestro AFMX26967-25-2", "estatus del siniestro No. 285886-1"),
+filtra `siniestro` por ese valor exacto y lista las piezas (o cuenta, o agrupa
+por `id_estatus` si dice "por estatus"). Sin período en la pregunta, no acotes
+por fecha: se ven todas las piezas del siniestro. La app reconoce la forma y
+arma el spec en código; si armas uno, no inventes el valor ni lo recortes.
+
+Piezas por estatus (dueño, 2026-11-29): "lista las piezas con estatus Pieza no
+localizada del taller CELLINI" filtra `id_estatus` por el id del catálogo
+("Pieza no localizada" = 206, "Recolectado" = 100, "No recolectado" = 200; sin
+estatus = pendiente) y `taller_asignado` por el nombre. Sin período usa el mes
+en curso; "cuántas" pide el conteo. La app reconoce la forma y arma el spec en
+código.
 
 El universo ya está acotado por la app (una aseguradora o todas): NO pongas
 "aseguradora" en "filters" ni la uses en "group_by". Si la pregunta menciona
@@ -495,7 +533,8 @@ recolectadas), nunca un conteo suelto de piezas, las recolecciones pendientes ni
 las rezagadas recolectadas.
 Las dimensiones usan el nombre real del campo: "dame el porcentaje de
 efectividad por taller" → group_by ["taller_asignado"]; "por plaza" →
-["id_plaza"]; "por región" → ["region_pais"]; "por tipo CDR" → ["tipo_carga"].
+["id_plaza"]; "por región" → ["region_pais"]; "por tipo CDR" → ["tipo_carga"];
+"por semana" → ["semana"].
 Tops (peor/mejor): lo anterior más order_by sobre el alias "recolectadas"
 (asc para peores, desc para mejores; la app usa la dirección y ordena por el
 porcentaje real) y "limit": N con el número de filas que piden ("los 10
@@ -507,6 +546,7 @@ la excepción, no para lo normal.
 
 "Volumen" es sinónimo de "piezas ingresadas": "volumen por marca" = count(*) de
 las piezas que ingresaron en el período (recolectable = 1), agrupado por marca.
+{vocabulario}
 Sinónimos: CDR es taller. "No recolectadas" (el total) es la suma de no
 recolectadas en periodo + inconsistentes no recolectadas + rezagadas no
 recolectadas; "no recuperadas" y "no entregadas" son sinónimos de ese total. Si preguntan por CDR, usa taller_asignado
@@ -1076,6 +1116,7 @@ def generate_spec(pregunta, historial=None):
 		regiones=resumen_regiones(),
 		fecha_actual=frappe.utils.now_datetime().strftime("%Y-%m-%d %H:%M"),
 		objetivo_efectividad=objetivo_efectividad(),
+		vocabulario=bloque_para_prompt(),
 	)
 	mensajes = [{"role": "system", "content": prompt_sistema}]
 	contexto = _bloque_contexto(historial)
@@ -1605,6 +1646,11 @@ def _ordenar(spec, filas, porcentajes, asc=None):
 	contradiga.
 	"""
 	if not filas:
+		return filas, porcentajes, ""
+	dims = [str(g).lower() for g in spec.get("group_by") or []]
+	orden = [str(o.get("field") or "").lower() for o in spec.get("order_by") or []]
+	if "semana" in dims and "semana" in orden:
+		# La serie semanal va en orden cronológico: el SQL ya la ordenó.
 		return filas, porcentajes, ""
 	if porcentajes:
 		if asc is None:
