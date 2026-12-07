@@ -104,6 +104,41 @@ class TestExtremos(FrappeTestCase):
 		self.assertEqual(res["atipicos"], [])
 
 
+class TestExtremosDeValores(FrappeTestCase):
+	def _filas(self, valores, base=1):
+		return [{"grupo": f"G{i}", "valor": v, "base": base} for i, v in enumerate(valores)]
+
+	def test_mejor_y_peor_por_valor(self):
+		res = calc.extremos_de_valores(self._filas([5, 90, 30]))
+		self.assertEqual(res["mejor"]["grupo"], "G1")
+		self.assertEqual(res["mejor"]["valor"], 90)
+		self.assertEqual(res["peor"]["grupo"], "G0")
+
+	def test_sin_grupos_o_valores_nulos(self):
+		self.assertEqual(
+			calc.extremos_de_valores([]), {"mejor": None, "peor": None, "atipicos": []}
+		)
+		self.assertIsNone(
+			calc.extremos_de_valores([{"grupo": "x", "valor": None, "base": 1}])["mejor"]
+		)
+
+	def test_base_minima(self):
+		res = calc.extremos_de_valores(
+			[
+				{"grupo": "chico", "valor": 1, "base": 3},
+				{"grupo": "grande", "valor": 60, "base": 80},
+			],
+			min_base=50,
+		)
+		self.assertEqual(res["mejor"]["grupo"], "grande")
+		self.assertEqual(res["peor"]["grupo"], "grande")
+
+	def test_atipico_exige_cinco_grupos(self):
+		self.assertEqual(calc.extremos_de_valores(self._filas([1, 2, 3, 100]))["atipicos"], [])
+		res = calc.extremos_de_valores(self._filas([70, 71, 69, 70, 70, 10]))
+		self.assertEqual([a["grupo"] for a in res["atipicos"]], ["G5"])
+
+
 class TestTendencia(FrappeTestCase):
 	def test_diferencia_contra_el_periodo_anterior(self):
 		serie = [("ago", 80.0), ("sep", 84.5), ("oct", 78.0)]

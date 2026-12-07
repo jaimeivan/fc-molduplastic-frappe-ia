@@ -22,11 +22,26 @@ texto que viaja en `SYSTEM_SPEC`, para que el modelo use los mismos sinónimos.
 
 import re
 import unicodedata
+from functools import lru_cache
 
 # (término que escribe la persona, término canónico que entienden las reglas)
 # Se aplican del más largo al más corto para que "centro de reparación" gane a
 # "reparación" y "tasa de entrega" gane a "entrega".
 REGLAS = (
+	# --- Erratas frecuentes de "recolección" (dueño, 2026-12-03) -----------
+	# En la conversación pqo765kutc el dueño escribió "recoleciones" (una sola
+	# c) y el asistente no lo reconoció. Se corrigen antes de detectar.
+	("recoleciones", "recolecciones"),
+	("recolecion", "recolección"),
+	("recoletando", "recolectando"),
+	("recoletaron", "recolectaron"),
+	("recoletadas", "recolectadas"),
+	("recoletados", "recolectados"),
+	("recoletada", "recolectada"),
+	("recoletado", "recolectado"),
+	("recoletan", "recolectan"),
+	("recoletar", "recolectar"),
+	("recoleta", "recolecta"),
 	# --- Recolección: "recuperar"/"recaudar" son lo mismo que "recolectar" ---
 	("recuperaciones", "recolecciones"),
 	("recuperacion", "recolección"),
@@ -125,6 +140,140 @@ REGLAS = (
 	("mes corriente", "este mes"),
 )
 
+# Términos canónicos que no salen de REGLAS porque las detecciones ya los usan
+# tal cual. Sirven de destino para la corrección difusa ("efectivida" →
+# "efectividad") y de catálogo para la pantalla de vocabulario aprendido.
+CANONICOS = (
+	"efectividad",
+	"recoleccion",
+	"recolecciones",
+	"recolectada",
+	"recolectadas",
+	"recolectado",
+	"recolectados",
+	"recolectar",
+	"recolectando",
+	"siniestro",
+	"siniestros",
+	"taller",
+	"talleres",
+	"plaza",
+	"plazas",
+	"marca",
+	"marcas",
+	"submarca",
+	"submarcas",
+	"modelo",
+	"modelos",
+	"region",
+	"regiones",
+	"estado",
+	"estados",
+	"parte",
+	"partes",
+	"pieza",
+	"piezas",
+	"precio",
+	"precios",
+	"volumen",
+	"pendiente",
+	"pendientes",
+	"resumen",
+	"ingresada",
+	"ingresadas",
+	"ingresado",
+	"ingresados",
+	"rezagada",
+	"rezagadas",
+	"inconsistente",
+	"inconsistentes",
+	"recuperada",
+	"recuperadas",
+	"recuperado",
+	"recuperados",
+	"entregada",
+	"entregadas",
+	"entregado",
+	"entregados",
+	"no recolectadas",
+	"no entregadas",
+	"no recuperadas",
+	"semana",
+	"semanas",
+	"mes",
+	"meses",
+	"trimestre",
+	"trimestres",
+	"cuatrimestre",
+	"cuatrimestres",
+	"anio",
+	"anios",
+	"dia",
+	"dias",
+)
+
+# Canónicos que existen para que las reglas funcionen (agrupación, comparación
+# y período) pero que no tiene sentido ofrecer como destino en el Desk.
+CANONICOS_NO_APRENDIBLES = frozenset(("por", "contra", "este mes", "de este mes"))
+
+# Corrección difusa: solo palabras largas, con una diferencia clara y sin caer
+# en variantes de género/número (esas no se tocan: "recolectados" no es una
+# errata de "recolectadas").
+LETRAS_MINIMAS_DIFUSO = 8
+UMBRAL_DIFUSO = 92
+MARGEN_DIFUSO = 3
+LETRAS_MINIMAS_CANDIDATO = 5
+PREFIJO_MINIMO_CANDIDATO = 5
+
+# Palabras de negocio que se parecen a un sinónimo pero significan otra cosa:
+# "recolector" no es una errata de "recolectar". No se corrigen ni se avisan.
+TERMINOS_PROTEGIDOS = frozenset(
+	(
+		"recolector",
+		"recolectores",
+		"recolectora",
+		"recolectoras",
+		"recolectable",
+		"recolectables",
+	)
+)
+
+# Palabras del habla común que no son términos de negocio: no se corrigen ni se
+# registran como "no entendidas" (si no, la pantalla se llena de ruido).
+PALABRAS_COMUNES = frozenset(
+	"""
+	a al algo algun alguna algunas alguno algunos ante antes aqui asi aun cada como con
+	contra cual cuales cualquier cuando cuanto cuanta cuantas cuantos de del desde donde
+	dos el ella ellas ellos en entre era es esa esas ese eso esos esta estan estar estas
+	este esto estos fue fueron ha hace hacen hasta hay la las le les lo los mas me menos
+	mi mis mucho mucha muchos muchas nada ni no nos o otra otras otro otros para pero poco
+	por porque que quien quienes se segun ser si sin sobre son su sus te tiene tienen todo
+	toda todos todas tu tus un una unas unos y ya
+	ademas ahora ahi ambos antes aqui aun bajo cabe casi cierto como conmigo consigo cual
+	durante e el ella ellas ello ellos en encima entonces entre era erais eran eras eres es
+	esa esas ese eso esos esta estaba estado estais estamos estan estar estas este esto
+	estos estoy fue fuera fueron fui ha habia habeis habemos haber habia han has hasta hay
+	he hemos la las le les lo los mas me mi mientras mis mucho muchos muy nada ni no nos
+	nosotros o os otra otras otro otros para pero poco por porque que quien quienes se sea
+	sean segun ser si sido siendo sin sobre sois somos son soy su sus tambien te tenemos
+	tener tengo ti tiene tienen todo todos tu tus tu un una uno unos vosotros y ya yo
+	dame dime lista listar listado muestra mostrar ensename ver quiero necesito saber
+	conocer identificar detectar revisar analizar analisis comparar compara versus
+	comportamiento situacion estatus caso casos tipo tipos grupo grupos valor valores nivel
+	indice tasa monto costos costo volumen cantidad cantidades registro registros documento
+	documentos cliente clientes aseguradora aseguradoras negocio sistema asistente reporte
+	reportes consulta consultas pregunta preguntas resultado resultados ejemplo ejemplos vez
+	veces forma manera modo opcion opciones cosa cosas fecha fechas periodo rango mes meses
+	ano anos dia dias semana semanas trimestre cuatrimestre semestre hoy ayer manana actual
+	pasado pasada ultimo ultima primeros primeras siguiente anterior total promedio media top
+	mayor menor mejor peor alta bajo alto baja numero cifra cifras datos informacion resumen
+	detalle desglose tabla grafica comparacion respecto favor gracias hola buenas puedes
+	podrias podria debemos debe deben hacer hecho estoy somos sea sean sido siendo tener
+	tengo tenemos hubo habia van va vamos queda quedan sale salen da dan dio dieron
+	"""
+	.split()
+)
+
 # Palabras que anuncian un valor de catálogo: lo que sigue no se reescribe
 # ("piezas del taller Accidentes SA" conserva el nombre del taller).
 MARCADORES_DE_VALOR = (
@@ -171,10 +320,141 @@ def _sin_acentos(texto):
 
 def _compilar(patron):
 	# Límites de palabra que funcionan también con "vs." (el punto no es \w).
-	return re.compile(r"(?<![a-z0-9])" + patron + r"(?![a-z0-9])")
+	# `re.escape` protege los términos que agregue el administrador: un "+" o un
+	# paréntesis no deben romper el patrón ni cambiar su significado.
+	return re.compile(r"(?<![a-z0-9])" + re.escape(patron) + r"(?![a-z0-9])")
 
 
-_COMPILADAS = tuple((_compilar(termino), canonico) for termino, canonico in REGLAS)
+@lru_cache(maxsize=8)
+def _compiladas(reglas):
+	"""Patrones compilados de un conjunto de reglas (cacheado por contenido)."""
+	return tuple((_compilar(termino), canonico) for termino, canonico in reglas)
+
+
+@lru_cache(maxsize=8)
+def _destinos(reglas):
+	"""Mapa palabra → canónico para la corrección difusa.
+
+	Solo palabras sueltas: un sinónimo de varias palabras se corrige con la
+	regla exacta, no con distancia entre letras. El mapa se devuelve cacheado;
+	los llamadores no deben modificarlo.
+	"""
+	mapa = {}
+	for termino, canonico in reglas:
+		if " " not in termino:
+			mapa[_sin_acentos(termino)] = canonico
+	for canonico in CANONICOS:
+		if " " not in canonico:
+			mapa.setdefault(_sin_acentos(canonico), canonico)
+	return mapa
+
+
+def _mejor_destino(token, destinos):
+	"""Mejor candidato difuso del token y su puntaje (0-100)."""
+	try:
+		from thefuzz import fuzz
+	except Exception:
+		return None, 0, 0
+	mejor, puntaje, segundo = None, 0, 0
+	for candidato in destinos:
+		valor = fuzz.ratio(token, candidato)
+		if valor > puntaje:
+			segundo = puntaje
+			puntaje, mejor = valor, candidato
+		elif valor > segundo:
+			segundo = valor
+	return mejor, puntaje, segundo
+
+
+def _variante_de_forma(a, b):
+	"""True si solo cambian género/número ("recolectados" vs "recolectadas")."""
+	if a == b:
+		return True
+	corto, largo = (a, b) if len(a) <= len(b) else (b, a)
+	if largo.startswith(corto) and largo[len(corto) :] in ("s", "es", "a", "o", "as", "os"):
+		return True
+	if len(a) == len(b):
+		if a[:-1] == b[:-1] and a[-1] in "ao" and b[-1] in "ao":
+			return True
+		if a[:-2] == b[:-2] and a[-2:] in ("as", "os") and b[-2:] in ("as", "os"):
+			return True
+	return False
+
+
+def _prefijo_comun(a, b):
+	"""Letras iniciales iguales entre dos palabras."""
+	total = 0
+	for letra_a, letra_b in zip(a, b):
+		if letra_a != letra_b:
+			break
+		total += 1
+	return total
+
+
+def _reescribir_difuso(texto, destinos):
+	"""Corrige erratas largas y claras; devuelve (texto, correcciones)."""
+	plano = _sin_acentos(texto)
+	if len(plano) != len(texto):
+		return texto, []
+	todo_mayusculas = texto.upper() == texto and any(c.isalpha() for c in texto)
+	cambios = []
+	for m in re.finditer(r"[a-z]+", plano):
+		token = m.group(0)
+		if (
+			len(token) < LETRAS_MINIMAS_DIFUSO
+			or token in destinos
+			or token in PALABRAS_COMUNES
+			or token in TERMINOS_PROTEGIDOS
+		):
+			continue
+		if _protegido(texto, plano, m.start(), m.end(), todo_mayusculas):
+			continue
+		mejor, puntaje, segundo = _mejor_destino(token, destinos)
+		if not mejor or puntaje < UMBRAL_DIFUSO:
+			continue
+		if segundo and puntaje - segundo < MARGEN_DIFUSO:
+			continue
+		if _variante_de_forma(token, mejor):
+			continue
+		cambios.append((m.start(), m.end(), destinos[mejor], token))
+	correcciones = []
+	for inicio, fin, canonico, original in sorted(cambios, reverse=True):
+		texto = texto[:inicio] + _con_mayuscula_inicial(texto, inicio, canonico) + texto[fin:]
+		correcciones.append({"original": original, "canonico": canonico})
+	return texto, correcciones
+
+
+def _reescribir(pregunta, reglas):
+	"""Sinónimos exactos y después erratas; devuelve (texto, correcciones)."""
+	if not isinstance(pregunta, str) or not pregunta:
+		return pregunta, []
+	plano = _sin_acentos(pregunta)
+	# `_sin_acentos` conserva la longitud de los caracteres latinos; si por
+	# alguna razón no coincide, es más seguro no reescribir que romper índices.
+	if len(plano) != len(pregunta):
+		return pregunta, []
+	todo_mayusculas = pregunta.upper() == pregunta and any(c.isalpha() for c in pregunta)
+	candidatos = []
+	for patron, canonico in _compiladas(reglas):
+		for m in patron.finditer(plano):
+			if _protegido(pregunta, plano, m.start(), m.end(), todo_mayusculas):
+				continue
+			candidatos.append((m.start(), m.end(), canonico))
+	# Gana el término más largo; después, el que empieza primero. Sin solapes.
+	candidatos.sort(key=lambda c: (-(c[1] - c[0]), c[0]))
+	aceptados = []
+	for inicio, fin, canonico in candidatos:
+		if any(not (fin <= a or inicio >= b) for a, b, _ in aceptados):
+			continue
+		aceptados.append((inicio, fin, canonico))
+	texto = pregunta
+	for inicio, fin, canonico in sorted(aceptados, reverse=True):
+		texto = (
+			texto[:inicio]
+			+ _con_mayuscula_inicial(pregunta, inicio, canonico)
+			+ texto[fin:]
+		)
+	return _reescribir_difuso(texto, _destinos(reglas))
 
 
 def _protegido(original, plano, inicio, fin, todo_mayusculas):
@@ -203,42 +483,173 @@ def _con_mayuscula_inicial(original, inicio, reemplazo):
 	return reemplazo
 
 
-def normalizar(pregunta):
+CLAVE_CACHE_REGLAS = "molduplastic_ia:vocabulario:reglas"
+SEGUNDOS_CACHE_REGLAS = 600
+
+
+def reglas_activas():
+	"""REGLAS más las que el administrador agregó en `IA Vocabulario`.
+
+	Una fila inactiva desactiva también la regla de código con ese término. El
+	resultado se cachea 10 minutos; el DocType limpia la caché al guardar o
+	borrar. Sin Frappe (scripts, pruebas puras) devuelve solo REGLAS.
+	"""
+	try:
+		import frappe
+	except Exception:
+		return REGLAS
+	try:
+		cache = frappe.cache()
+		guardadas = cache.get_value(CLAVE_CACHE_REGLAS)
+	except Exception:
+		guardadas = None
+	if guardadas:
+		try:
+			return tuple((str(termino), str(canonico)) for termino, canonico in guardadas)
+		except Exception:
+			pass
+	mapa = {_sin_acentos(termino): (termino, canonico) for termino, canonico in REGLAS}
+	try:
+		filas = frappe.get_all(
+			"IA Vocabulario",
+			fields=["termino", "canonico", "activo"],
+			limit_page_length=0,
+		)
+	except Exception:
+		filas = []
+	for fila in filas:
+		clave = _sin_acentos(fila.get("termino") or "").strip()
+		if not clave or not fila.get("canonico"):
+			continue
+		if fila.get("activo"):
+			mapa[clave] = (fila["termino"], fila["canonico"])
+		else:
+			mapa.pop(clave, None)
+	reglas = tuple(mapa.values())
+	try:
+		frappe.cache().set_value(CLAVE_CACHE_REGLAS, reglas, expires_in_sec=SEGUNDOS_CACHE_REGLAS)
+	except Exception:
+		pass
+	return reglas
+
+
+def limpiar_cache():
+	"""Invalida las reglas cacheadas (lo llama el DocType al guardar/borrar)."""
+	try:
+		import frappe
+
+		frappe.cache().delete_value(CLAVE_CACHE_REGLAS)
+	except Exception:
+		pass
+
+
+def normalizar_termino(texto):
+	"""Forma de comparación de un término: minúsculas, sin acentos, sin dobles espacios."""
+	return " ".join(_sin_acentos(texto or "").split())
+
+
+def _todos_los_canonicos():
+	valores = {canonico for _, canonico in reglas_activas()}
+	valores.update(CANONICOS)
+	valores.update(CANONICOS_NO_APRENDIBLES)
+	# Orden estable: `canonico_valido` devuelve el primero que coincide.
+	return sorted(valores, key=lambda c: (normalizar_termino(c), c))
+
+
+def canonicos_validos():
+	"""Destinos que se pueden elegir en la pantalla de vocabulario aprendido."""
+	unicos = {}
+	for canonico in _todos_los_canonicos():
+		if canonico in CANONICOS_NO_APRENDIBLES:
+			continue
+		unicos.setdefault(normalizar_termino(canonico), canonico)
+	return sorted(unicos.values(), key=normalizar_termino)
+
+
+def canonico_valido(valor):
+	"""Devuelve el canónico tal como se escribe en el catálogo, o None."""
+	clave = normalizar_termino(valor)
+	if not clave:
+		return None
+	for candidato in _todos_los_canonicos():
+		if normalizar_termino(candidato) == clave:
+			return candidato
+	return None
+
+
+def aprendidos_para_prompt(limite=40):
+	"""Sinónimos agregados por el administrador, para que el modelo los vea."""
+	try:
+		import frappe
+
+		filas = frappe.get_all(
+			"IA Vocabulario",
+			filters={"activo": 1, "origen": "Administrador"},
+			fields=["termino", "canonico"],
+			order_by="modified desc",
+			limit=limite,
+		)
+	except Exception:
+		return []
+	return [(f.termino, f.canonico) for f in filas if f.get("termino") and f.get("canonico")]
+
+
+def normalizar(pregunta, reglas=None):
 	"""Reescribe los sinónimos de negocio al término canónico.
 
 	Devuelve la pregunta con el resto del texto intacto. Es idempotente y nunca
 	toca valores de catálogo (mayúsculas, comillas o precedidos por una
-	dimensión).
+	dimensión). Con `reglas` se usa ese conjunto (pruebas puras); sin él, REGLAS.
+	La corrección difusa de erratas se aplica siempre.
 	"""
-	if not isinstance(pregunta, str) or not pregunta:
-		return pregunta
-	plano = _sin_acentos(pregunta)
-	# `_sin_acentos` conserva la longitud de los caracteres latinos; si por
-	# alguna razón no coincide, es más seguro no reescribir que romper índices.
-	if len(plano) != len(pregunta):
-		return pregunta
-	todo_mayusculas = pregunta.upper() == pregunta and any(c.isalpha() for c in pregunta)
-	candidatos = []
-	for patron, canonico in _COMPILADAS:
-		for m in patron.finditer(plano):
-			if _protegido(pregunta, plano, m.start(), m.end(), todo_mayusculas):
-				continue
-			candidatos.append((m.start(), m.end(), canonico))
-	# Gana el término más largo; después, el que empieza primero. Sin solapes.
-	candidatos.sort(key=lambda c: (-(c[1] - c[0]), c[0]))
-	aceptados = []
-	for inicio, fin, canonico in candidatos:
-		if any(not (fin <= a or inicio >= b) for a, b, _ in aceptados):
+	reglas = tuple(reglas) if reglas is not None else REGLAS
+	return _reescribir(pregunta, reglas)[0]
+
+
+def diagnostico(pregunta, reglas=None):
+	"""Qué corrigió el vocabulario y qué términos no reconoce.
+
+	`desconocidos` solo trae palabras con un parecido razonable a un término de
+	negocio (errata, plural raro o raíz compartida), para que la pantalla de
+	revisión no se llene de palabras del habla común. `texto` es la pregunta ya
+	normalizada (la misma que usan las detecciones).
+	"""
+	reglas = tuple(reglas) if reglas is not None else reglas_activas()
+	texto, corregidos = _reescribir(pregunta, reglas)
+	if not isinstance(texto, str) or not texto:
+		return {"texto": texto, "corregidos": corregidos, "desconocidos": []}
+	destinos = _destinos(reglas)
+	plano = _sin_acentos(texto)
+	if len(plano) != len(texto):
+		return {"texto": texto, "corregidos": corregidos, "desconocidos": []}
+	todo_mayusculas = texto.upper() == texto and any(c.isalpha() for c in texto)
+	desconocidos, vistos = [], set()
+	for m in re.finditer(r"[a-z]+", plano):
+		token = m.group(0)
+		if (
+			len(token) < LETRAS_MINIMAS_CANDIDATO
+			or token in destinos
+			or token in PALABRAS_COMUNES
+			or token in TERMINOS_PROTEGIDOS
+			or token in vistos
+		):
 			continue
-		aceptados.append((inicio, fin, canonico))
-	texto = pregunta
-	for inicio, fin, canonico in sorted(aceptados, reverse=True):
-		texto = (
-			texto[:inicio]
-			+ _con_mayuscula_inicial(pregunta, inicio, canonico)
-			+ texto[fin:]
+		if _protegido(texto, plano, m.start(), m.end(), todo_mayusculas):
+			continue
+		mejor, puntaje, _ = _mejor_destino(token, destinos)
+		if not mejor:
+			continue
+		if puntaje >= UMBRAL_DIFUSO and not _variante_de_forma(token, mejor):
+			tipo = "errata"
+		elif _prefijo_comun(token, mejor) >= PREFIJO_MINIMO_CANDIDATO:
+			tipo = "parecido"
+		else:
+			continue
+		vistos.add(token)
+		desconocidos.append(
+			{"termino": token, "sugerencia": destinos[mejor], "score": puntaje, "tipo": tipo}
 		)
-	return texto
+	return {"texto": texto, "corregidos": corregidos, "desconocidos": desconocidos[:8]}
 
 
 def bloque_para_prompt():
@@ -246,4 +657,9 @@ def bloque_para_prompt():
 	lineas = ["Vocabulario del negocio (sinónimos que significan lo mismo):"]
 	for concepto, sinonimos, canonico in GRUPOS_PARA_EL_PROMPT:
 		lineas.append(f"- {concepto}: {sinonimos} → {canonico}.")
+	aprendidos = aprendidos_para_prompt()
+	if aprendidos:
+		lineas.append(
+			"- También se dice: " + "; ".join(f"{termino} = {canonico}" for termino, canonico in aprendidos) + "."
+		)
 	return "\n".join(lineas)

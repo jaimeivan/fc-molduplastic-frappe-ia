@@ -1172,7 +1172,7 @@ class TestRegionDeLaPregunta(FrappeTestCase):
 
 
 class TestNoRecuperadas(FrappeTestCase):
-	"""No recuperadas = no recolectadas + inconsistentes no recolectadas + rezagadas no recolectadas."""
+	"""No recolectadas = no recolectadas en periodo (dueño, 2026-12-07)."""
 
 	def test_detecta_la_pregunta(self):
 		self.assertTrue(api._pide_no_recuperadas("¿cuántas piezas no recolectadas hay?"))
@@ -1227,16 +1227,16 @@ class TestNoRecuperadas(FrappeTestCase):
 		self.assertIn(["<", "2026-09-01 00:00:00"], [out["aggregations"][2]["filtros"]["fecha_hora_carga"]])
 		self.assertEqual(out["group_by"], ["taller_asignado"])
 
-	def test_tabla_suma_las_tres(self):
+	def test_tabla_muestra_solo_no_recolectadas_en_periodo(self):
 		spec = {"group_by": [], "aggregations": [{"alias": a} for a in api.ALIAS_NO_RECUPERADAS]}
 		resultado = {
 			"columnas": ["no_recolectadas", "inconsistentes_no_recolectadas", "rezagadas_no_recolectadas"],
 			"filas": [[2, 8, 376]],
 		}
-		datos = {"columnas": resultado["columnas"], "filas": resultado["filas"], "no_recuperadas_por_fila": [386]}
+		datos = {"columnas": resultado["columnas"], "filas": resultado["filas"], "no_recuperadas_por_fila": [2]}
 		out = api._tabla_para_chat(spec, resultado, [], datos)
 		self.assertEqual(out["columnas"], ["No recolectadas"])
-		self.assertEqual(out["filas"], [[386]])
+		self.assertEqual(out["filas"], [[2]])
 
 	def test_tabla_con_dimension(self):
 		spec = {
@@ -1252,10 +1252,10 @@ class TestNoRecuperadas(FrappeTestCase):
 			],
 			"filas": [["TALLER A", 1, 2, 3]],
 		}
-		datos = {"columnas": resultado["columnas"], "filas": resultado["filas"], "no_recuperadas_por_fila": [6]}
+		datos = {"columnas": resultado["columnas"], "filas": resultado["filas"], "no_recuperadas_por_fila": [1]}
 		out = api._tabla_para_chat(spec, resultado, [], datos)
 		self.assertEqual(out["columnas"], ["Taller", "No recolectadas"])
-		self.assertEqual(out["filas"], [["TALLER A", 6]])
+		self.assertEqual(out["filas"], [["TALLER A", 1]])
 
 
 class TestMesActualPorDefecto(FrappeTestCase):
@@ -1476,6 +1476,30 @@ class TestTablaEfectividad(FrappeTestCase):
 		resultado = {
 			"columnas": ["taller_asignado", "no_recolectadas"],
 			"filas": [["TALLER A", 0], ["TALLER B", 0]],
+		}
+		self.assertEqual(
+			api._tabla_para_chat(spec, resultado, []),
+			{"columnas": None, "filas": None, "columnas_crudas": None},
+		)
+
+	def test_no_recolectadas_en_cero_no_pinta_aunque_haya_rezagadas(self):
+		# Las rezagadas se miden aparte y no suman al total (2026-12-07).
+		spec = {
+			"group_by": ["taller_asignado"],
+			"aggregations": [
+				{"alias": "no_recolectadas"},
+				{"alias": "inconsistentes_no_recolectadas"},
+				{"alias": "rezagadas_no_recolectadas"},
+			],
+		}
+		resultado = {
+			"columnas": [
+				"taller_asignado",
+				"no_recolectadas",
+				"inconsistentes_no_recolectadas",
+				"rezagadas_no_recolectadas",
+			],
+			"filas": [["TALLER A", 0, 0, 10], ["TALLER B", 0, 0, 5]],
 		}
 		self.assertEqual(
 			api._tabla_para_chat(spec, resultado, []),
@@ -1743,6 +1767,660 @@ class TestRespuestaDirectaEnAsk(FrappeTestCase):
 		self.assertIn("No pude construir una consulta válida", res["mensaje"])
 
 
+class TestSincronizacionEnElChat(FrappeTestCase):
+	"""“Fecha de última actualización” y el estado de la sincronización (2026-12-01)."""
+
+	def setUp(self):
+		frappe.set_user(USUARIO_GNP)
+		self.addCleanup(frappe.set_user, "Administrator")
+
+	def test_detecta_las_variantes(self):
+		for pregunta in (
+			"¿cuál es la fecha de última actualización?",
+			"¿cuándo fue la última sincronización?",
+			"estado de la sincronización",
+			"¿está al día la base de datos?",
+			"¿cuándo se actualizó la base de datos?",
+			"sincroniza la base",
+			"cuál es la última actualización",
+			"¿Hasta qué fecha están actualizados mis datos?",
+			"¿Hasta cuándo está actualizada la información?",
+			"¿Qué tan actualizados están los datos?",
+			"¿Los datos están al día?",
+			"¿Cuál es la fecha de corte de los datos?",
+			"¿Cuándo se cargaron los datos?",
+			"¿Qué fecha tienen mis datos?",
+			"¿De cuándo son los datos?",
+			"¿Está retrasada la información?",
+			"¿Qué tan recientes son los datos?",
+			"¿Cuándo se hizo la última actualización?",
+			"¿La información está actualizada?",
+			"¿Hasta qué día tengo información?",
+		):
+			self.assertTrue(api._pide_sincronizacion(api._pregunta_det(pregunta)), pregunta)
+
+	def test_no_confunde_una_consulta_de_datos(self):
+		for pregunta in (
+			"piezas ingresadas en septiembre",
+			"¿cuántas piezas hay en la base de datos?",
+			"efectividad por taller",
+			"¿cuándo fue la última recolección?",
+			"¿cuántas piezas se actualizaron hoy?",
+			"¿cuál es la fecha de ingreso de las piezas?",
+		):
+			self.assertFalse(api._pide_sincronizacion(api._pregunta_det(pregunta)), pregunta)
+
+	def test_el_spec_es_una_respuesta_directa(self):
+		self.assertEqual(
+			api._spec_sincronizacion(api._pregunta_det("¿cuál es la fecha de última actualización?")),
+			{"respuesta_directa": "SINCRONIZACION"},
+		)
+		self.assertEqual(
+			api._spec_sincronizacion(api._pregunta_det("historial de sincronizaciones")),
+			{"respuesta_directa": "HISTORIAL_SINCRONIZACION"},
+		)
+		self.assertIsNone(api._spec_sincronizacion("piezas de septiembre"))
+
+	def test_la_fecha_sale_del_registro_no_del_modelo(self):
+		resumen = {
+			"ultima": {
+				"fin": "2026-11-30 14:32:00",
+				"fecha_solicitud": "2026-11-30 14:00:00",
+				"estado": "Completada",
+				"registros_sincronizados": 1234,
+				"duracion_segundos": 1920,
+			},
+			"ultimo_intento": {"fecha_solicitud": "2026-11-30 14:00:00", "estado": "Completada"},
+			"activa": None,
+		}
+		with patch.object(api.sincronizacion, "resumen_actualizacion", return_value=resumen):
+			with patch.object(api, "generate_spec") as mock_spec:
+				res = api.ask("¿cuál es la fecha de última actualización?")
+		self.assertTrue(res["ok"])
+		self.assertTrue(res.get("sin_consulta"))
+		self.assertIn("Fecha de última actualización: 30 de noviembre de 2026 a las 14:32", res["respuesta"])
+		self.assertIn("1,234", res["respuesta"])
+		self.assertIn("32 min", res["respuesta"])
+		mock_spec.assert_not_called()
+
+	def test_hasta_que_fecha_cambia_la_frase(self):
+		resumen = {
+			"ultima": {
+				"fin": "2026-11-30 14:32:00",
+				"fecha_solicitud": "2026-11-30 14:00:00",
+				"estado": "Completada",
+				"registros_sincronizados": 0,
+				"duracion_segundos": 0,
+			},
+			"ultimo_intento": {"fecha_solicitud": "2026-11-30 14:00:00", "estado": "Completada"},
+			"activa": None,
+		}
+		with patch.object(api.sincronizacion, "resumen_actualizacion", return_value=resumen):
+			res = api.ask("¿Hasta qué fecha están actualizados mis datos?")
+		self.assertTrue(res["ok"])
+		self.assertIn(
+			"Tus datos están actualizados hasta el 30 de noviembre de 2026 a las 14:32",
+			res["respuesta"],
+		)
+
+	def test_sin_sincronizacion_completada_avisa_el_ultimo_intento(self):
+		resumen = {
+			"ultima": None,
+			"ultimo_intento": {
+				"fecha_solicitud": "2026-12-01 09:10:00",
+				"estado": "Fallida",
+				"error": "No se pudo conectar al origen.",
+			},
+			"activa": None,
+		}
+		with patch.object(api.sincronizacion, "resumen_actualizacion", return_value=resumen):
+			res = api.ask("¿cuál es la fecha de última actualización?")
+		self.assertTrue(res["ok"])
+		self.assertIn("Todavía no hay una sincronización completada", res["respuesta"])
+		self.assertIn("Fallida", res["respuesta"])
+
+	def test_una_sincronizacion_en_curso_se_avisa(self):
+		resumen = {
+			"ultima": None,
+			"ultimo_intento": {"fecha_solicitud": "2026-12-01 09:10:00", "estado": "En curso"},
+			"activa": {
+				"fecha_solicitud": "2026-12-01 09:10:00",
+				"inicio": "2026-12-01 09:11:00",
+				"estado": "En curso",
+			},
+		}
+		with patch.object(api.sincronizacion, "resumen_actualizacion", return_value=resumen):
+			res = api.ask("estado de la sincronización")
+		self.assertIn(
+			"Hay una sincronización en curso desde el 1 de diciembre de 2026 a las 09:11",
+			res["respuesta"],
+		)
+
+	def test_historial_en_tabla(self):
+		filas = [
+			{
+				"fecha_solicitud": "2026-11-30 14:00:00",
+				"estado": "Completada",
+				"fin": "2026-11-30 14:32:00",
+				"registros_sincronizados": 1234,
+			},
+			{
+				"fecha_solicitud": "2026-11-29 08:00:00",
+				"estado": "Fallida",
+				"fin": None,
+				"registros_sincronizados": 0,
+			},
+		]
+		with patch.object(api.sincronizacion, "historial_sincronizaciones", return_value=filas):
+			res = api.ask("historial de sincronizaciones")
+		self.assertTrue(res["ok"])
+		self.assertIn("| Solicitada | Estado | Fin | Registros |", res["respuesta"])
+		self.assertIn("| 30 de noviembre de 2026 a las 14:00 | Completada |", res["respuesta"])
+		self.assertIn("| 1,234 |", res["respuesta"])
+
+
+class TestNoAsignados(FrappeTestCase):
+	"""Piezas con una dimensión vacía/sin asignar (2026-12-02, dueño)."""
+
+	def setUp(self):
+		frappe.set_user(USUARIO_GNP)
+		self.addCleanup(frappe.set_user, "Administrator")
+
+	def test_detecta_las_variantes(self):
+		for pregunta in (
+			"¿cuántas piezas no tienen taller asignado?",
+			"piezas sin taller",
+			"piezas con taller vacío",
+			"piezas con el taller en blanco",
+			"piezas con taller sin asignar",
+			"piezas que no traen taller",
+			"campo taller vacío",
+			"piezas sin marca en septiembre",
+			"piezas sin submarca",
+			"piezas sin plaza",
+			"piezas sin región",
+			"piezas sin estado",
+			"piezas sin estatus",
+			"piezas sin tipo de pieza",
+			"piezas sin precio",
+			"piezas sin siniestro",
+			"piezas sin modelo",
+			"piezas sin país de origen",
+			"piezas sin tipo CDR",
+			"¿qué porcentaje de piezas no tiene taller asignado?",
+			"lista las piezas sin taller asignado",
+			"piezas sin taller por región",
+		):
+			self.assertTrue(api._pide_no_asignados(api._pregunta_det(pregunta)), pregunta)
+
+	def test_no_confunde_otras_familias(self):
+		for pregunta in (
+			"piezas sin recolectar en septiembre",
+			"piezas pendientes de taller",
+			"efectividad por taller",
+			"piezas sin recolección",
+			"piezas con taller",
+			"¿cuántas piezas hay?",
+		):
+			self.assertFalse(api._pide_no_asignados(api._pregunta_det(pregunta)), pregunta)
+
+	def test_dimension_detectada(self):
+		casos = {
+			"piezas sin taller": "taller_asignado",
+			"piezas sin CDR": "taller_asignado",
+			"piezas sin plaza": "id_plaza",
+			"piezas sin región": "region_pais",
+			"piezas sin estado": "estadolocalidad",
+			"piezas sin marca": "marca",
+			"piezas sin submarca": "tipo",
+			"piezas sin tipo de pieza": "parte_pieza",
+			"piezas sin tipo CDR": "tipo_carga",
+			"piezas sin modelo": "modelo",
+			"piezas sin siniestro": "siniestro",
+			"piezas sin estatus": "id_estatus",
+			"piezas sin precio": "preciovale",
+			"piezas sin país de origen": "pais_origen",
+		}
+		for pregunta, campo in casos.items():
+			self.assertEqual(
+				api._dimension_no_asignada(api._pregunta_det(pregunta)), campo, pregunta
+			)
+
+	def _spec(self, pregunta):
+		base = {
+			"doctype": "Pieza",
+			"fields": [],
+			"filters": {},
+			"aggregations": [],
+			"group_by": [],
+			"order_by": [],
+			"limit": 5,
+		}
+		return api._completar_no_asignados(base, api._pregunta_det(pregunta))
+
+	def test_spec_conteo(self):
+		spec = self._spec("¿cuántas piezas no tienen taller asignado?")
+		self.assertEqual(spec["filters"]["taller_asignado"], ["is", "empty"])
+		self.assertEqual(spec["aggregations"][0]["alias"], "piezas")
+		self.assertEqual(spec["group_by"], [])
+		self.assertEqual(spec["limit"], 1)
+
+	def test_spec_porcentaje(self):
+		spec = self._spec("¿qué porcentaje de piezas no tiene taller asignado?")
+		alias = [a["alias"] for a in spec["aggregations"]]
+		self.assertEqual(alias, ["sin_dato", "total"])
+		# El vacío va dentro de "sin_dato": el total debe seguir completo.
+		self.assertEqual(
+			spec["aggregations"][0]["filtros"]["taller_asignado"], ["is", "empty"]
+		)
+		self.assertNotIn("taller_asignado", spec["filters"])
+
+	def test_spec_desglose(self):
+		spec = self._spec("piezas sin taller por región")
+		self.assertEqual(spec["group_by"], ["region_pais"])
+		self.assertEqual(spec["order_by"], [{"field": "piezas", "dir": "desc"}])
+		self.assertEqual(spec["limit"], 50)
+		self.assertEqual(spec["filters"]["taller_asignado"], ["is", "empty"])
+
+	def test_spec_listado(self):
+		spec = self._spec("lista las piezas sin taller asignado")
+		self.assertEqual(spec["fields"], api.COLUMNAS_PRIORIDAD)
+		self.assertEqual(spec["aggregations"], [])
+		self.assertEqual(spec["limit"], 50)
+		self.assertEqual(spec["filters"]["taller_asignado"], ["is", "empty"])
+
+	def test_ask_conteo_sin_modelo(self):
+		with patch.object(api, "ejecutar") as mock_ejecutar:
+			mock_ejecutar.return_value = {
+				"columnas": ["piezas"],
+				"filas": [[7]],
+				"cobertura": {},
+			}
+			with patch.object(api, "generate_spec") as mock_spec:
+				res = api.ask("¿cuántas piezas no tienen taller asignado?")
+		self.assertTrue(res["ok"])
+		self.assertIn("7 piezas sin taller asignado", res["respuesta"])
+		self.assertIsNone(res["columnas"])
+		mock_spec.assert_not_called()
+
+	def test_ask_sin_datos_en_periodo(self):
+		with patch.object(api, "ejecutar") as mock_ejecutar, patch.object(
+			api, "_analisis_completo", return_value=None
+		):
+			mock_ejecutar.side_effect = [
+				{"columnas": ["piezas"], "filas": [[0]], "cobertura": {}},
+				{"columnas": ["total"], "filas": [[0]], "cobertura": {}},
+			]
+			with patch.object(
+				api,
+				"periodo_datos",
+				return_value={
+					"mostrar": True,
+					"universo": "GNP",
+					"hasta_texto": "23 de noviembre de 2026",
+				},
+			):
+				res = api.ask("¿Cuántas piezas no tienen marca de origen asignada?")
+		self.assertTrue(res["ok"])
+		self.assertIn("No hay piezas cargadas en el período", res["respuesta"])
+		self.assertIn("La información de GNP llega hasta el 23 de noviembre de 2026", res["respuesta"])
+		self.assertNotIn("0 piezas sin marca", res["respuesta"])
+		self.assertIsNone(res["columnas"])
+
+	def test_ask_cero_con_datos_no_es_periodo_vacio(self):
+		with patch.object(api, "ejecutar") as mock_ejecutar, patch.object(
+			api, "_analisis_completo", return_value=None
+		):
+			mock_ejecutar.side_effect = [
+				{"columnas": ["piezas"], "filas": [[0]], "cobertura": {}},
+				{"columnas": ["total"], "filas": [[100]], "cobertura": {}},
+			]
+			res = api.ask("¿Cuántas piezas no tienen marca de origen asignada?")
+		self.assertTrue(res["ok"])
+		self.assertIn("0 piezas sin marca en el período", res["respuesta"])
+		self.assertNotIn("No hay piezas cargadas", res["respuesta"])
+
+	def test_ask_porcentaje_sin_datos_en_periodo(self):
+		with patch.object(api, "ejecutar") as mock_ejecutar:
+			mock_ejecutar.return_value = {
+				"columnas": ["sin_dato", "total"],
+				"filas": [[0, 0]],
+				"cobertura": {},
+			}
+			with patch.object(
+				api,
+				"periodo_datos",
+				return_value={
+					"mostrar": True,
+					"universo": "GNP",
+					"hasta_texto": "23 de noviembre de 2026",
+				},
+			):
+				res = api.ask("¿Qué porcentaje de piezas no tiene marca asignada?")
+		self.assertTrue(res["ok"])
+		self.assertIn("No hay piezas cargadas en el período", res["respuesta"])
+		self.assertIsNone(res["columnas"])
+
+	def test_ask_porcentaje(self):
+		with patch.object(api, "ejecutar") as mock_ejecutar:
+			mock_ejecutar.return_value = {
+				"columnas": ["sin_dato", "total"],
+				"filas": [[7, 28]],
+				"cobertura": {},
+			}
+			res = api.ask("¿qué porcentaje de piezas no tiene taller asignado?")
+		self.assertTrue(res["ok"])
+		self.assertIn("Porcentaje de piezas sin taller asignado", res["respuesta"])
+		self.assertEqual(res["columnas"], ["Concepto", "Piezas", "Porcentaje"])
+		self.assertIn("25.0%", str(res["filas"]))
+
+	def test_ask_desglose(self):
+		with patch.object(api, "ejecutar") as mock_ejecutar:
+			mock_ejecutar.return_value = {
+				"columnas": ["region_pais", "piezas"],
+				"filas": [["Norte", 5], ["CDMX", 2]],
+				"cobertura": {},
+			}
+			res = api.ask("piezas sin taller por región")
+		self.assertTrue(res["ok"])
+		self.assertIn("Piezas sin taller asignado por Región", res["respuesta"])
+		self.assertEqual(res["columnas"], ["Región", "Piezas"])
+
+	def test_ask_listado(self):
+		with patch.object(api, "ejecutar") as mock_ejecutar:
+			mock_ejecutar.return_value = {
+				"columnas": [
+					"siniestro", "marca", "modelo", "tipo", "piezades",
+					"preciovale", "id_estatus",
+				],
+				"filas": [["S1", "Nissan", 2024, "Versa", "FACIA", 1000, 100]],
+				"cobertura": {},
+			}
+			res = api.ask("lista las piezas sin taller asignado")
+		self.assertTrue(res["ok"])
+		self.assertIn("Piezas sin taller asignado (Top 50)", res["respuesta"])
+		self.assertEqual(res["spec"]["fields"], api.COLUMNAS_PRIORIDAD)
+
+
+class TestSinRecolector(FrappeTestCase):
+	"""El recolector ya no se muestra en ninguna respuesta (dueño, 2026-12-03)."""
+
+	def setUp(self):
+		frappe.set_user(USUARIO_GNP)
+		self.addCleanup(frappe.set_user, "Administrator")
+
+	def test_detecta_cualquier_mencion(self):
+		for pregunta in (
+			"¿cuántos recolectores por taller?",
+			"conteo de recolectores por taller",
+			"¿quién es el recolector de TRISTAN AUTOMOTRIZ?",
+			"piezas por id_recolector",
+			"dame el recolector_nombre",
+		):
+			self.assertTrue(api._pide_recolector(api._pregunta_det(pregunta)), pregunta)
+
+	def test_no_confunde_recoleccion(self):
+		for pregunta in (
+			"¿cuántas piezas se recolectaron en septiembre?",
+			"recolecciones del periodo",
+			"¿cómo va la recolección?",
+			"efectividad de recolección",
+		):
+			self.assertFalse(api._pide_recolector(api._pregunta_det(pregunta)), pregunta)
+
+	def test_ask_no_muestra_el_dato(self):
+		for pregunta in (
+			"¿cuántos recolectores por taller?",
+			"¿quién es el recolector de TRISTAN AUTOMOTRIZ?",
+			"piezas por id_recolector",
+		):
+			res = api.ask(pregunta)
+			self.assertTrue(res["ok"], pregunta)
+			self.assertTrue(res.get("sensible"), pregunta)
+			self.assertEqual(res["respuesta"], api.MENSAJE_SIN_RECOLECTOR, pregunta)
+			self.assertNotIn("recolector", res["respuesta"].lower(), pregunta)
+
+
+class TestRecoleccionesDelPeriodo(FrappeTestCase):
+	"""Listado de recolecciones con estatus, fechas y conteos (2026-12-02)."""
+
+	def setUp(self):
+		frappe.set_user(USUARIO_GNP)
+		self.addCleanup(frappe.set_user, "Administrator")
+
+	def test_detecta_las_variantes(self):
+		for pregunta in (
+			"lista las recolecciones del periodo",
+			"recolecciones del periodo",
+			"muéstrame las recolecciones de noviembre",
+			"listado de recolecciones de septiembre",
+			"recolecciones con estatus finalizada",
+			"¿cuántas piezas tiene cada recolección?",
+			"recolecciones del taller CELLINI",
+			"recolecciones por taller KATER AUTOMOTRIZ en noviembre",
+			"recolecciones de TRISTAN AUTOMOTRIZ",
+		):
+			self.assertTrue(
+				api._pide_recolecciones_del_periodo(api._pregunta_det(pregunta)), pregunta
+			)
+
+	def test_no_confunde_otras_familias(self):
+		for pregunta in (
+			"recolecciones pendientes por región",
+			"recolecciones por taller",
+			"efectividad de la recolección en septiembre",
+			"¿cuántas recolecciones hay?",
+			"el mes con mayor recolección",
+		):
+			self.assertFalse(
+				api._pide_recolecciones_del_periodo(api._pregunta_det(pregunta)), pregunta
+			)
+
+	def test_spec_es_respuesta_directa(self):
+		self.assertEqual(
+			api._spec_recolecciones_del_periodo(
+				api._pregunta_det("lista las recolecciones del periodo")
+			),
+			{"respuesta_directa": "RECOLECCIONES"},
+		)
+		self.assertIsNone(api._spec_recolecciones_del_periodo("piezas de septiembre"))
+
+	def test_el_listado_no_es_conteo(self):
+		for pregunta in (
+			"recolecciones de TRISTAN AUTOMOTRIZ",
+			"recolecciones del taller CELLINI",
+			"dame las recolecciones de KATER AUTOMOTRIZ",
+		):
+			self.assertTrue(api._pide_recolecciones_del_periodo(api._pregunta_det(pregunta)), pregunta)
+			self.assertFalse(api._pide_conteo_recolecciones(api._pregunta_det(pregunta)), pregunta)
+
+	def test_detecta_el_conteo(self):
+		for pregunta in (
+			"¿cuántas recolecciones de TRISTAN AUTOMOTRIZ en noviembre?",
+			"número de recolecciones en noviembre",
+			"total de recolecciones del taller KATER",
+			"conteo de recolecciones",
+		):
+			self.assertTrue(api._pide_conteo_recolecciones(api._pregunta_det(pregunta)), pregunta)
+		for pregunta in (
+			"¿cuántas piezas tiene cada recolección?",
+			"recolecciones pendientes",
+			"el mes con mayor recolección",
+			"¿cuántas recolecciones por taller?",
+		):
+			self.assertFalse(api._pide_conteo_recolecciones(api._pregunta_det(pregunta)), pregunta)
+
+	def test_ask_con_fechas_sin_clave(self):
+		filas = [
+			{
+				"id_estatus": "301",
+				"fecha_inicio": "2026-03-28 00:05:39",
+				"fecha_completado": None,
+				"taller": "TRISTAN AUTOMOTRIZ",
+				"total": 49,
+				"recolectadas": 49,
+				"no_recolectadas": 0,
+			}
+		]
+		with patch.object(api, "_filas_recolecciones_del_periodo", return_value=filas):
+			res = api.ask(
+				"recolecciones de TRISTAN AUTOMOTRIZ",
+				universo="1",
+				desde="2026-11-01",
+				hasta="2026-11-30",
+			)
+		self.assertIn("Del 1 de noviembre de 2026 al 30 de noviembre de 2026", res["respuesta"])
+		self.assertIn("| 49 | 0 | 0 | 49 |", res["respuesta"])
+
+	def test_ask_conteo(self):
+		with patch.object(api, "_contar_recolecciones_del_periodo", return_value=1):
+			with patch.object(api, "generate_spec") as mock_spec:
+				res = api.ask(
+					"¿cuántas recolecciones de TRISTAN AUTOMOTRIZ en noviembre?",
+					universo="1",
+				)
+		self.assertTrue(res["ok"])
+		self.assertTrue(res.get("sin_consulta"))
+		self.assertIn("1 recolección de TRISTAN AUTOMOTRIZ en el período", res["respuesta"])
+		self.assertIn("Del 1 de noviembre de 2026 al 30 de noviembre de 2026", res["respuesta"])
+		mock_spec.assert_not_called()
+
+	def test_estatus_mencionado(self):
+		self.assertEqual(api._estatus_filtro_recoleccion("recolecciones finalizadas"), "302")
+		self.assertEqual(api._estatus_filtro_recoleccion("recolecciones iniciadas"), "301")
+		self.assertEqual(api._estatus_filtro_recoleccion("recolecciones con estatus 302"), "302")
+		self.assertIsNone(api._estatus_filtro_recoleccion("recolecciones del periodo"))
+
+	def test_ask_arma_la_tabla(self):
+		filas = [
+			{
+				"id_estatus": "302",
+				"fecha_inicio": "2026-11-12 09:08:50",
+				"fecha_completado": "2026-11-19 10:43:22",
+				"taller": "TALLER UNO",
+				"total": 283,
+				"recolectadas": 239,
+				"no_recolectadas": 44,
+			},
+			{
+				"id_estatus": "301",
+				"fecha_inicio": "2026-11-06 11:28:00",
+				"fecha_completado": None,
+				"taller": "TALLER DOS",
+				"total": 49,
+				"recolectadas": 49,
+				"no_recolectadas": 0,
+			},
+		]
+		with patch.object(
+			api, "_filas_recolecciones_del_periodo", return_value=filas
+		):
+			with patch.object(api, "generate_spec") as mock_spec:
+				res = api.ask("lista las recolecciones de noviembre", universo="6")
+		self.assertTrue(res["ok"])
+		self.assertTrue(res.get("sin_consulta"))
+		self.assertIn("Recolecciones del período", res["respuesta"])
+		self.assertIn("Del 1 de noviembre de 2026 al 30 de noviembre de 2026", res["respuesta"])
+		self.assertIn(
+			"| Estatus | Fecha inicio | Fecha completado | Taller | "
+			"Recolectadas | No recolectadas | Pendientes | Total |",
+			res["respuesta"],
+		)
+		self.assertIn(
+			"| Finalizada | 2026-11-12 09:08 | 2026-11-19 10:43 | "
+			"TALLER UNO | 239 | 44 | 0 | 283 |",
+			res["respuesta"],
+		)
+		self.assertIn(
+			"| Iniciada | 2026-11-06 11:28 | — | TALLER DOS | "
+			"49 | 0 | 0 | 49 |",
+			res["respuesta"],
+		)
+		self.assertNotIn("No recolectadas =", res["respuesta"])
+		self.assertNotIn("Recolector", res["respuesta"])
+		mock_spec.assert_not_called()
+
+	def test_pendientes_suman_el_total(self):
+		filas = [
+			{
+				"id_estatus": "301",
+				"fecha_inicio": "2026-11-20 10:00:00",
+				"fecha_completado": None,
+				"taller": "TALLER TRES",
+				"total": 17,
+				"recolectadas": 10,
+				"no_recolectadas": 5,
+			},
+		]
+		with patch.object(
+			api, "_filas_recolecciones_del_periodo", return_value=filas
+		):
+			res = api.ask("lista las recolecciones de noviembre", universo="6")
+		self.assertIn(
+			"| Iniciada | 2026-11-20 10:00 | — | TALLER TRES | "
+			"10 | 5 | 2 | 17 |",
+			res["respuesta"],
+		)
+
+	def test_ask_sin_recolecciones(self):
+		with patch.object(api, "_filas_recolecciones_del_periodo", return_value=[]):
+			res = api.ask("lista las recolecciones de noviembre", universo="6")
+		self.assertTrue(res["ok"])
+		self.assertIn("No hay recolecciones en el período", res["respuesta"])
+
+	def test_ask_respeta_el_periodo_del_selector(self):
+		# El año NO se amplía solo: si el usuario eligió un período en la
+		# interfaz, ese período manda (dueño, 2026-12-03).
+		desde_p, hasta_p = api._rango_de_periodo("mes_pasado")
+		periodo_txt = f"Del {api._fecha_legible(desde_p)} al {api._fecha_legible(hasta_p)}"
+		with patch.object(api, "_filas_recolecciones_del_periodo", return_value=[]):
+			with patch.object(
+				api,
+				"_ultima_recoleccion_de_taller",
+				return_value={"fecha_inicio": "2026-10-15 10:00:00", "id_estatus": "302"},
+			):
+				res = api.ask(
+					"recolecciones del taller TRISTAN AUTOMOTRIZ",
+					universo="1",
+					periodo="mes_pasado",
+				)
+		self.assertIn(periodo_txt, res["respuesta"])
+		self.assertIn(
+			"No hay recolecciones del taller TRISTAN AUTOMOTRIZ en el período",
+			res["respuesta"],
+		)
+		self.assertIn(
+			"La recolección más reciente de ese taller es del 15 de octubre de 2026 (Finalizada)",
+			res["respuesta"],
+		)
+		self.assertNotIn("No había datos en el período seleccionado", res["respuesta"])
+		self.assertNotIn("Del 1 de enero", res["respuesta"])
+
+	def test_ask_taller_sin_recolecciones_muestra_la_ultima(self):
+		with patch.object(api, "_filas_recolecciones_del_periodo", return_value=[]):
+			with patch.object(
+				api,
+				"_ultima_recoleccion_de_taller",
+				return_value={"fecha_inicio": "2025-05-20 16:39:47", "id_estatus": "302"},
+			):
+				res = api.ask(
+					"recolecciones del taller CELLINI en septiembre", universo="1"
+				)
+		self.assertIn("No hay recolecciones del taller CELLINI en el período", res["respuesta"])
+		self.assertIn(
+			"La recolección más reciente de ese taller es del 20 de mayo de 2025 (Finalizada)",
+			res["respuesta"],
+		)
+
+	def test_ask_taller_sin_recolecciones_nunca(self):
+		with patch.object(api, "_filas_recolecciones_del_periodo", return_value=[]):
+			with patch.object(api, "_ultima_recoleccion_de_taller", return_value=None):
+				res = api.ask(
+					"recolecciones del taller CELLINI en septiembre", universo="1"
+				)
+		self.assertIn("Ese taller no tiene recolecciones registradas", res["respuesta"])
+
+
 class TestRedaccionesDeEfectividad(FrappeTestCase):
 	"""Toda pregunta de efectividad se mide con piezas recolectadas / ingresadas.
 
@@ -2002,7 +2680,7 @@ class TestResumenCorto(FrappeTestCase):
 			[
 				["Ingresadas", "5,434"],
 				["Recolectadas", "1,514"],
-				["No recolectadas", "200"],
+				["No recolectadas", "100"],
 				["Pendientes", "300"],
 			],
 		)
@@ -4219,7 +4897,7 @@ class TestTablaComparativa(FrappeTestCase):
 		}
 		columnas, filas, totales = api._pivot(["marca", "region_pais"], resultado)
 		self.assertEqual(columnas, ["Marca", "Norte", "Sur"])
-		self.assertEqual(filas, [["Nissan", 10, 2], ["Vw", 5, 0], ["Sin dato", 0, 1]])
+		self.assertEqual(filas, [["Nissan", 10, 2], ["Vw", 5, 0], ["Sin marca", 0, 1]])
 		self.assertEqual(totales, 2)
 
 	def test_pivot_recorta_columnas_y_avisa(self):
@@ -8521,6 +9199,25 @@ class TestFichaTaller(FrappeTestCase):
 		self.assertEqual(out["filters"]["taller_asignado"], ["=", "CELLINI"])
 		self.assertEqual(out["filters"]["fecha_hora_carga"][1], "2026-09-01 00:00:00")
 		self.assertEqual(out["filters"]["recolectable"], ["=", 1])
+
+	def test_el_periodo_del_selector_se_aplica(self):
+		# "resumen del taller" sin período debe tomar el selector (dueño, 2026-12-03).
+		spec = api._completar_ficha_taller(self._spec(), "resumen de CELLINI")
+		out = api._aplicar_periodo(spec, "mes_pasado", "resumen de CELLINI")
+		desde, hasta = api._rango_de_periodo("mes_pasado")
+		self.assertEqual(
+			out["filters"]["fecha_hora_carga"], ["between", desde, hasta]
+		)
+		for agg in out["aggregations"]:
+			filtros = agg.get("filtros") or {}
+			cond = filtros.get("fecha_hora_carga")
+			if not cond:
+				continue
+			if cond[0] == "between":
+				self.assertEqual(cond, ["between", desde, hasta])
+			else:
+				# La rezagada compara la carga contra el inicio del período.
+				self.assertEqual(cond, ["<", desde])
 
 	def test_periodo_anterior(self):
 		self.assertEqual(

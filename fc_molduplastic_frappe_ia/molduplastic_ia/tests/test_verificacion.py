@@ -46,6 +46,16 @@ class TestSinRespaldo(FrappeTestCase):
 	def test_fechas_del_periodo_pasan(self):
 		self.assertEqual(v.sin_respaldo("Del 1 de septiembre de 2026 al 30 de septiembre de 2026", self.permitidas), [])
 
+	def test_la_direccion_la_pone_la_frase(self):
+		# El análisis guarda -6.2 y -70; la lectura natural dice “bajó 6.2” y
+		# “70 piezas menos”. La cifra está respaldada; el signo lo pone el texto.
+		permitidas = v.cifras_permitidas(
+			{"variacion_pp": -6.2, "variacion_recolectadas": -70}
+		)
+		self.assertEqual(
+			v.sin_respaldo("Bajó 6.2 puntos y 70 piezas menos.", permitidas), []
+		)
+
 
 class TestRecortar(FrappeTestCase):
 	def setUp(self):

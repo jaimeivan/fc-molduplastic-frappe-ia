@@ -16,7 +16,8 @@ from fc_molduplastic_frappe_ia.molduplastic_ia.whitelist import (
 )
 
 OPERADORES_PERMITIDOS = {
-	"=", "!=", ">", "<", ">=", "<=", "like", "in", "between", "is", "mes_distinto", "mes_igual",
+	"=", "!=", ">", "<", ">=", "<=", "like", "in", "in_like", "between", "is",
+	"mes_distinto", "mes_igual",
 }
 OPERADORES_COMPARACION = {"=", "!=", ">", "<", ">=", "<="}
 FUNCIONES_AGREGACION = {"count", "count_distinct", "sum", "avg", "min", "max"}
@@ -325,6 +326,17 @@ def _validar_condicion_simple(campo, cond, campos_ok):
 		for v in valores:
 			_validar_valor(campo, v)
 		return [op, list(valores)]
+	if op == "in_like":
+		valores = cond[1] if len(cond) == 2 else None
+		if not isinstance(valores, list) or not valores:
+			raise SpecInvalida(f"in_like necesita una lista no vacía en {campo}.")
+		if len(valores) > MAX_VALORES_IN:
+			raise SpecInvalida(
+				f"in_like admite máximo {MAX_VALORES_IN} valores en {campo}."
+			)
+		for v in valores:
+			_validar_valor(campo, v)
+		return [op, list(valores)]
 	if op == "is":
 		if len(cond) != 2 or cond[1] not in ("null", "not null", "empty"):
 			raise SpecInvalida(f"is solo admite null/not null/empty en {campo}.")
@@ -337,10 +349,26 @@ def _validar_condicion_simple(campo, cond, campos_ok):
 # Tokens que el servidor sabe expandir desde código (regiones.tabla_regiones y
 # regiones.region_de). Es una lista cerrada a propósito: el texto libre del
 # modelo nunca llega al chat sin una consulta que lo respalde.
-RESPUESTAS_DIRECTAS = {"REGIONES", "TABLA_REGIONES"}
+RESPUESTAS_DIRECTAS = {
+	"REGIONES",
+	"TABLA_REGIONES",
+	"SINCRONIZACION",
+	"HISTORIAL_SINCRONIZACION",
+	"RECOLECCIONES",
+}
 # Única forma con argumento: el lugar se valida contra el catálogo de regiones,
 # así que el modelo elige la pregunta pero no escribe la respuesta.
 PREFIJO_REGION_DE = "REGION_DE:"
+PREFIJO_EXISTE_CATALOGO = "EXISTE_CATALOGO:"
+PREFIJO_CATALOGO_PLAZA_DE = "CATALOGO_PLAZA_DE:"
+PREFIJO_CATALOGO_PLAZAS_DE = "CATALOGO_PLAZAS_DE:"
+PREFIJO_CATALOGO_LISTA = "CATALOGO_LISTA:"
+PREFIJO_VALOR_INEXISTENTE = "VALOR_INEXISTENTE:"
+CAMPOS_CATALOGO = {
+	"plaza", "taller", "marca", "submarca", "estado", "region",
+	"parte", "tipo_carga", "pais",
+}
+CAMPOS_VALOR_INEXISTENTE = CAMPOS_CATALOGO | {"modelo"}
 MAX_LARGO_LUGAR = 60
 
 
@@ -369,6 +397,47 @@ def _validar_respuesta_directa(spec):
 		if not region_de(lugar):
 			raise SpecInvalida("respuesta_directa: el lugar no está en el catálogo de regiones.")
 		return {"respuesta_directa": f"{PREFIJO_REGION_DE} {lugar}"}
+	if texto.upper().startswith(PREFIJO_EXISTE_CATALOGO):
+		resto = texto[len(PREFIJO_EXISTE_CATALOGO) :].strip()
+		campo, separador, valor = resto.partition("|")
+		campo, valor = campo.strip().lower(), " ".join(valor.split())
+		if (
+			not separador
+			or campo not in CAMPOS_CATALOGO
+			or not valor
+			or len(valor) > MAX_LARGO_LUGAR
+			or "|" in valor
+		):
+			raise SpecInvalida("respuesta_directa: la consulta de catálogo no es válida.")
+		return {"respuesta_directa": f"{PREFIJO_EXISTE_CATALOGO} {campo}|{valor}"}
+	if texto.upper().startswith(PREFIJO_CATALOGO_PLAZA_DE):
+		lugar = " ".join(texto[len(PREFIJO_CATALOGO_PLAZA_DE) :].split())
+		if not lugar or len(lugar) > MAX_LARGO_LUGAR or "|" in lugar:
+			raise SpecInvalida("respuesta_directa: el lugar no es válido.")
+		return {"respuesta_directa": f"{PREFIJO_CATALOGO_PLAZA_DE} {lugar}"}
+	if texto.upper().startswith(PREFIJO_CATALOGO_PLAZAS_DE):
+		lugar = " ".join(texto[len(PREFIJO_CATALOGO_PLAZAS_DE) :].split())
+		if not lugar or len(lugar) > MAX_LARGO_LUGAR or "|" in lugar:
+			raise SpecInvalida("respuesta_directa: el lugar no es válido.")
+		return {"respuesta_directa": f"{PREFIJO_CATALOGO_PLAZAS_DE} {lugar}"}
+	if texto.upper().startswith(PREFIJO_CATALOGO_LISTA):
+		campo = texto[len(PREFIJO_CATALOGO_LISTA) :].strip().lower()
+		if campo != "plazas":
+			raise SpecInvalida("respuesta_directa: esa lista de catálogo no es válida.")
+		return {"respuesta_directa": f"{PREFIJO_CATALOGO_LISTA} {campo}"}
+	if texto.upper().startswith(PREFIJO_VALOR_INEXISTENTE):
+		resto = texto[len(PREFIJO_VALOR_INEXISTENTE) :].strip()
+		campo, separador, valor = resto.partition("|")
+		campo, valor = campo.strip().lower(), " ".join(valor.split())
+		if (
+			not separador
+			or campo not in CAMPOS_VALOR_INEXISTENTE
+			or not valor
+			or len(valor) > MAX_LARGO_LUGAR
+			or "|" in valor
+		):
+			raise SpecInvalida("respuesta_directa: el valor de catálogo no es válido.")
+		return {"respuesta_directa": f"{PREFIJO_VALOR_INEXISTENTE} {campo}|{valor}"}
 	raise SpecInvalida("respuesta_directa solo admite respuestas conocidas.")
 
 

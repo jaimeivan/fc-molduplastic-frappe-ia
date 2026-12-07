@@ -367,16 +367,20 @@ def estado_canonico(valor):
 
 
 def region_de(nombre):
-	"""Región de un estado, alias o ciudad. None si no se conoce.
+	"""Región de un estado, alias, ciudad o plaza. None si no se conoce.
 
-	Sirve para resolver una pregunta puntual ("¿en qué región está Oaxaca?")
-	sin consultar la BD y sin que el modelo escriba la respuesta.
+	Sirve para resolver una pregunta puntual ("¿en qué región está Oaxaca?" o
+	"¿en qué región está la plaza MTY?") sin consultar la BD y sin que el modelo
+	escriba la respuesta.
 	"""
 	if not isinstance(nombre, str):
 		return None
 	clave = clave_estado(nombre)
 	if not clave:
 		return None
+	for region, plazas in PLAZAS_POR_REGION.items():
+		if any(clave_estado(plaza) == clave for plaza in plazas):
+			return region
 	for origen in (ESTADOS, ALIAS_ESTADO, CIUDADES):
 		for llave, valor in origen.items():
 			if clave_estado(llave) == clave:

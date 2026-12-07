@@ -87,3 +87,33 @@ class TestHelpersSincronizacion(FrappeTestCase):
 		)
 		self.assertEqual(dependencies["VW_PIEZAS"], {"tabPieza", "tabCatalogo"})
 		self.assertEqual(dependencies["vw_Recoleccion"], {"tabRecoleccion", "tabRecolector-Talleres"})
+
+
+class TestResumenSincronizacion(FrappeTestCase):
+	"""Lectura del estado para el asistente: sin permisos de admin y sin secretos."""
+
+	def test_resumen_pide_la_completada_la_activa_y_el_ultimo_intento(self):
+		with patch.object(
+			sincronizacion.frappe, "get_all", side_effect=[["u"], ["i"], ["a"]]
+		) as mock_get_all:
+			res = sincronizacion.resumen_actualizacion()
+		self.assertEqual(res, {"ultima": "u", "ultimo_intento": "i", "activa": "a"})
+		llamadas = [c.kwargs for c in mock_get_all.call_args_list]
+		self.assertEqual(llamadas[0]["filters"], {"estado": "Completada"})
+		self.assertEqual(llamadas[0]["order_by"], "fin desc")
+		self.assertEqual(llamadas[1]["order_by"], "fecha_solicitud desc")
+		self.assertEqual(llamadas[2]["filters"], {"estado": ["in", ["En cola", "En curso"]]})
+		self.assertTrue(all(c["ignore_permissions"] for c in llamadas))
+
+	def test_resumen_sin_registros_devuelve_nulos(self):
+		with patch.object(sincronizacion.frappe, "get_all", return_value=[]):
+			res = sincronizacion.resumen_actualizacion()
+		self.assertEqual(res, {"ultima": None, "ultimo_intento": None, "activa": None})
+
+	def test_historial_acota_el_limite(self):
+		with patch.object(sincronizacion.frappe, "get_all", return_value=[]) as mock_get_all:
+			sincronizacion.historial_sincronizaciones(999)
+		self.assertEqual(mock_get_all.call_args.kwargs["limit"], 50)
+		with patch.object(sincronizacion.frappe, "get_all", return_value=[]) as mock_get_all:
+			sincronizacion.historial_sincronizaciones("basura")
+		self.assertEqual(mock_get_all.call_args.kwargs["limit"], 10)

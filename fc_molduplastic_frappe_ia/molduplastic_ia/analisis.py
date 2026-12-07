@@ -111,6 +111,38 @@ def extremos(filas, min_base=0):
 	return {"mejor": resumen(mejor), "peor": resumen(peor), "atipicos": atipicos}
 
 
+def extremos_de_valores(filas, min_base=0):
+	"""Mejor y peor grupo por valor, y valores atípicos.
+
+	Igual que `extremos`, pero para medidas que no son un porcentaje: conteos,
+	montos y promedios. `filas` es una lista de dicts con "grupo", "valor" y,
+	opcionalmente, "base". Un atípico es un grupo a dos desviaciones estándar o
+	más de la media; con menos de cinco grupos elegibles no se buscan atípicos.
+	"""
+	elegibles = [
+		f for f in filas if f.get("valor") is not None and (f.get("base") or 0) >= min_base
+	]
+	if not elegibles:
+		return {"mejor": None, "peor": None, "atipicos": []}
+
+	def resumen(f):
+		return {"grupo": f["grupo"], "valor": f["valor"], "base": f.get("base")}
+
+	mejor = max(elegibles, key=lambda f: f["valor"])
+	peor = min(elegibles, key=lambda f: f["valor"])
+	atipicos = []
+	if len(elegibles) >= 5:
+		valores = [f["valor"] for f in elegibles]
+		media = sum(valores) / len(valores)
+		desv = math.sqrt(sum((v - media) ** 2 for v in valores) / len(valores))
+		if desv > 0:
+			for f in elegibles:
+				z = (f["valor"] - media) / desv
+				if abs(z) >= 2:
+					atipicos.append({**resumen(f), "z": round(z, 2)})
+	return {"mejor": resumen(mejor), "peor": resumen(peor), "atipicos": atipicos}
+
+
 def tendencia(serie):
 	"""Serie cronológica [(etiqueta, valor)] con la diferencia contra la anterior.
 

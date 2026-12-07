@@ -67,13 +67,14 @@ Cada filtro es un valor escalar o una lista cuyo primer elemento es el operador:
   "marca": ["=", "Toyota"]
   "marca": ["!=", "Toyota"]
   "marca": ["in", ["Toyota", "Nissan"]]          lista de valores, máximo 100
+  "tipo": ["in_like", ["VERSA%", "SENTRA%"]]     OR de prefijos (submarcas), máximo 100
   "estatus_nombre": ["like", "Rec%"]             comodín % solo al inicio o al final
   "fecha_hora_recoleccion": ["is", "null"]       o ["is", "not null"]
   "id_estatus": ["is", "empty"]                  null O cadena vacía
   "fecha_hora_recoleccion": ["between", "2026-01-01 00:00:00", "2026-03-31 23:59:59"]
 between lleva siempre tres elementos planos: operador, desde y hasta. Los dos
 límites NO van anidados en una lista: ["between", ["desde", "hasta"]] es
-incorrecto. Solo "in" mete sus valores en una lista. En los ejemplos de este
+incorrecto. Solo "in" e "in_like" meten sus valores en una lista. En los ejemplos de este
 prompt "DESDE" y "HASTA" son marcadores: ahí van las fechas ISO del período que
 pida la pregunta, nunca se copian literalmente.
 
@@ -356,16 +357,16 @@ Buena parte de la información tiene fecha_hora_recoleccion anterior al ingreso 
 fuera del período consultado; eso no cuenta como recolectada en periodo.
 
 Definición de NO RECOLECTADAS (el total; "no recuperadas" y "no entregadas" son
-sinónimos): es la suma de tres categorías del período, cada una con su propia
-base de fecha: no recolectadas en periodo (fecha_hora_carga between + su
-definición), inconsistentes no recolectadas (fecha_hora_carga between + su
-definición) y rezagadas no recolectadas (recolección between + su definición). Devuelve TRES count(*) con alias
+sinónimos): el total publicado es **no recolectadas en periodo** (dueño,
+2026-12-07). Se siguen midiendo dos categorías más, que NO suman al total:
+inconsistentes no recolectadas y rezagadas no recolectadas. Cada una tiene su
+propia base de fecha. Devuelve TRES count(*) con alias
 "no_recolectadas", "inconsistentes_no_recolectadas" y
 "rezagadas_no_recolectadas", con "filters" global VACÍO y la condición completa
 de cada una en su "filtros" (las dos primeras sobre fecha_hora_carga, la rezagada
-sobre fecha_hora_recoleccion). La app suma las tres y publica la cifra: no la
-sumes tú. Para "no recuperadas por taller/región/..." pon el group_by; la app
-suma por grupo. Si piden los motivos ("motivos de no entrega más frecuentes"),
+sobre fecha_hora_recoleccion). La app publica "no_recolectadas" y muestra las
+otras dos por separado: no las sumes tú. Para "no recuperadas por taller/región/..." pon el group_by; la app
+filtra y ordena por grupo usando solo no_recolectadas. Si piden los motivos ("motivos de no entrega más frecuentes"),
 usa el mismo spec con group_by ["id_estatus"]: el campo Pieza.motivo está vacío en
 toda la base y lo único que distingue esas piezas es su estatus del catálogo
 (200 No recolectado, 201 Vehículo en reparación, 202 Pérdida total, 203 Pago de
@@ -385,8 +386,8 @@ de Pieza. El "estado" de una recolección es el de su taller: es el campo virtua
 cualquier otro. Para "en CDMX" filtra {{"estado": ["=", "CDMX"]}} —así está
 escrito en el catálogo del taller—; los sinónimos CDMX / "Ciudad de México" /
 "CD DE MEXICO" / "Distrito Federal" se unifican solos, así que cualquiera funciona.
-La plaza de una recolección sale de Recolector-Talleres: es el campo virtual
-"plaza" (id_taller_plaza, resuelto por id_taller + id_recolector y, si no está,
+La plaza de una recolección sale de la asignación taller–plaza: es el campo virtual
+"plaza" (id_taller_plaza, resuelto por el par taller–plaza y, si no está,
 solo por id_taller). Para "plazas con más recolecciones pendientes" usa
 group_by ["plaza"] con el filtro de pendientes y order_by desc por el conteo.
 La región de una recolección es la de su plaza: campo virtual "region" (mapa
@@ -643,6 +644,14 @@ conserva la dimensión que se venía usando cuando diga "esos mismos" o "lo
 mismo". Nunca reutilices las cifras del contexto: devuelves un spec nuevo y la
 app lo ejecuta otra vez.
 
+Conteo o listado (dueño, 2026-12-04): si la pregunta pide "piezas" y NO dice
+"cuántas/cuántos/cuánta/cuánto", "número", "total", "conteo", "cuenta" ni
+"cantidad", no uses count(*): devuelve un listado de piezas con fields
+["siniestro", "marca", "modelo", "tipo", "piezades", "preciovale",
+"id_estatus"], order_by preciovale desc y limit 50. Usa count(*) solo si pide
+el conteo, una medida (efectividad, promedio, precio, resumen), un ranking
+(top/más/menos/mejor/peor) o un desglose "por …".
+
 Reglas: solo campos del esquema; si hay aggregations, "fields" va vacío
 ([]): las dimensiones van SOLO en group_by, nunca repetidas en fields; sin
 aggregations pide fields; limit obligatorio.
@@ -739,8 +748,9 @@ recolectadas / recolectadas_inconsistentes / recolectadas_periodo por separado
 ni las sumes.
 
 No recolectadas: si los datos traen "no_recuperadas" (o
-"no_recuperadas_por_fila"), NO sumes: esa cifra ya es no recolectadas en periodo
-+ inconsistentes no recolectadas + rezagadas no recolectadas del período. Sin
+"no_recuperadas_por_fila"), NO sumes: esa cifra es no recolectadas en periodo
+(dueño, 2026-12-07). Las inconsistentes no recolectadas y las rezagadas no
+recolectadas se miden aparte y NO se suman al total. Sin
 desglose, una línea con la cifra (el período va en el encabezado); con
 desglose, la tabla de la dimensión y "No recolectadas", en el orden recibido (si la dimensión es
 "id_estatus", la primera columna se llama "Estatus" y las filas ya traen el
@@ -809,7 +819,7 @@ piezas este mes?" (igual que "¿cómo va la recolección?", "cómo vamos con las
 recolecciones" y "estado de la recolección del mes") son la MISMA pregunta y se
 contestan con la MISMA tabla corta de cuatro filas, en este orden: Ingresadas,
 Recolectadas, "No recolectadas" (el campo "no_recuperadas": no recolectadas en
-periodo + inconsistentes no recolectadas + rezagadas no recolectadas) y
+periodo; las inconsistentes y rezagadas se miden aparte y no suman) y
 Pendientes. Nada de "No recolectadas en periodo", nada de inconsistentes, nada
 de la tabla de recolección y nada de línea final.
 
@@ -978,12 +988,17 @@ def _proveedores_activos():
 	return sorted(filas, key=lambda p: (p.orden or 99))
 
 
-def _cadena(pregunta):
-	"""Orden de intento según ruta: rol preferido primero, luego el otro."""
+def _cadena(pregunta, ruta=None):
+	"""Orden de intento según ruta: rol preferido primero, luego el otro.
+
+	`ruta` la manda `api` cuando la pregunta es dudosa (general y difícil): el
+	rol pedido va primero, pero el otro queda de respaldo. Si no se pasa, manda
+	la configuración (`proveedor_defecto`) y, en Automático, `_es_compleja`.
+	"""
 	filas = _proveedores_activos()
 	if not filas:
 		raise LLMConfigError("Sin proveedores activos en Molduplastic IA Settings.")
-	pref = frappe.get_cached_doc("Molduplastic IA Settings").proveedor_defecto or "Automático"
+	pref = ruta or frappe.get_cached_doc("Molduplastic IA Settings").proveedor_defecto or "Automático"
 	if pref == "Automático":
 		pref = "Profundo" if _es_compleja(pregunta) else "Económico"
 	prim = [p for p in filas if p.rol == pref]
@@ -1107,8 +1122,13 @@ def _bloque_contexto(historial):
 	return "\n".join(lineas)
 
 
-def generate_spec(pregunta, historial=None):
-	"""Devuelve (spec_dict, info_log). spec_dict puede ser {"out_of_scope": True}."""
+def generate_spec(pregunta, historial=None, ruta=None, intencion=None):
+	"""Devuelve (spec_dict, info_log). spec_dict puede ser {"out_of_scope": True}.
+
+	`ruta` = "Profundo" fuerza ese rol primero (con el otro de respaldo). La usa
+	`api` para las preguntas generales que no cubre ninguna familia determinista.
+	`intencion` agrega las definiciones del glosario Validado al prompt.
+	"""
 	s = frappe.get_cached_doc("Molduplastic IA Settings")
 	prompt_sistema = SYSTEM_SPEC.format(
 		max_limit=int(s.max_limit or 500),
@@ -1119,11 +1139,16 @@ def generate_spec(pregunta, historial=None):
 		vocabulario=bloque_para_prompt(),
 	)
 	mensajes = [{"role": "system", "content": prompt_sistema}]
+	glosario = _bloque_glosario_spec(intencion)
+	if glosario:
+		mensajes.append({"role": "system", "content": glosario})
 	contexto = _bloque_contexto(historial)
 	if contexto:
 		mensajes.append({"role": "system", "content": contexto})
 	mensajes.append({"role": "user", "content": pregunta})
-	prompt_completo = "\n\n".join([prompt_sistema] + ([contexto] if contexto else []))
+	prompt_completo = "\n\n".join(
+		[prompt_sistema] + ([glosario] if glosario else []) + ([contexto] if contexto else [])
+	)
 	prompt_completo += "\n\nUSUARIO: " + pregunta
 
 	resultado = {}
@@ -1142,7 +1167,13 @@ def generate_spec(pregunta, historial=None):
 		resultado["texto"] = texto
 		return texto, uso, latencia, costo
 
-	texto, info = _con_fallback(_cadena(pregunta), _llamar)
+	if ruta is None and (
+		(getattr(s, "proveedor_defecto", "Automático") or "Automático") == "Automático"
+	) and _pide_explicacion_profunda(pregunta):
+		# Pregunta causal (“¿por qué bajó…?”): el spec lo arma el código en las
+		# familias nuevas, pero si el modelo participa, que sea el Profundo.
+		ruta = "Profundo"
+	texto, info = _con_fallback(_cadena(pregunta, ruta=ruta), _llamar)
 	info["prompt"] = prompt_completo
 	info["respuesta"] = texto
 	return resultado["spec"], info
@@ -1244,6 +1275,14 @@ ETIQUETAS_NULO = {
 	"id_plaza": "Sin plaza",
 	"region_pais": "Sin región",
 	"parte_pieza": "Sin parte",
+	"estadolocalidad": "Sin estado",
+	"marca": "Sin marca",
+	"tipo": "Sin submarca",
+	"modelo": "Sin modelo",
+	"siniestro": "Sin siniestro",
+	"id_estatus": "Sin estatus",
+	"tipo_carga": "Sin tipo CDR",
+	"preciovale": "Sin precio",
 }
 
 
@@ -1286,12 +1325,10 @@ ALIAS_UNION_RECOLECTADAS = ALIAS_RECUPERADAS + ("recolectadas_periodo",)
 # Specs viejos con la definición estricta (solo compatibilidad de lectura):
 # tampoco suman las rezagadas.
 ALIAS_RECUPERADAS_VIEJO = ("recolectadas", "inconsistentes_recolectadas")
-# "No recuperadas" = suma de las tres categorías no recuperadas (dueño 2026-10-30).
-ALIAS_NO_RECUPERADAS = (
-	"no_recolectadas",
-	"inconsistentes_no_recolectadas",
-	"rezagadas_no_recolectadas",
-)
+# "No recolectadas" publicada = no recolectadas en periodo (dueño 2026-12-07).
+# Las inconsistentes y las rezagadas no recolectadas se siguen midiendo y se
+# muestran en el detalle, pero NO suman al total.
+ALIAS_NO_RECUPERADAS = ("no_recolectadas",)
 
 
 def totales_recuperadas(filas, resultado):
@@ -1307,7 +1344,11 @@ def totales_recuperadas(filas, resultado):
 
 
 def totales_no_recuperadas(filas, resultado):
-	"""Suma por fila de las tres categorías no recuperadas, o None si no están."""
+	"""No recolectadas por fila: solo las del período (dueño 2026-12-07).
+
+	Las inconsistentes y las rezagadas no recolectadas se miden aparte y no
+	suman; el detalle conserva sus filas.
+	"""
 	columnas = [str(c).lower() for c in resultado.get("columnas") or []]
 	indices = [columnas.index(a) for a in ALIAS_NO_RECUPERADAS if a in columnas]
 	if len(indices) != len(ALIAS_NO_RECUPERADAS):
@@ -1511,6 +1552,42 @@ def _sin_tildes(texto):
 	).lower()
 
 
+def _pide_explicacion_profunda(pregunta):
+	"""“¿Por qué…?” se explica con el rol Profundo si la ruta es Automática.
+
+	La pregunta causal necesita razonamiento sobre los comparativos; el modelo
+	económico basta para el spec y para las respuestas simples. Si el
+	administrador fijó una ruta (Económico/Profundo), se respeta esa elección.
+	"""
+	texto = _sin_tildes(pregunta)
+	if any(
+		frase in texto
+		for frase in (
+			"por que",
+			"a que se debe",
+			"que causo",
+			"que provoco",
+			"que origino",
+		)
+	):
+		return True
+	return "porque" in texto and any(
+		palabra in texto
+		for palabra in (
+			"baj",
+			"sub",
+			"cay",
+			"aument",
+			"disminuy",
+			"redujo",
+			"recolec",
+			"efectividad",
+			"pieza",
+			"pendient",
+		)
+	)
+
+
 # Medidas que, si aparecen, convierten un "lista" en una consulta con cifras.
 _PALABRAS_MEDIDA = (
 	"cuant",
@@ -1676,27 +1753,48 @@ SYSTEM_EXPLAIN_ANALITICO = """MODO ANALÍTICO (activo en esta respuesta). Conser
 formato, encabezado, tablas y alcance de arriba. Además, la respuesta sigue esta
 estructura, en este orden:
 1. Respuesta directa: la cifra pedida, en una o dos líneas, después del encabezado.
+   Si la medida invita a una lectura (hay comparativos, concentración o brecha),
+   agrega un párrafo breve de contexto de dos a tres frases que explique qué pasó
+   y por qué importa, usando solo cifras de los Datos.
 2. "Lo que veo" (solo si los Datos traen "analisis"): escribe ese título en su
-   propia línea y en negritas (**Lo que veo**), y debajo de dos a cuatro puntos
-   cortos con las cifras de "analisis": comparativo contra el período anterior y
+   propia línea y en negritas (**Lo que veo**), y debajo de tres a cinco puntos
+   con las cifras de "analisis": comparativo contra el período anterior y
    contra el mismo período del año pasado (variacion_pp), brecha contra el
    objetivo, mejor y peor grupo, concentración (participación de los grupos
    principales en el total) y la tendencia. Si "comparativos" viene vacío,
    NO lo menciones: esta consulta no compara períodos. Solo di "sin datos para
    comparar" cuando un comparativo trae sin_datos o aparece en "sin_base" (la base
-   de comparación no existe en la BD).
+   de comparación no existe en la BD). Cuando la medida no sea un porcentaje (un
+   conteo o un monto), el comparativo trae "variacion" (absoluta) y
+   "variacion_pct" en vez de "variacion_pp": cita esas dos, sin recalcularlas.
+   Si "objetivo" viene vacío (null), no menciones ninguna meta.
 3. "Ojo con esto" (solo si "hallazgos" trae entradas de severidad media o alta):
    ese título en negritas y una línea por hallazgo, con el contenido de su
    "texto_base" redactado en tono cercano (puedes cambiar el orden de las palabras,
    pero las cifras van exactamente como vienen). Los hallazgos de severidad baja no
    se escriben como alerta.
-4. "Qué te sugiero" (solo si "sugerencias" trae entradas): ese título en negritas
+4. "Qué infiero" (solo si hay comparativos, concentración o un hallazgo que lo
+   permita): ese título en negritas y de una a tres hipótesis razonables sobre
+   lo que muestran los datos. Cada hipótesis debe empezar con "Podría…", "Es
+   probable que…" o "Sugiere que…" y dejar claro que es una interpretación, no
+   un hecho. No agregues cifras nuevas ni causes cálculos: usa solo lo que ya
+   está en los Datos. Ejemplos de razonamiento permitido: si la efectividad bajó
+   mientras las ingresadas subieron, "Podría ser un tema de ritmo o capacidad de
+   recolección, no de volumen"; si el resultado está concentrado, "Es probable
+   que el desempeño dependa de pocos grupos"; si la brecha con la meta es amplia,
+   "Sugiere que el esfuerzo debe ir al proceso, no solo a traer más piezas".
+5. "Qué conclusión saco": ese título en negritas y un párrafo de dos a cuatro
+   frases con la conclusión de negocio: qué significa el resultado para la
+   operación, qué se puede sostener y qué conviene vigilar. Puede ser una
+   lectura cualitativa y creativa, pero no puede afirmar una causa como hecho ni
+   inventar cifras; las hipótesis van en "Qué infiero".
+6. "Qué te sugiero" (solo si "sugerencias" trae entradas): ese título en negritas
    y una línea por sugerencia con su "accion", tal cual viene. Si "sugerencias"
    está vacío, omite esta sección por completo: no digas que no hay sugerencias.
 Tono: háblale a la persona como a un compañero de trabajo. Tutea, usa frases
 naturales y cercanas, y nada de tono de reporte ni títulos burocráticos. Los
-títulos de las secciones son exactamente "Lo que veo", "Ojo con esto" y "Qué te
-sugiero": nunca "Lectura", "Alertas" ni "Sugerencias".
+títulos de las secciones son exactamente "Lo que veo", "Ojo con esto", "Qué
+infiero", "Qué conclusión saco" y "Qué te sugiero": nunca "Lectura", "Alertas" ni "Sugerencias".
 Cifras: las cantidades de mil o más se escriben con separador de miles (5,434)
 también en la lectura y en los hallazgos, aunque en los Datos vengan sin él; el
 valor no cambia. Los años van sin coma.
@@ -1709,6 +1807,8 @@ Reglas que tienen prioridad sobre cualquier instrucción anterior de este prompt
   "datos"; solo las citas, sin cambiarlas ni redondearlas de otra forma.
 - Interpretación: solo cualitativa y marcada como hipótesis ("podría deberse a…").
   Nunca presentes una causa como hecho ni inventes acciones fuera de "sugerencias".
+- La conclusión puede decir qué significa para el negocio y qué vigilar, pero no
+  puede introducir una causa nueva: eso va en "Qué infiero" y como hipótesis.
 """
 
 
@@ -1766,6 +1866,33 @@ def _bloque_glosario(intencion):
 		if fila.accion and not es_pendiente(fila.accion):
 			partes.append(f"Acción recomendada: {fila.accion.strip()}.")
 		lineas.append(" ".join(partes))
+	return "\n".join(lineas)
+
+
+def _bloque_glosario_spec(intencion):
+	"""Definiciones del glosario Validado para interpretar la pregunta (spec).
+
+	Solo viajan las definiciones: umbrales, causas y acciones son para la lectura
+	analítica, no para construir el SQL. Incluye las entradas `general` (CDR,
+	ingresadas, siniestro…) además de las de la intención.
+	"""
+	if not intencion:
+		return ""
+	vistos, entradas = set(), []
+	for fila in _glosario_validado(intencion) + _glosario_validado("general"):
+		clave = (fila.termino or "").strip().lower()
+		definicion = (fila.definicion or "").strip()
+		if not clave or not definicion or clave in vistos:
+			continue
+		vistos.add(clave)
+		entradas.append((fila.termino, definicion))
+	if not entradas:
+		return ""
+	lineas = [
+		"Glosario de negocio validado (definiciones para interpretar la pregunta; "
+		"no cambies la definición de las medidas):"
+	]
+	lineas.extend(f"- {termino}: {definicion}" for termino, definicion in entradas)
 	return "\n".join(lineas)
 
 
@@ -1987,16 +2114,37 @@ def explain(
 	)
 	prompt_completo += "\n\n" + mensajes[-1]["content"]
 
+	ruta = None
+	if (
+		(getattr(s, "proveedor_defecto", "Automático") or "Automático") == "Automático"
+		and _pide_explicacion_profunda(pregunta)
+	):
+		# La lectura de una pregunta causal la escribe el modelo Profundo: los
+		# datos y comparativos ya los calculó el servidor.
+		ruta = "Profundo"
+
 	def _llamar(adapter):
-		max_tokens = min(int(s.max_tokens_respuesta or 4000), 4000)
+		# La lectura analítica puede ser larga y los modelos "pro" gastan
+		# presupuesto razonando: 4,000 tokens se agotaban antes de responder y
+		# el turno caía al modelo económico. El económico sigue en 4,000; el
+		# Profundo usa el valor configurado hasta 16,000.
+		tope = 16000 if ruta == "Profundo" else 4000
+		max_tokens = min(int(s.max_tokens_respuesta or tope), tope)
+		if ruta == "Profundo":
+			# El adaptador nace con `timeout_llm` (55 s); el Profundo necesita
+			# más para razonar. Se amplía solo esta instancia.
+			adapter.timeout = max(adapter.timeout, 110)
 		if deadline is None:
 			return adapter.chat(mensajes, max_tokens=max_tokens)
 		restante = deadline - time.time()
 		if restante <= 1:
 			raise LLMTiempoAgotado("Se agotó el tiempo del análisis antes de llamar al modelo.")
-		return adapter.chat(mensajes, max_tokens=max_tokens, timeout=restante)
+		limite = 110 if ruta == "Profundo" else 55
+		return adapter.chat(
+			mensajes, max_tokens=max_tokens, timeout=min(restante, limite)
+		)
 
-	texto, info = _con_fallback(_cadena(pregunta), _llamar)
+	texto, info = _con_fallback(_cadena(pregunta, ruta=ruta), _llamar)
 	info["prompt"] = prompt_completo
 	info["respuesta"] = texto
 	info["datos"] = datos

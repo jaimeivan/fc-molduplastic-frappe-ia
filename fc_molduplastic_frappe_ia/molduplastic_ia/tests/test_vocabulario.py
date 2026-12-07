@@ -11,6 +11,12 @@ from fc_molduplastic_frappe_ia.molduplastic_ia import api, vocabulario
 
 
 class TestNormalizarVocabulario(FrappeTestCase):
+	def setUp(self):
+		# Las pruebas de este módulo usan REGLAS (sin BD), pero `_pregunta_det`
+		# lee las reglas activas: se limpia la caché para no arrastrar filas de
+		# otra prueba.
+		vocabulario.limpiar_cache()
+
 	def test_recuperadas_es_recolectadas(self):
 		pregunta = "¿Cuántas piezas se recuperaron en septiembre?"
 		self.assertEqual(
@@ -18,6 +24,19 @@ class TestNormalizarVocabulario(FrappeTestCase):
 			"¿Cuántas piezas se recolectaron en septiembre?",
 		)
 		self.assertTrue(api._pide_recolectadas(api._pregunta_det(pregunta)))
+
+	def test_erratas_de_recoleccion(self):
+		self.assertEqual(
+			vocabulario.normalizar("recoleciones de TRISTAN AUTOMOTRIZ"),
+			"recolecciones de TRISTAN AUTOMOTRIZ",
+		)
+		self.assertEqual(
+			vocabulario.normalizar("cuántas recoleciones hay"),
+			"cuántas recolecciones hay",
+		)
+		self.assertEqual(
+			vocabulario.normalizar("piezas recoletadas"), "piezas recolectadas"
+		)
 
 	def test_recaudadas_y_entregadas(self):
 		self.assertTrue(
@@ -134,3 +153,43 @@ class TestNormalizarVocabulario(FrappeTestCase):
 		self.assertIn("recuperadas", bloque)
 		self.assertIn("accidentes", bloque)
 		self.assertIn("taller_asignado", bloque)
+
+	def test_difuso_corrige_erratas_largas(self):
+		self.assertEqual(
+			vocabulario.normalizar("¿cuál es la efectivida por taller?"),
+			"¿cuál es la efectividad por taller?",
+		)
+		self.assertEqual(
+			vocabulario.normalizar("piezas recolectdas en septiembre"),
+			"piezas recolectadas en septiembre",
+		)
+
+	def test_difuso_no_cambia_genero_ni_plural(self):
+		for pregunta in ("piezas recolectados", "piezas recolectadas", "los talleres"):
+			self.assertEqual(vocabulario.normalizar(pregunta), pregunta)
+
+	def test_difuso_respeta_catalogos_y_comillas(self):
+		for pregunta in (
+			"piezas del taller EFECTIVIDA",
+			"la marca Recoletadas",
+			'piezas del taller "Efectivida"',
+		):
+			self.assertEqual(vocabulario.normalizar(pregunta), pregunta)
+
+	def test_diagnostico_marca_parecidos_y_no_palabras_comunes(self):
+		diag = vocabulario.diagnostico("¿cuál es la siniestralidad por taller?", vocabulario.REGLAS)
+		self.assertEqual(diag["desconocidos"][0]["termino"], "siniestralidad")
+		self.assertEqual(diag["desconocidos"][0]["sugerencia"], "siniestro")
+		self.assertEqual(
+			vocabulario.diagnostico(
+				"¿cuántas piezas hay por taller en septiembre?", vocabulario.REGLAS
+			)["desconocidos"],
+			[],
+		)
+
+	def test_diagnostico_reporta_la_correccion(self):
+		diag = vocabulario.diagnostico("piezas recolectdas", vocabulario.REGLAS)
+		self.assertEqual(diag["texto"], "piezas recolectadas")
+		self.assertEqual(
+			diag["corregidos"], [{"original": "recolectdas", "canonico": "recolectadas"}]
+		)

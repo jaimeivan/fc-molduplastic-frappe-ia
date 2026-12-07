@@ -433,6 +433,9 @@ def _condicion_simple(tabla, campo, cond):
 		return f"{col} BETWEEN %s AND %s"
 	if op == "in":
 		return f"{col} IN ({', '.join(['%s'] * len(cond[1]))})"
+	if op == "in_like":
+		# OR de prefijos: "submarcas Versa y Sentra" → LIKE VERSA% OR LIKE SENTRA%
+		return "(" + " OR ".join([f"{col} LIKE %s"] * len(cond[1])) + ")"
 	if op == "like":
 		return f"{col} LIKE %s"
 	return f"{col} {op} %s"
@@ -460,6 +463,8 @@ def _params_de(cond):
 		return [cond[1], cond[2]]
 	if op == "in":
 		return list(cond[1])
+	if op == "in_like":
+		return [_sanear_like(v) for v in cond[1]]
 	if op == "is":
 		return []
 	if op == "like":
@@ -601,9 +606,8 @@ def _agregacion(tabla, agg, params_salida):
 	la celda queda NULL, no 0.
 	"""
 	func, campo, alias = agg["func"], agg["field"], agg["alias"]
+	distinto = func == "count_distinct"
 	arg = "*" if campo == "*" else _col(tabla, campo)
-	if func == "count_distinct":
-		arg = f"DISTINCT {arg}"
 	if agg.get("filtros"):
 		piezas = " AND ".join(_condicion(tabla, c, cond) for c, cond in agg["filtros"].items())
 		for cond in agg["filtros"].values():
@@ -614,7 +618,11 @@ def _agregacion(tabla, agg, params_salida):
 		arg = f"CASE WHEN {piezas} THEN {arg} END"
 	elif func == "count" and campo == "*":
 		arg = "*"
-	if func == "count":
+	if distinto:
+		# El DISTINCT va por fuera del CASE: COUNT(DISTINCT CASE … THEN col END).
+		# COUNT(CASE … THEN DISTINCT col END) no es SQL válido.
+		arg = f"DISTINCT {arg}"
+	if func in ("count", "count_distinct"):
 		return f"COUNT({arg}) AS `{alias}`"
 	return f"{AGGS_SQL[func]}({arg}) AS `{alias}`"
 

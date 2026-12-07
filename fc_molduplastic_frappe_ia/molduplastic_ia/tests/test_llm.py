@@ -904,7 +904,8 @@ class TestPromptComparacion(FrappeTestCase):
 		self.assertIn("**\"Recolecciones pendientes\"** son", F.SYSTEM_SPEC)
 		self.assertIn('"estado": ["=", "CDMX"]', F.SYSTEM_SPEC)
 		self.assertIn("se unifican solos", F.SYSTEM_SPEC)
-		self.assertIn("La plaza de una recolección sale de Recolector-Talleres", F.SYSTEM_SPEC)
+		self.assertIn("La plaza de una recolección sale de la asignación taller–plaza", F.SYSTEM_SPEC)
+		self.assertNotIn("Recolector", F.SYSTEM_SPEC)
 
 	def test_resumen_no_agrega_la_linea_de_no_recolectadas(self):
 		self.assertIn('No agregues ninguna línea de cierre después de las tablas', F.SYSTEM_EXPLAIN)
@@ -937,10 +938,23 @@ class TestPromptComparacion(FrappeTestCase):
 		}
 		self.assertEqual(F.totales_recuperadas(resultado["filas"], resultado), [1614])
 
+	def test_totales_no_recuperadas_solo_el_periodo(self):
+		resultado = {
+			"columnas": [
+				"no_recolectadas",
+				"inconsistentes_no_recolectadas",
+				"rezagadas_no_recolectadas",
+			],
+			"filas": [[2, 8, 376]],
+		}
+		# No recolectadas = no recolectadas en periodo; las otras dos no suman.
+		self.assertEqual(F.totales_no_recuperadas(resultado["filas"], resultado), [2])
+
 	def test_prompt_define_no_recolectadas_total(self):
 		self.assertIn('Definición de NO RECOLECTADAS (el total', F.SYSTEM_SPEC)
 		self.assertIn('"no_recolectadas", "inconsistentes_no_recolectadas"', F.SYSTEM_SPEC)
 		self.assertIn('datos traen "no_recuperadas"', F.SYSTEM_EXPLAIN)
+		self.assertIn("el total publicado es **no recolectadas en periodo**", F.SYSTEM_SPEC)
 
 	def test_prompt_no_pinta_todo_en_cero(self):
 		self.assertIn("Todos en cero", F.SYSTEM_EXPLAIN)

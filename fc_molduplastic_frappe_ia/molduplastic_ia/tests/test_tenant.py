@@ -738,9 +738,9 @@ class TestRecolectadasEnPeriodo(FrappeTestCase):
 
 
 class TestNoRecuperadas(FrappeTestCase):
-	"""No recuperadas = no recolectadas + inconsistentes + rezagadas no recolectadas."""
+	"""No recolectadas = no recolectadas en periodo (dueño, 2026-12-07)."""
 
-	def test_suma_de_las_tres_contra_sql(self):
+	def test_solo_no_recolectadas_en_periodo_contra_sql(self):
 		from fc_molduplastic_frappe_ia.molduplastic_ia import api
 		from fc_molduplastic_frappe_ia.molduplastic_ia.llm_factory import totales_no_recuperadas
 
@@ -757,26 +757,12 @@ class TestNoRecuperadas(FrappeTestCase):
 		# escanea la tabla completa y hace el test eterno).
 		res = ejecutar(spec, "Administrator", alcance="1")
 		base = "aseguradora = '1' AND id_estatus IN ('200','201','202','203','204','205','206')"
-		directo = (
-			frappe.db.sql(
-				f"""SELECT COUNT(*) FROM tabPieza WHERE {base}
-				AND fecha_hora_carga BETWEEN %s AND %s AND recolectable = 1
-				AND fecha_hora_recoleccion >= fecha_hora_carga""",
-				(desde, hasta),
-			)[0][0]
-			+ frappe.db.sql(
-				f"""SELECT COUNT(*) FROM tabPieza WHERE {base}
-				AND fecha_hora_carga BETWEEN %s AND %s
-				AND fecha_hora_recoleccion < fecha_hora_carga""",
-				(desde, hasta),
-			)[0][0]
-			+ frappe.db.sql(
-				f"""SELECT COUNT(*) FROM tabPieza WHERE {base}
-				AND fecha_hora_recoleccion BETWEEN %s AND %s
-				AND fecha_hora_carga < %s""",
-				(desde, hasta, desde),
-			)[0][0]
-		)
+		directo = frappe.db.sql(
+			f"""SELECT COUNT(*) FROM tabPieza WHERE {base}
+			AND fecha_hora_carga BETWEEN %s AND %s AND recolectable = 1
+			AND fecha_hora_recoleccion >= fecha_hora_carga""",
+			(desde, hasta),
+		)[0][0]
 		self.assertGreater(directo, 0)
 		self.assertEqual(totales_no_recuperadas(res["filas"], res)[0], directo)
 

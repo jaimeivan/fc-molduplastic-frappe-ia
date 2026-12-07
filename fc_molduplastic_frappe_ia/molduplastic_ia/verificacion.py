@@ -46,7 +46,14 @@ def cifras_permitidas(*fuentes):
 
 
 def _respaldada(valor, permitidas):
-	return any(abs(valor - p) <= max(TOLERANCIA_ABS, abs(valor) * 0.0005) for p in permitidas)
+	# El modelo escribe “bajó 6.2 puntos” o “70 piezas menos” con el valor
+	# absoluto, mientras el análisis guarda -6.2 y -70. La cifra está respaldada
+	# por el dato; el signo lo pone la frase.
+	tolerancia = max(TOLERANCIA_ABS, abs(valor) * 0.0005)
+	return any(
+		abs(valor - p) <= tolerancia or abs(abs(valor) - abs(p)) <= tolerancia
+		for p in permitidas
+	)
 
 
 def sin_respaldo(texto, permitidas):

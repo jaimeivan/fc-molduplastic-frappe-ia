@@ -400,6 +400,12 @@ class TestRespuestaDirecta(FrappeTestCase):
 		self.assertEqual(s, {"respuesta_directa": "REGIONES"})
 		s = validar_spec({"respuesta_directa": "tabla_regiones"})
 		self.assertEqual(s, {"respuesta_directa": "TABLA_REGIONES"})
+		s = validar_spec({"respuesta_directa": "sincronizacion"})
+		self.assertEqual(s, {"respuesta_directa": "SINCRONIZACION"})
+		s = validar_spec({"respuesta_directa": "Historial_Sincronizacion"})
+		self.assertEqual(s, {"respuesta_directa": "HISTORIAL_SINCRONIZACION"})
+		s = validar_spec({"respuesta_directa": "recolecciones"})
+		self.assertEqual(s, {"respuesta_directa": "RECOLECCIONES"})
 
 	def test_token_de_region_resuelve_solo_lugares_del_catalogo(self):
 		s = validar_spec({"respuesta_directa": "REGION_DE:  oaxaca "})

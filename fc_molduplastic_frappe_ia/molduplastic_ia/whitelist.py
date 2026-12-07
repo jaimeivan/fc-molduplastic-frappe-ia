@@ -84,10 +84,24 @@ FIELDTYPES_NUMERICOS = {"Int", "Float", "Currency", "Percent"}
 
 # Campos que el modelo no debe ver: el período de Pieza es `fecha_hora_carga`
 # desde el 2026-11-17 y `fechaingreso` está deprecado (el ejecutor lo reescribe
-# para que los specs guardados sigan funcionando).
-CAMPOS_OCULTOS = {"Pieza": {"fechaingreso"}}
+# para que los specs guardados sigan funcionando). El recolector ya no se
+# muestra en ninguna respuesta (dueño, 2026-12-03), así que tampoco se expone al
+# modelo ni se permite filtrar/agrupar por él.
+CAMPOS_OCULTOS = {
+	"Pieza": {
+		"fechaingreso",
+		"recolector",
+		"recolector_nombre",
+		"id_recolector",
+		"id_ruta",
+	},
+	"Recoleccion": {
+		"recolector",
+		"id_recolector",
+	},
+}
 
-CACHE_KEY = "molduplastic_ia:whitelist:v4"
+CACHE_KEY = "molduplastic_ia:whitelist:v6"
 CACHE_TTL = 24 * 60 * 60
 
 

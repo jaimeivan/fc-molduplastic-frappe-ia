@@ -276,6 +276,12 @@ class TestExplainModos(ConfigMixin, FrappeTestCase):
 		self.assertIn('nunca "Lectura", "Alertas" ni "Sugerencias"', prompt)
 		self.assertIn("No\nveo nada fuera de lo normal", prompt)
 
+	def test_prompt_analitico_explica_las_variaciones_de_conteos(self):
+		# Los conteos y montos traen variacion/variacion_pct, no puntos porcentuales.
+		prompt = F.SYSTEM_EXPLAIN_ANALITICO
+		self.assertIn("variacion_pct", prompt)
+		self.assertIn("no menciones ninguna meta", prompt)
+
 	def test_el_marcador_de_pendiente_no_viaja_al_prompt(self):
 		# "Efectividad" está en Validado pero con causas y acción sin escribir: el
 		# prompt lleva la definición y el umbral, nunca el marcador de pendiente.

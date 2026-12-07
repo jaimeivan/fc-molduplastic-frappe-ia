@@ -1,0 +1,83 @@
+{
+  "actions": [],
+  "autoname": "hash",
+  "creation": "2026-12-03 00:00:00.000000",
+  "doctype": "DocType",
+  "engine": "InnoDB",
+  "field_order": [
+    "termino",
+    "canonico",
+    "activo",
+    "origen",
+    "notas"
+  ],
+  "fields": [
+    {
+      "description": "Como lo escribe la persona, en minúsculas y sin acentos. Evita palabras comunes que ya tengan otro significado en las preguntas.",
+      "fieldname": "termino",
+      "fieldtype": "Data",
+      "in_list_view": 1,
+      "label": "Término que escribe la persona",
+      "reqd": 1,
+      "unique": 1
+    },
+    {
+      "description": "Término que ya entiende el asistente (por ejemplo: taller, recolecciones, no recolectadas).",
+      "fieldname": "canonico",
+      "fieldtype": "Data",
+      "in_list_view": 1,
+      "label": "Término canónico",
+      "reqd": 1
+    },
+    {
+      "default": "1",
+      "description": "Desmárcalo para desactivar el término sin borrarlo (también desactiva la regla de código con ese término).",
+      "fieldname": "activo",
+      "fieldtype": "Check",
+      "in_list_view": 1,
+      "in_standard_filter": 1,
+      "label": "Activo"
+    },
+    {
+      "default": "Administrador",
+      "fieldname": "origen",
+      "fieldtype": "Select",
+      "in_list_view": 1,
+      "in_standard_filter": 1,
+      "label": "Origen",
+      "options": "Código\nAdministrador",
+      "read_only": 1
+    },
+    {
+      "fieldname": "notas",
+      "fieldtype": "Small Text",
+      "label": "Notas"
+    }
+  ],
+  "index_web_pages_for_search": 0,
+  "links": [],
+  "modified": "2026-12-03 00:00:00.000000",
+  "modified_by": "Administrator",
+  "module": "Molduplastic IA",
+  "name": "IA Vocabulario",
+  "owner": "Administrator",
+  "permissions": [
+    {
+      "create": 1,
+      "delete": 1,
+      "email": 1,
+      "export": 1,
+      "print": 1,
+      "read": 1,
+      "report": 1,
+      "role": "System Manager",
+      "share": 1,
+      "write": 1
+    }
+  ],
+  "sort_field": "modified",
+  "sort_order": "DESC",
+  "states": [],
+  "title_field": "termino",
+  "track_changes": 1
+}

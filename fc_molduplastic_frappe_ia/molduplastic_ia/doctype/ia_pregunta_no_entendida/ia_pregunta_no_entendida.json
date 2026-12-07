@@ -1,0 +1,133 @@
+{
+  "actions": [],
+  "autoname": "hash",
+  "creation": "2026-12-03 00:00:00.000000",
+  "doctype": "DocType",
+  "engine": "InnoDB",
+  "field_order": [
+    "pregunta",
+    "clave",
+    "terminos",
+    "motivo",
+    "contexto",
+    "intencion",
+    "usuario",
+    "veces",
+    "primera_vez",
+    "ultima_vez",
+    "estado",
+    "notas"
+  ],
+  "fields": [
+    {
+      "fieldname": "pregunta",
+      "fieldtype": "Small Text",
+      "in_list_view": 1,
+      "label": "Pregunta",
+      "reqd": 1
+    },
+    {
+      "fieldname": "clave",
+      "fieldtype": "Data",
+      "hidden": 1,
+      "label": "Clave",
+      "read_only": 1,
+      "reqd": 1,
+      "unique": 1
+    },
+    {
+      "description": "Palabras que el vocabulario no reconoce (separadas por coma).",
+      "fieldname": "terminos",
+      "fieldtype": "Small Text",
+      "in_list_view": 1,
+      "label": "Términos no reconocidos"
+    },
+    {
+      "default": "Términos",
+      "fieldname": "motivo",
+      "fieldtype": "Select",
+      "in_list_view": 1,
+      "in_standard_filter": 1,
+      "label": "Motivo",
+      "options": "Términos\nResultado vacío"
+    },
+    {
+      "fieldname": "contexto",
+      "fieldtype": "Small Text",
+      "label": "Contexto (período/filtros)"
+    },
+    {
+      "fieldname": "intencion",
+      "fieldtype": "Data",
+      "label": "Intención",
+      "read_only": 1
+    },
+    {
+      "fieldname": "usuario",
+      "fieldtype": "Link",
+      "label": "Último usuario",
+      "options": "User",
+      "read_only": 1
+    },
+    {
+      "default": "1",
+      "fieldname": "veces",
+      "fieldtype": "Int",
+      "in_list_view": 1,
+      "label": "Veces"
+    },
+    {
+      "fieldname": "primera_vez",
+      "fieldtype": "Datetime",
+      "label": "Primera vez",
+      "read_only": 1
+    },
+    {
+      "fieldname": "ultima_vez",
+      "fieldtype": "Datetime",
+      "in_list_view": 1,
+      "label": "Última vez",
+      "read_only": 1
+    },
+    {
+      "default": "Pendiente",
+      "fieldname": "estado",
+      "fieldtype": "Select",
+      "in_list_view": 1,
+      "in_standard_filter": 1,
+      "label": "Estado",
+      "options": "Pendiente\nRevisada\nDescartada"
+    },
+    {
+      "fieldname": "notas",
+      "fieldtype": "Small Text",
+      "label": "Notas"
+    }
+  ],
+  "index_web_pages_for_search": 0,
+  "links": [],
+  "modified": "2026-12-04 00:00:00.000000",
+  "modified_by": "Administrator",
+  "module": "Molduplastic IA",
+  "name": "IA Pregunta No Entendida",
+  "owner": "Administrator",
+  "permissions": [
+    {
+      "create": 1,
+      "delete": 1,
+      "email": 1,
+      "export": 1,
+      "print": 1,
+      "read": 1,
+      "report": 1,
+      "role": "System Manager",
+      "share": 1,
+      "write": 1
+    }
+  ],
+  "sort_field": "ultima_vez",
+  "sort_order": "DESC",
+  "states": [],
+  "title_field": "pregunta",
+  "track_changes": 1
+}

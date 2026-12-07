@@ -660,3 +660,68 @@ def listar_sincronizaciones(limite=20):
 	for row in rows:
 		row["detalle"] = _json_o(row.pop("detalle_json"), [])
 	return {"sincronizaciones": rows}
+
+
+# --- Estado de la sincronización para el asistente (2026-12-01) -----------
+# El dueño pidió que el asistente conteste preguntas sobre la sincronización de
+# la base, por ejemplo la fecha de última actualización. Estas funciones son de
+# solo lectura y no exigen System Manager: el chat las usa para toda la
+# audiencia y no exponen credenciales ni el detalle de las tablas.
+CAMPOS_RESUMEN = (
+	"name",
+	"fecha_solicitud",
+	"estado",
+	"usuario",
+	"inicio",
+	"fin",
+	"duracion_segundos",
+	"registros_sincronizados",
+	"error",
+)
+
+
+def resumen_actualizacion():
+	"""Última sincronización completada, el último intento y una activa (si hay)."""
+	ultima = frappe.get_all(
+		"IA Sincronizacion",
+		filters={"estado": "Completada"},
+		fields=list(CAMPOS_RESUMEN),
+		order_by="fin desc",
+		limit=1,
+		ignore_permissions=True,
+	)
+	ultimo_intento = frappe.get_all(
+		"IA Sincronizacion",
+		fields=list(CAMPOS_RESUMEN),
+		order_by="fecha_solicitud desc",
+		limit=1,
+		ignore_permissions=True,
+	)
+	activa = frappe.get_all(
+		"IA Sincronizacion",
+		filters={"estado": ["in", ["En cola", "En curso"]]},
+		fields=list(CAMPOS_RESUMEN),
+		order_by="fecha_solicitud asc",
+		limit=1,
+		ignore_permissions=True,
+	)
+	return {
+		"ultima": ultima[0] if ultima else None,
+		"ultimo_intento": ultimo_intento[0] if ultimo_intento else None,
+		"activa": activa[0] if activa else None,
+	}
+
+
+def historial_sincronizaciones(limite=10):
+	"""Últimas sincronizaciones, de la más reciente a la más antigua."""
+	try:
+		limite = min(max(int(limite), 1), 50)
+	except (TypeError, ValueError):
+		limite = 10
+	return frappe.get_all(
+		"IA Sincronizacion",
+		fields=list(CAMPOS_RESUMEN),
+		order_by="fecha_solicitud desc",
+		limit=limite,
+		ignore_permissions=True,
+	)
