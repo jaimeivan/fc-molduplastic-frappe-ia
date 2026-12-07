@@ -11,8 +11,8 @@
 --
 -- - Es re-ejecutable: solo crea el índice que falta (consulta information_schema).
 -- - Crea en línea (ALGORITHM=INPLACE, LOCK=NONE), sin bloquear escrituras.
--- - En 3.3 M filas tarda del orden de 30-60 min y deja ~3.3 GB de índices:
---   ejecútalo en ventana de mantenimiento y con disco libre.
+-- - En 3.3 M filas tarda del orden de 30-60 min y deja ~3,8 GB de índices
+--   (medido el 2026-12-01): ejecútalo en ventana de mantenimiento y con disco libre.
 -- - Pide CREATE ROUTINE (el usuario de BD de Frappe lo tiene). Si usas una
 --   cuenta restringida, al final del archivo está la lista equivalente de
 --   ALTER TABLE para correr a mano.
@@ -53,6 +53,17 @@ CALL _ia_crear_indice('idx_ia_an_marca',
 CALL _ia_crear_indice('idx_ia_an_rec_marca',
 	'aseguradora, fecha_hora_recoleccion, fecha_hora_carga, recolectable, rutas_validas, id_estatus, marca, estadolocalidad, preciovale');
 
+-- Universo (COUNT(*) de la cobertura) y conteos por rango de fecha.
+--
+-- Es la rebanada estrecha de idx_ia_an_ing (mismas 4 primeras columnas, 4 de 10
+-- columnas). Sin ella, un conteo que no fuerza índice se va por
+-- idx_aseguradora_fecha_carga y hace row lookup por fila: medido el 2026-12-01,
+-- el año de GNP tardaba 2,14 s (1.592.949 páginas) y con este índice 0,31 s
+-- (999 páginas). `query_executor._indice_forzado` no la usa: fuerza idx_ia_an_ing
+-- para las agregaciones, y ahí la ganancia es menor (394 ms → 306 ms).
+CALL _ia_crear_indice('idx_ia_universo',
+	'aseguradora, fecha_hora_carga, recolectable, rutas_validas');
+
 -- Siniestros únicos por período.
 CALL _ia_crear_indice('idx_ia_aseg_carga_siniestro', 'aseguradora, fecha_hora_carga, siniestro');
 
@@ -67,7 +78,7 @@ CALL _ia_crear_indice('idx_ia_tipo', 'tipo');
 
 DROP PROCEDURE _ia_crear_indice;
 
--- Debe devolver 12 filas en "OK". Si alguna dice FALTA, revisa el error de esa
+-- Debe devolver 13 filas en "OK". Si alguna dice FALTA, revisa el error de esa
 -- sentencia antes de abrir el chat.
 SELECT esperado.nombre AS indice, IF(existente.idx IS NULL, 'FALTA', 'OK') AS estado
 FROM (
@@ -77,6 +88,7 @@ FROM (
 	UNION ALL SELECT 'idx_ia_an_rec'
 	UNION ALL SELECT 'idx_ia_an_marca'
 	UNION ALL SELECT 'idx_ia_an_rec_marca'
+	UNION ALL SELECT 'idx_ia_universo'
 	UNION ALL SELECT 'idx_ia_aseg_carga_siniestro'
 	UNION ALL SELECT 'idx_ia_aseg_creation'
 	UNION ALL SELECT 'idx_ia_aseg_modified'
@@ -102,6 +114,7 @@ ORDER BY esperado.nombre;
 -- ALTER TABLE tabPieza ADD INDEX idx_ia_an_rec (aseguradora, fecha_hora_recoleccion, fecha_hora_carga, recolectable, rutas_validas, id_estatus, taller_asignado, parte_pieza, preciovale), ALGORITHM=INPLACE, LOCK=NONE;
 -- ALTER TABLE tabPieza ADD INDEX idx_ia_an_marca (aseguradora, fecha_hora_carga, recolectable, rutas_validas, id_estatus, marca, estadolocalidad, fecha_hora_recoleccion, preciovale), ALGORITHM=INPLACE, LOCK=NONE;
 -- ALTER TABLE tabPieza ADD INDEX idx_ia_an_rec_marca (aseguradora, fecha_hora_recoleccion, fecha_hora_carga, recolectable, rutas_validas, id_estatus, marca, estadolocalidad, preciovale), ALGORITHM=INPLACE, LOCK=NONE;
+-- ALTER TABLE tabPieza ADD INDEX idx_ia_universo (aseguradora, fecha_hora_carga, recolectable, rutas_validas), ALGORITHM=INPLACE, LOCK=NONE;
 -- ALTER TABLE tabPieza ADD INDEX idx_ia_aseg_carga_siniestro (aseguradora, fecha_hora_carga, siniestro), ALGORITHM=INPLACE, LOCK=NONE;
 -- ALTER TABLE tabPieza ADD INDEX idx_ia_aseg_creation (aseguradora, creation), ALGORITHM=INPLACE, LOCK=NONE;
 -- ALTER TABLE tabPieza ADD INDEX idx_ia_aseg_modified (aseguradora, modified), ALGORITHM=INPLACE, LOCK=NONE;

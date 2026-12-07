@@ -108,7 +108,7 @@ vuelve a crear los índices analíticos que falten. La tabla y los datos de
 #### 3. Índices de `tabPieza`
 
 El `after_migrate` crea los índices que falten, así que un `migrate` normal deja
-los 12 puestos. El script es la vía explícita para una base nueva, para
+los 13 puestos. El script es la vía explícita para una base nueva, para
 verificarlos o para correrlos a mano si se prefiere no esperar al hook:
 
 ```bash
@@ -124,10 +124,10 @@ cd /home/frappe/frappe-bench
 bench --site <site> mariadb < apps/fc_molduplastic_frappe_ia/scripts/indices_ia.sql
 ```
 
-- Es re-ejecutable: crea solo los que faltan y al final lista los 12 como `OK`.
+- Es re-ejecutable: crea solo los que faltan y al final lista los 13 como `OK`.
 - Crea en línea (`ALGORITHM=INPLACE, LOCK=NONE`), pero en 3.3 M filas tarda del
   orden de **30–60 min** y consume I/O: hazlo en ventana de mantenimiento y no
-  abras el chat hasta que los 12 digan `OK`.
+  abras el chat hasta que los 13 digan `OK`.
 - Si restauraste un dump completo de esta base, los índices vienen incluidos;
   igual ejecuta el script para verificar.
 
@@ -235,18 +235,105 @@ columna, `idx_ia_parte` e `idx_ia_tipo`, y el hook los vuelve a crear). Los
 detalles de cada índice están en `AGENTS.md` (sección "Rendimiento: índices de
 tabPieza").
 
-Tuning recomendado del host de BD (2 GB de RAM); en este host ya está aplicado:
+### Tuning del host de BD (8 GB de RAM)
 
-```ini
-innodb_buffer_pool_size       = 1G
-innodb_buffer_pool_instances  = 1
-max_connections               = 50
-tmp_table_size                = 64M
-max_heap_table_size           = 64M
-userstat                      = ON
+El host de BD (`10.128.0.12`, MariaDB 10.11) tiene 8 GB, pero el buffer pool
+quedó en 1 GB: medido el 2026-12-01 daba **80 % de aciertos** (28.162 lecturas de
+disco sobre 35.224 pedidos) contra un working set de ~6,7 GB (`tabPieza` 4,46 GB
++ `tabFila Pieza Archivo` 2,26 GB). La configuración final está en
+[`scripts/mariadb_8gb.cnf`](scripts/mariadb_8gb.cnf) y se instala como drop-in:
+
+```bash
+sudo cp scripts/mariadb_8gb.cnf /etc/mysql/mariadb.conf.d/99-molduplastic-8GB.cnf
+sudo systemctl restart mariadb
 ```
 
-Requiere reinicio de MariaDB (el usuario de BD de la app no tiene `SUPER` global, así que no se aplica desde la app).
+Por qué hace falta reiniciar y no basta `SET GLOBAL`: `innodb_buffer_pool_size_max`
+es `READ_ONLY` y quedó en 1 GB al arrancar, así que el pool no crece en caliente
+por encima de ese valor. El usuario de BD de la app tampoco tiene `SUPER` global,
+así que nada de esto se aplica desde la app. Si `mariadb-dev` corre en un
+contenedor o con `MemoryMax` de systemd, el tope real lo pone ese límite y no el
+`my.cnf`: revisarlo antes.
+
+Después del reinicio, verificar con las tres consultas de referencia del
+asistente (efectividad del año, por taller y el `COUNT` del universo) y con
+`SHOW GLOBAL STATUS LIKE 'Innodb_buffer_pool_read%'` (aciertos > 99 %).
+
+**Medido el 2026-12-01 después de aplicar** (wall clock del cliente `bench`, que
+suma ~0,7 s de arranque de Python por llamada; hit ratio 80 % → **98,3 %**):
+
+| Consulta | Antes | Después |
+|---|---|---|
+| `COUNT(*)` universo GNP (944.437 filas) | 20–40 s | **1,0 s** |
+| Ingresadas GNP del año (497.773) | — | 19 s en frío → **2,1 s** en caliente |
+| Piezas por taller, sep-2026 | — | **0,3 s** |
+| Efectividad sep-2026 (ingresadas + A1) | — | **<0,3 s** |
+
+(Y el conteo del año, el que más pesaba, quedó en **0,31 s** al añadir
+`idx_ia_universo`; ver abajo.)
+
+El año ya no depende de la memoria. El `COUNT(*)` que el optimizador resolvía
+con `idx_aseguradora_fecha_carga (aseguradora, fecha_hora_carga)` —un índice que
+no cubre `recolectable`/`rutas_validas` y obliga a *row lookup* por cada fila—
+pasó de **2,14 s y 1.592.949 páginas a 0,31 s y 999 páginas** con el índice
+estrecho `idx_ia_universo (aseguradora, fecha_hora_carga, recolectable,
+rutas_validas)`, creado el 2026-12-01 (86 s de `ALTER`, +408 MB de índice).
+
+La higiene quedó hecha con [`scripts/higiene_fase2.sql`](scripts/higiene_fase2.sql):
+purga el histórico de `tabVersion`, borra las tablas huérfanas `tabPieza_3` /
+`tabPieza_4` y quita `idx_aseguradora_fecha_carga`, que era prefijo estricto de
+`idx_ia_universo` y de `idx_ia_an_ing` (con el índice nuevo ya no lo elegía
+ninguna consulta medida, así que su borrado liberó 87 MB y no cambió planes).
+Todos los bloques destructivos están detrás de un centinela en 0: correrlo tal
+cual solo imprime el diagnóstico, en 3 s.
+
+### Higiene de la base (fase 2)
+
+```bash
+bench --site <site> mariadb < apps/fc_molduplastic_frappe_ia/scripts/higiene_fase2.sql
+```
+
+Es complemento de `indices_ia.sql` (ese crea los índices; este limpia lo que
+creció de más). Nada destructivo corre solo: se edita el bloque 0 para poner en
+1 el centinela de lo que se quiera hacer.
+
+| Centinela | Qué hace | Se gana |
+|---|---|---|
+| `@APAGAR_TRACK_CHANGES` | `track_changes = 0` en el DocType `Pieza` | deja de crecer `tabVersion` (~1 versión por pieza) |
+| `@CONFIRMAR_PURGA` | borra `tabVersion` de más de 90 días (por lotes de 20 k) y `tabDeleted Document` de más de un año | 1,82 GB → 107 MB + 264 MB → 3 MB |
+| `@CONFIRMAR_BORRADO` | `DROP` de `tabPieza_3` / `tabPieza_4` | 1,28 GB |
+| `@CONFIRMAR_INDICE` | `DROP INDEX idx_aseguradora_fecha_carga` | 87 MB |
+| `@OPTIMIZAR` | `OPTIMIZE TABLE` de lo purgado | devuelve el espacio al disco |
+
+**Aplicado en staging el 2026-12-01: 11,65 GB → 8,36 GB.** Lo que tardó de
+verdad: huérfanas 3 s · purga 2 m 43 s (195 lotes de 20 k, 3.865.732 versiones)
+· `DROP INDEX` + los dos `OPTIMIZE` 9 s.
+
+Se corre **en tres pasadas**, no una, porque `log_bin` está encendido: el
+`DELETE` de 3,9 M filas escribe ~1 GB de binlog que se queda 10 días, así que
+conviene soltar primero las huérfanas (liberan 1,3 GB al instante y no cuestan
+binlog), después purgar y al final índice + `OPTIMIZE`. Basta copiar el script y
+encender un centinela por copia:
+
+```bash
+cp scripts/higiene_fase2.sql /tmp/hig1.sql && sed -i -E 's/^SET @CONFIRMAR_BORRADO += 0;/SET @CONFIRMAR_BORRADO = 1;/' /tmp/hig1.sql
+bench --site <site> mariadb < /tmp/hig1.sql | tee /tmp/hig1.log
+```
+
+`DELETE` no devuelve espacio: las páginas quedan libres dentro del tablespace y
+`OPTIMIZE TABLE` recién lo devuelve. No hace falta libre el tamaño viejo de la
+tabla — medido: `tabVersion` se reconstruyó en segundos necesitando solo el
+tamaño de la tabla nueva (~100 MB) —, pero sí conviene tener ~2 GB libres por el
+binlog. El `OPTIMIZE TABLE tabPieza` (5,1 GB) viene comentado: además de
+devolver espacio, es lo único que recalcula las estadísticas corruptas de
+`idx_ia_an_ing` (ver `AGENTS.md`), pero con `log_bin` el `ALTER` genera un
+binlog equivalente al tamaño de la tabla.
+
+**`track_changes` no se arregla solo con SQL.** `bench migrate` y
+`bench reload-doc` reescriben el DocType desde el JSON de la app hermana, así que
+hay que poner `"track_changes": 0` en
+`fc_molduplastic_frappe_app/.../doctype/pieza/pieza.json` en el mismo despliegue;
+si no, el siguiente `migrate` lo vuelve a 1 y `tabVersion` se llena otra vez.
 
 ### Contributing
 

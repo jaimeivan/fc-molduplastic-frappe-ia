@@ -55,6 +55,10 @@ INDICES_IA = (
 		"aseguradora, fecha_hora_recoleccion, fecha_hora_carga, recolectable, "
 		"rutas_validas, id_estatus, marca, estadolocalidad, preciovale",
 	),
+	(
+		"idx_ia_universo",
+		"aseguradora, fecha_hora_carga, recolectable, rutas_validas",
+	),
 	("idx_ia_aseg_carga_siniestro", "aseguradora, fecha_hora_carga, siniestro"),
 	("idx_ia_aseg_creation", "aseguradora, creation"),
 	("idx_ia_aseg_modified", "aseguradora, modified"),

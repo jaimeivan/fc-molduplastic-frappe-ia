@@ -1,0 +1,124 @@
+# MariaDB 10.11 — host de BD de Molduplastic (8 GB de RAM)
+#
+# Destino: /etc/mysql/mariadb.conf.d/99-molduplastic-8GB.cnf
+#
+# Es un drop-in: no se edita 50-server.cnf y se revierte borrando el archivo
+# (más `systemctl restart mariadb`). NO se sube con `bench`, vive en el host de BD.
+#
+# Medido el 2026-12-01 en 10.128.0.12 (base molduplastic_frappe_stg, 11,15 GB):
+#   tabPieza                  4,46 GB  (1,11 datos + 3,35 índices, 3,29 M filas, 18 índices)
+#   tabFila Pieza Archivo     2,26 GB  (5,6 M filas)
+#   tabVersion                1,78 GB  (3,98 M filas: una por Pieza, ver track_changes)
+#   tabPieza_3 + tabPieza_4   1,68 GB  (copias viejas, huérfanas)
+#   buffer pool               1 GB     → 80 % de aciertos (28.162 lecturas de disco / 35.224 pedidos)
+#
+# Presupuesto de memoria: 5 G pool + 256 M aria + 64 M key_buffer + 64 M log buffer
+# + ~200 M de buffers de conexión (peor caso) + ~600 M SO/MariaDB ≈ 6,2 GB de 8 GB.
+# Si el host está dedicado solo a MariaDB se puede subir el pool a 6G; no más.
+#
+# Aplicado el 2026-12-01 como /etc/mysql/mariadb.conf.d/99-molduplastic-8GB.cnf
+# (host de BD, MemoryMax=infinity, 7,8 GB visibles, sin swap).
+#
+# Resultado medido tras el reinicio (wall clock del cliente bench, ~0,7 s de
+# arranque de Python en cada llamada; el hit ratio pasó de 80 % a 98,3 %):
+#   COUNT(*) universo GNP (944.437 filas)        20-40 s → 1,0 s
+#   ingresadas GNP año 2026 (497.773)            —       → 19 s frío / 2,1 s caliente
+#   piezas por taller, sep-2026                  —       → 0,3 s
+#   efectividad sep-2026 (ingresadas + A1)       —       → <0,3 s
+#
+# OJO: `innodb_buffer_pool_size_max` es READ_ONLY y queda en el tamaño con el
+# que arrancó el servidor, así que el pool NO se sube en caliente por encima de
+# ese valor: hace falta reiniciar MariaDB con este archivo. A cambio,
+# `innodb_buffer_pool_size_auto_min` hereda el mismo valor (5G), o sea que el
+# pool no se encoge solo bajo presión de memoria.
+#
+# OJO 2: el tope de memoria real lo pone systemd (`MemoryMax`) o el contenedor
+# si existe; el my.cnf no manda ahí. Comprobado el 2026-12-01: `infinity`.
+
+[mysqld]
+
+# --- Memoria -----------------------------------------------------------------
+innodb_buffer_pool_size             = 5G
+innodb_buffer_pool_dump_at_shutdown = ON
+innodb_buffer_pool_load_at_startup  = ON
+innodb_buffer_pool_dump_pct         = 50
+innodb_log_buffer_size              = 64M
+aria_pagecache_buffer_size          = 256M
+key_buffer_size                     = 64M
+
+# --- Escritura y checkpoints (imports masivos de Pieza) ----------------------
+innodb_flush_method                 = O_DIRECT
+innodb_log_file_size                = 1G
+innodb_max_dirty_pages_pct          = 75
+innodb_max_dirty_pages_pct_lwm      = 20
+innodb_flush_neighbors              = 0
+innodb_io_capacity                  = 2000
+innodb_io_capacity_max              = 4000
+innodb_read_io_threads              = 4
+innodb_write_io_threads             = 4
+innodb_file_per_table               = ON
+innodb_doublewrite                  = ON
+innodb_strict_mode                  = ON
+
+# --- Planes de ejecución -----------------------------------------------------
+# El workload es analítico sobre 3,3 M filas: AHI y change buffering no aportan
+# y sí cuestan memoria; las estadísticas se piden explícitas y no en cada
+# information_schema (si no, un SHOW TABLE STATUS refresca 18 índices).
+innodb_adaptive_hash_index          = OFF
+innodb_random_read_ahead            = OFF
+innodb_change_buffering             = none
+innodb_stats_on_metadata            = OFF
+innodb_stats_persistent_sample_pages = 100
+
+# --- Conexiones y cachés de esquema -----------------------------------------
+max_connections                     = 100
+table_open_cache                    = 4000
+table_definition_cache              = 2000
+tmp_table_size                      = 128M
+max_heap_table_size                 = 128M
+join_buffer_size                    = 1M
+max_allowed_packet                  = 64M
+
+# --- Observabilidad ----------------------------------------------------------
+# Hoy no hay ninguna: ni slow log ni estadísticas por índice. `min_examined_row_limit`
+# filtra el ruido y deja solo las consultas que recorren mucho (los 703 s salieron así).
+# El archivo del slow log lo deja el paquete en /var/log/mysql/; comprobar con
+# `SHOW VARIABLES LIKE 'slow_query_log_file'` antes de tocar nada.
+slow_query_log                      = 1
+long_query_time                     = 2
+log_slow_verbosity                  = query_plan
+min_examined_row_limit              = 100000
+userstat                            = 1
+
+# --- Explícitos para que un reload no los mueva -----------------------------
+# Mismos valores que hoy. No cambiar el collation: la base está en utf8mb4_general_ci.
+character-set-server                = utf8mb4
+collation-server                    = utf8mb4_general_ci
+thread_handling                     = pool-of-threads
+query_cache_type                    = OFF
+query_cache_size                    = 0
+log_bin                             = OFF
+
+# --- NO activar sin revisar --------------------------------------------------
+# innodb_buffer_pool_size_auto_min → NO se toca: después del reinicio hereda el
+#   tamaño configurado (5G), así que el pool no se encoge solo. Solo habría que
+#   fijarlo si se quisiera un piso distinto del tamaño nominal.
+# skip_name_resolve = ON  → el usuario de BD está dado de alta con un nombre
+#   (`...@frappe-stg...internal`), no con IP; activarlo lo deja sin acceso.
+# innodb_buffer_pool_chunk_size e innodb_buffer_pool_instances → no existen o
+#   están deprecados en 10.11 ("deprecated parameter with no effect").
+#   Si aparecen en el 50-server.cnf viejo, quitarlos de ahí: solo confunden.
+# El 50-server.cnf de Ubuntu todavía trae `innodb_buffer_pool_size = 1G` y
+#   `max_connections = 50`; este drop-in los pisa por orden de carga (99 carga
+#   al final), pero conviene comentarlos allá para que nadie los lea como el
+#   valor vigente.
+# performance_schema = ON → cuesta RAM y CPU; `userstat` da INDEX_STATISTICS
+#   con mucho menos coste.
+# log_bin = ON → sin binlog no hay point-in-time recovery; es una decisión
+#   consciente para esta instancia de staging.
+
+# --- Verificación (misma sesión, antes y después del reinicio) --------------
+# SHOW VARIABLES LIKE 'innodb_buffer_pool_size';
+# SHOW GLOBAL STATUS LIKE 'Innodb_buffer_pool_read%';   -- aciertos > 99 %
+# SELECT * FROM information_schema.INDEX_STATISTICS;    -- tras ~1 semana con userstat
+# SHOW GLOBAL STATUS LIKE 'Created_tmp_disk_tables';
