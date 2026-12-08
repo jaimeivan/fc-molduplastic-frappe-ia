@@ -31,6 +31,7 @@ frappe.pages["asistente-ia"].on_page_load = function (wrapper) {
 		cargando: false,
 		ultimo: null,
 		universo: null,
+		universo_nombre: null,
 		// Un admin elige universo antes de consultar; el chat lo pide en el
 		// primer envío (sin arrancar el loader ni "Analizando la pregunta…").
 		admin: false,
@@ -789,11 +790,15 @@ frappe.pages["asistente-ia"].on_page_load = function (wrapper) {
 
 	function setUniverso(u, nombre) {
 		state.universo = u || null;
+		state.universo_nombre = nombre || u || null;
 		if (u) state.universo_pedido = false;
 		// Sin universo elegido un administrador todavía no puede consultar: el
 		// chat pide la aseguradora antes de arrancar la consulta.
 		state.requiere_universo = !!state.admin && !state.universo;
-		if (u) {
+		// El botón "Cambiar" es solo del administrador (dueño, 2026-12-07): un
+		// usuario de aseguradora no puede cambiar el universo y no debe verlo,
+		// ni siquiera después de la primera pregunta.
+		if (u && state.admin) {
 			page.body.find("#ia-universo-bar").show();
 			page.body.find("#ia-universo-txt").text("Universo: " + (nombre || u));
 		} else {
@@ -812,6 +817,18 @@ frappe.pages["asistente-ia"].on_page_load = function (wrapper) {
 		// pide la aseguradora antes de consultar (dueño, 2026-11-27).
 		if (p && p.admin !== undefined) state.admin = !!p.admin;
 		state.requiere_universo = !!state.admin && !state.universo;
+		// El botón "Cambiar" nunca se muestra a un usuario de aseguradora: aquí
+		// se corrige también si el primer turno lo pintó antes de saber el rol.
+		if (!state.admin) {
+			page.body.find("#ia-universo-bar").hide();
+		} else if (state.universo) {
+			page.body.find("#ia-universo-bar").show();
+			page.body.find("#ia-universo-txt").text(
+				"Universo: " + (state.universo_nombre || (p && p.universo) || state.universo)
+			);
+		} else {
+			page.body.find("#ia-universo-bar").hide();
+		}
 		state.periodo = p && p.mostrar ? p : null;
 		const $bar = page.body.find("#ia-periodo-bar");
 		if (!state.periodo || state.vista !== "chat") {
@@ -1365,6 +1382,9 @@ frappe.pages["asistente-ia"].on_page_load = function (wrapper) {
 		setVista("chat");
 	});
 	page.body.find("#ia-universo-cambiar").on("click", () => {
+		// Solo un administrador puede cambiar el universo; el botón no se le
+		// muestra a un usuario de aseguradora (dueño, 2026-12-07).
+		if (!state.admin) return;
 		setUniverso(null);
 		frappe.call(API + ".universos").then((r) => pedirUniverso(r.message, null));
 	});

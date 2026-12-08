@@ -116,11 +116,22 @@ frappe.pages["sincronizacion-datos"].on_page_load = function (wrapper) {
 		});
 	}
 
+	function estadoBoton(activa) {
+		// Mientras hay una sincronización en cola o en curso el botón no se puede
+		// volver a usar; cuando la tabla ya no trae una activa, se restaura.
+		if (activa) {
+			page.set_primary_action("Sincronizando…", null).prop("disabled", true);
+		} else {
+			page.set_primary_action("Sincronizar ahora", iniciar).prop("disabled", false);
+		}
+	}
+
 	function cargar() {
 		return frappe.call(`${API}.listar_sincronizaciones`, { limite: 30 }).then((r) => {
 			const runs = (r.message || {}).sincronizaciones || [];
 			render(runs);
 			const active = runs.some((x) => ["En cola", "En curso"].includes(x.estado));
+			estadoBoton(active);
 			$body.find("#ia-sync-status").text(active
 				? "Sincronización en cola o en curso; el historial se actualiza automáticamente."
 				: "Historial actualizado."
@@ -128,6 +139,8 @@ frappe.pages["sincronizacion-datos"].on_page_load = function (wrapper) {
 			if (active && !polling) {
 				polling = true;
 				setTimeout(() => { polling = false; cargar(); }, 5000);
+			} else if (!active) {
+				polling = false;
 			}
 			return runs;
 		}).catch((error) => {
@@ -147,10 +160,15 @@ frappe.pages["sincronizacion-datos"].on_page_load = function (wrapper) {
 					const result = r.message || {};
 					if (!result.ok) frappe.msgprint(result.mensaje || "Ya existe una sincronización activa.");
 					else frappe.show_alert({ message: result.mensaje, indicator: "green" });
-					cargar();
+					return cargar();
 				}).catch((error) => {
 					frappe.msgprint(error.message || "No se pudo iniciar la sincronización.");
-				}).finally(() => page.set_primary_action("Sincronizar ahora", iniciar));
+					return cargar();
+				}).always(() => {
+					// Si `cargar` no alcanzó a correr (red caída), no dejar el
+					// botón bloqueado en "Enviando…" para siempre.
+					if (!polling) estadoBoton(false);
+				});
 			}
 		);
 	}
