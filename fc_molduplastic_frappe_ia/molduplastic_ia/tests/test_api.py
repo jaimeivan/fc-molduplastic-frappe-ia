@@ -1,5 +1,6 @@
 """Tests del flujo ask() con LLM simulado (sin gastar API)."""
 
+import json
 from decimal import Decimal
 from unittest.mock import patch
 
@@ -6025,6 +6026,248 @@ class TestFormatoDePrecios(FrappeTestCase):
 		self.assertEqual(
 			api._tabla_para_chat(spec, resultado, [])["filas"], [["Tesla", "$22,618.02"]]
 		)
+
+
+class TestFilaTotal(FrappeTestCase):
+	"""Fila de Total al pie de las tablas (dueño, 2026-12-07)."""
+
+	def test_conteo_se_suma_celda_a_celda(self):
+		spec = {
+			"fields": [],
+			"aggregations": [{"func": "count", "field": "*", "alias": "piezas"}],
+			"group_by": ["taller_asignado"],
+			"limit": 50,
+		}
+		tabla = {
+			"columnas": ["Taller", "Piezas"],
+			"filas": [["CELLINI", 5434], ["CRASH", 1234]],
+		}
+		self.assertEqual(api._fila_total(spec, tabla, None, "piezas por taller"), ["Total", 6668])
+
+	def test_dinero_se_suma_y_se_formatea(self):
+		spec = {
+			"fields": [],
+			"aggregations": [{"func": "sum", "field": "preciovale", "alias": "precios"}],
+			"group_by": ["marca"],
+			"limit": 50,
+		}
+		tabla = {
+			"columnas": ["Marca", "Precios"],
+			"filas": [["Nissan", "$3,690,040.32"], ["Tesla", "$10,000.00"]],
+		}
+		self.assertEqual(
+			api._fila_total(spec, tabla, None, "precios por marca"),
+			["Total", "$3,700,040.32"],
+		)
+
+	def test_efectividad_ponderada_y_objetivo(self):
+		spec = {
+			"fields": [],
+			"aggregations": [
+				{"func": "count", "field": "*", "alias": "total"},
+				{"func": "count", "field": "*", "alias": "recolectadas"},
+			],
+			"group_by": ["taller_asignado"],
+			"limit": 50,
+		}
+		tabla = {
+			"columnas": ["Taller", "Ingresadas", "Recolectadas", "Efectividad", "Objetivo"],
+			"filas": [
+				["A", 100, 50, "50.0%", "Por debajo"],
+				["B", 100, 90, "90.0%", "Por encima"],
+			],
+		}
+		total = api._fila_total(spec, tabla, None, "efectividad por taller")
+		# (50 + 90) / (100 + 100) = 70.0%, no el promedio de 50% y 90%.
+		self.assertEqual(total, ["Total", 200, 140, "70.0%", "Por debajo"])
+
+	def test_porcentaje_por_dimension_se_recalcula(self):
+		spec = {
+			"fields": [],
+			"aggregations": [
+				{"func": "count", "field": "*", "alias": "total"},
+				{"func": "count", "field": "*", "alias": "no_entregadas"},
+			],
+			"group_by": ["taller_asignado"],
+			"limit": 50,
+		}
+		tabla = {
+			"columnas": ["Taller", "Ingresadas", "No entregadas", "% no entregadas"],
+			"filas": [["A", 100, 50, "50.0%"], ["B", 100, 10, "10.0%"]],
+		}
+		self.assertEqual(
+			api._fila_total(spec, tabla, None, "porcentaje de no entregadas por taller"),
+			["Total", 200, 60, "30.0%"],
+		)
+
+	@patch.object(api, "ejecutar")
+	def test_count_distinct_se_consulta_no_se_suma(self, mock_ejecutar):
+		mock_ejecutar.return_value = {"columnas": ["siniestros"], "filas": [[1532]]}
+		spec = {
+			"fields": [],
+			"aggregations": [
+				{"func": "count_distinct", "field": "siniestro", "alias": "siniestros"}
+			],
+			"group_by": ["region_pais"],
+			"filters": {"fecha_hora_carga": ["between", "2026-11-01", "2026-11-30"]},
+			"limit": 50,
+		}
+		tabla = {"columnas": ["Región", "Siniestros"], "filas": [["Norte", 900], ["CDMX", 700]]}
+		total = api._fila_total(spec, tabla, None, "siniestros por región")
+		self.assertEqual(total, ["Total", 1532])
+		# Se consultó sin agrupar sobre la misma población (no se sumaron 900+700).
+		enviado = mock_ejecutar.call_args.args[0]
+		self.assertEqual(enviado["group_by"], [])
+		self.assertEqual(enviado["aggregations"][0]["func"], "count_distinct")
+
+	@patch.object(api, "ejecutar")
+	def test_count_distinct_recortado_acota_a_los_visibles(self, mock_ejecutar):
+		mock_ejecutar.return_value = {"columnas": ["siniestros"], "filas": [[10]]}
+		spec = {
+			"fields": [],
+			"aggregations": [
+				{"func": "count_distinct", "field": "siniestro", "alias": "siniestros"}
+			],
+			"group_by": ["region_pais"],
+			"filters": {},
+			"limit": 2,
+		}
+		tabla = {"columnas": ["Región", "Siniestros"], "filas": [["Norte", 9], ["CDMX", 8]]}
+		datos = {"total_filas": 7, "mostradas": 2}
+		resultado = {
+			"columnas": ["region_pais", "siniestros"],
+			"filas": [["Norte", 9], ["CDMX", 8]],
+		}
+		self.assertEqual(
+			api._fila_total(spec, tabla, datos, "siniestros por región", None, None, resultado),
+			["Total mostrado", 10],
+		)
+		filtro = mock_ejecutar.call_args.args[0]["filters"]["region_pais"]
+		self.assertEqual(filtro[0], "in")
+		self.assertEqual(sorted(filtro[1]), ["CDMX", "Norte"])
+
+	def test_un_promedio_no_promedia_promedios(self):
+		spec = {
+			"fields": [],
+			"aggregations": [
+				{"func": "avg", "field": "preciovale", "alias": "precio_promedio"}
+			],
+			"group_by": ["marca"],
+			"limit": 50,
+		}
+		tabla = {
+			"columnas": ["Marca", "Precio promedio"],
+			"filas": [["A", "$10.00"], ["B", "$30.00"]],
+		}
+		with patch.object(
+			api, "ejecutar", return_value={"columnas": ["precio_promedio"], "filas": [[15.0]]}
+		) as mock_ejecutar:
+			total = api._fila_total(spec, tabla, None, "precio promedio por marca")
+		self.assertEqual(total, ["Total", "$15.00"])
+		self.assertEqual(mock_ejecutar.call_args.args[0]["aggregations"][0]["func"], "avg")
+
+	def test_las_series_no_llevan_total(self):
+		spec = {"group_by": ["mes"], "aggregations": [], "limit": 36}
+		tabla = {"columnas": ["Mes", "Piezas"], "filas": [["ene 2026", 10], ["feb 2026", 20]]}
+		self.assertIsNone(api._fila_total(spec, tabla, None, "crecimiento de piezas"))
+		self.assertIsNone(
+			api._fila_total(
+				{"group_by": ["semana"], "aggregations": [], "limit": 50},
+				tabla,
+				None,
+				"piezas por semana",
+			)
+		)
+
+	def test_los_cruces_y_comparaciones_no_llevan_total(self):
+		spec_cruce = {
+			"group_by": ["marca", "region_pais"],
+			"aggregations": [{"func": "count", "field": "*", "alias": "piezas"}],
+			"limit": 50,
+		}
+		tabla = {"columnas": ["Marca", "Norte"], "filas": [["Nissan", 10], ["Vw", 5]]}
+		self.assertIsNone(
+			api._fila_total(spec_cruce, tabla, None, "tabla comparativa de piezas por marca y región")
+		)
+		self.assertIsNone(
+			api._fila_total(
+				{"group_by": ["marca"], "aggregations": [], "limit": 50},
+				{"columnas": ["Marca", "Piezas"], "filas": [["Nissan", 10], ["Chevrolet", 5]]},
+				None,
+				"piezas de Nissan contra Chevrolet",
+			)
+		)
+
+	def test_recorte_con_top_es_total_mostrado(self):
+		spec = {
+			"fields": [],
+			"aggregations": [{"func": "count", "field": "*", "alias": "piezas"}],
+			"group_by": ["taller_asignado"],
+			"limit": 10,
+		}
+		tabla = {"columnas": ["Taller", "Piezas"], "filas": [["A", 3], ["B", 2]]}
+		datos = {"total_filas": 210, "mostradas": 2}
+		self.assertEqual(
+			api._fila_total(spec, tabla, datos, "piezas por taller"), ["Total mostrado", 5]
+		)
+
+	def test_un_listado_suma_la_columna_de_precio(self):
+		spec = {
+			"fields": ["siniestro", "marca", "preciovale"],
+			"aggregations": [],
+			"group_by": [],
+			"limit": 50,
+		}
+		tabla = {
+			"columnas": ["Siniestro", "Marca", "Precio"],
+			"filas": [["A", "Tesla", "$35,885.00"], ["B", "Tesla", "$4,115.00"]],
+		}
+		self.assertEqual(
+			api._fila_total(spec, tabla, None, "lista las piezas con su precio"),
+			["Total", "—", "$40,000.00"],
+		)
+
+	def test_la_tabla_que_ya_trae_total_no_se_duplica(self):
+		spec = {
+			"fields": [],
+			"aggregations": [{"func": "count", "field": "*", "alias": "sin_dato"}],
+			"group_by": [],
+			"limit": 50,
+		}
+		tabla = {
+			"columnas": ["Concepto", "Piezas", "Porcentaje"],
+			"filas": [["Sin taller", 10, "50.0%"], ["Total", 20, "100.0%"]],
+		}
+		self.assertIsNone(api._fila_total(spec, tabla, None, "porcentaje sin taller"))
+
+	def test_la_ficha_del_taller_no_suma_unidades_mezcladas(self):
+		spec = {"fields": [], "aggregations": [], "group_by": [], "limit": 1}
+		tabla = {
+			"columnas": ["Concepto", "Valor"],
+			"filas": [["Ingresadas", 228], ["Efectividad", "168.9%"]],
+		}
+		self.assertEqual(api._fila_total(spec, tabla, None, "ficha del taller CELLINI"), ["Total", "—"])
+
+	@patch.object(api, "explain", return_value=("Listo.", INFO))
+	@patch.object(api, "generate_spec", return_value=(SPEC_OK, INFO))
+	@patch.object(
+		api,
+		"ejecutar",
+		return_value={
+			"columnas": ["taller_asignado", "piezas"],
+			"filas": [["CELLINI", 5434], ["CRASH", 1234]],
+			"cobertura": {},
+		},
+	)
+	def test_ask_devuelve_la_fila_de_total(self, mock_ejecutar, mock_spec, mock_exp):
+		frappe.set_user("Administrator")
+		self.addCleanup(frappe.set_user, "Administrator")
+		res = api.ask("piezas por taller", universo="6")
+		self.assertEqual(res["fila_total"], ["Total", "6,668"])
+		conv = frappe.get_doc("IA Conversacion", res["conversacion"])
+		guardado = json.loads(conv.mensajes[-1].datos_json)
+		self.assertEqual(guardado["fila_total"], ["Total", "6,668"])
+		self.assertEqual(guardado["filas"], [["CELLINI", "5,434"], ["CRASH", "1,234"]])
 
 
 class TestMarcaYSubmarcaJuntas(FrappeTestCase):

@@ -5,7 +5,7 @@ from unittest.mock import patch
 import frappe
 from frappe.tests.utils import FrappeTestCase
 
-from fc_molduplastic_frappe_ia.molduplastic_ia import api
+from fc_molduplastic_frappe_ia.molduplastic_ia import api, playbooks
 
 USUARIO_GNP = "pruebas.gnp@molduplastic.test"
 COLS_RESUMEN = [
@@ -175,3 +175,46 @@ class TestCategoriasMultiples(FrappeTestCase):
 		pregunta = "piezas recolectadas,no recolectadas y pendientes en la plaza CDMX"
 		self.assertIsNotNone(api._spec_sin_modelo(pregunta))
 		self.assertEqual(api.intencion_de_pregunta(pregunta), "categorias_multiples")
+
+
+class TestCategoriasSugerencias(FrappeTestCase):
+	"""Chips de varias categorías: paquete real sobre ingresadas (2026-12-08)."""
+
+	def test_ask_usa_la_medida_principal_y_ofrece_chips(self):
+		frappe.set_user(USUARIO_GNP)
+		self.addCleanup(frappe.set_user, "Administrator")
+		resultado = {
+			"columnas": COLS_RESUMEN,
+			"filas": [[597, 34, 0, 43, 17, 546, 0, 0, 43, 0]],
+			"cobertura": {},
+		}
+		pack = {
+			"analisis": {"tipo": "conteo", "periodo": {}},
+			"hallazgos": [],
+			"sugerencias": [],
+			"consultas": 2,
+			"latencia_ms": 5,
+		}
+		pregunta = "piezas recolectadas,no recolectadas y pendientes en la plaza CDMX"
+		with patch.object(api, "_modo_sugerencias", return_value="Modelo libre"), \
+			patch.object(api, "_sugerencias_habilitadas", return_value=True), \
+			patch.object(api, "generate_spec") as generar, \
+			patch.object(api, "explain") as explicar, \
+			patch.object(api, "ejecutar", return_value=resultado), \
+			patch.object(api, "_analisis_completo", return_value=pack) as analizar:
+			res = api.ask(
+				pregunta,
+				periodo="personalizado", desde="2026-11-01", hasta="2026-11-30",
+			)
+		self.assertTrue(res["ok"], res)
+		generar.assert_not_called()
+		explicar.assert_not_called()
+		analizar.assert_called()
+		spec_analizado = analizar.call_args.args[0]
+		self.assertEqual(
+			[a["alias"] for a in spec_analizado["aggregations"]], ["total"]
+		)
+		self.assertEqual(spec_analizado["filters"]["id_plaza"], ["=", "CDMX"])
+		self.assertEqual(res["preguntas_sugeridas"], playbooks.preguntas_para("conteo"))
+		self.assertEqual(res["sugerencias_modo"], "Playbook")
+		self.assertNotIn("**Lo que veo**", res["respuesta"])

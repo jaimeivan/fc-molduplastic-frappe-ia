@@ -59,6 +59,7 @@ frappe.pages["asistente-ia"].on_page_load = function (wrapper) {
 			.ia-progreso { font-size: 12px; color: var(--text-muted); margin-top: 6px; }
 			.ia-tbl { width: 100%; font-size: 12px; margin-top: 6px; border-collapse: collapse; }
 			.ia-tbl th, .ia-tbl td { border: 1px solid var(--border-color); padding: 4px 8px; text-align: left; }
+			.ia-tbl tfoot .ia-total td { font-weight: 600; border-top: 2px solid var(--border-color); }
 			.ia-actions { margin-top: 6px; display: flex; gap: 8px; }
 			#ia-input-row { display: flex; gap: 8px; margin-top: 8px; }
 			.ia-conv { cursor: pointer; padding: 6px 8px; border-radius: 6px; }
@@ -584,13 +585,20 @@ frappe.pages["asistente-ia"].on_page_load = function (wrapper) {
 			const trh = $("<tr>").appendTo(thead);
 			tabla.columnas.forEach((c) => $("<th>").text(tituloColumna(c)).appendTo(trh));
 			const tb = $("<tbody>").appendTo(t);
-			// Sin fila de total: la app no la manda y el chat no la calcula
-			// (decisión del dueño 2026-11-04).
+			// Sin fila de total calculada por el chat: el servidor manda
+			// `fila_total` aparte (dueño, 2026-12-07) y aquí solo se pinta. Las
+			// gráficas leen `filas`, así que el total no las contamina.
 			const todas = tabla.filas || [];
 			todas.slice(0, 50).forEach((f) => {
 				const tr = $("<tr>").appendTo(tb);
 				f.forEach((v) => $("<td>").text(esc(v)).appendTo(tr));
 			});
+			const total = tabla.fila_total;
+			if (total && total.length) {
+				const tf = $("<tfoot>").appendTo(t);
+				const trf = $("<tr>").addClass("ia-total").appendTo(tf);
+				total.forEach((v) => $("<td>").text(esc(v)).appendTo(trf));
+			}
 			t.appendTo(div);
 			if (todas.length > 50) {
 				$("<div>").addClass("ia-cob").text(`Mostrando 50 de ${todas.length} filas.`).appendTo(div);
@@ -1196,7 +1204,11 @@ frappe.pages["asistente-ia"].on_page_load = function (wrapper) {
 				alcance_turno: m.alcance_turno !== undefined ? m.alcance_turno : null,
 			};
 			if (m.columnas) {
-				msg.tabla = { columnas: m.columnas, filas: m.filas };
+				msg.tabla = {
+					columnas: m.columnas,
+					filas: m.filas,
+					fila_total: m.fila_total || null,
+				};
 				msg.spec = m.spec;
 				msg.cobertura = m.cobertura || null;
 				msg.coberturaTxt = textoCobertura(m.cobertura);
@@ -1286,7 +1298,11 @@ frappe.pages["asistente-ia"].on_page_load = function (wrapper) {
 		frappe.call(API + ".guardar_reporte", {
 			titulo: titulo,
 			spec: m.spec,
-			snapshot: { columnas: m.tabla.columnas, filas: m.tabla.filas },
+			snapshot: {
+				columnas: m.tabla.columnas,
+				filas: m.tabla.filas,
+				fila_total: m.tabla.fila_total || null,
+			},
 			grafico: carga,
 			cobertura: m.cobertura || null,
 			universo: (m.cobertura && m.cobertura.universo) || 0,
@@ -1348,7 +1364,11 @@ frappe.pages["asistente-ia"].on_page_load = function (wrapper) {
 				contenido: `Reporte: ${d.titulo} (${d.en_vivo ? "datos en vivo" : "snapshot"})`,
 			};
 			if (d.columnas) {
-				msg.tabla = { columnas: d.columnas, filas: d.filas };
+				msg.tabla = {
+					columnas: d.columnas,
+					filas: d.filas,
+					fila_total: d.fila_total || null,
+				};
 				msg.cobertura = (d.cobertura && typeof d.cobertura === "object") ? d.cobertura : null;
 				msg.coberturaTxt = typeof d.cobertura === "string" ? d.cobertura : textoCobertura(d.cobertura);
 			}

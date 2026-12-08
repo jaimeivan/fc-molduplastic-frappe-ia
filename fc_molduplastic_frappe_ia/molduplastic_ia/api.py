@@ -2958,8 +2958,31 @@ def _completar_no_localizadas(spec, pregunta):
 	return spec
 
 
+def _parece_mezcla_medidas(pregunta):
+	"""Forma básica de la mezcla (medidas enumeradas + dimensión).
+
+	No corre la lista de exclusiones de `_pide_mezcla_medidas`: una de ellas
+	(`_pide_categorias_multiples`) pasa por `_pide_tabla_comparativa` →
+	`_pide_siniestros_pendientes`, así que llamar a la versión completa desde
+	ahí producía una recursión infinita en preguntas como "piezas por marca y
+	región". Aquí solo se mira la forma, que es lo que necesita
+	`_pide_siniestros_pendientes` para no pisar la tabla mixta.
+	"""
+	texto = _sin_acentos(pregunta or "").lower()
+	if "columna" in texto:
+		return False
+	dimension = _dimension_por_frase(pregunta) or _dimension_de_la_pregunta(pregunta)
+	if not dimension:
+		return False
+	return _medidas_en_lista(texto, _medidas_mezcla(pregunta))
+
+
 def _pide_siniestros_pendientes(pregunta):
-	if _pide_promedio(pregunta):
+	# Una mezcla de medidas ("… efectividad, …, pendiente, … siniestros") no
+	# es un listado de siniestros pendientes: si se tomara aquí, su spec (un
+	# solo `pendientes`) pisaba el de la tabla mixta. Se usa la forma básica y
+	# no `_pide_mezcla_medidas` para no caer en recursión.
+	if _pide_promedio(pregunta) or _parece_mezcla_medidas(pregunta):
 		return False
 	texto = _sin_acentos(pregunta or "")
 	return "siniestro" in texto and "pendiente" in texto
@@ -2975,6 +2998,8 @@ def _completar_siniestros_pendientes(spec, pregunta):
 	suyo.
 	"""
 	if not isinstance(spec, dict) or spec.get("out_of_scope") or spec.get("respuesta_directa"):
+		return spec
+	if _pide_mezcla_medidas(pregunta):
 		return spec
 	if not _pide_siniestros_pendientes(pregunta):
 		return spec
@@ -7123,6 +7148,10 @@ def _completar_dimension(spec, pregunta):
 		return spec
 	if spec.get("doctype") not in (None, "Pieza"):
 		# Los campos de Recoleccion/Taller son otros (region, no region_pais).
+		return spec
+	if _pide_mezcla_medidas(pregunta):
+		# La mezcla ya fijó su dimensión y sus medidas: no se cambia el
+		# group_by ni se colapsa a la del "por …".
 		return spec
 	dimension = _dimension_por_frase(pregunta)
 	if not dimension:
@@ -11983,19 +12012,38 @@ RE_MEDIDA_EN_TEXTO = (
 	r"siniestros?|total|ingresad\w*|piezas?|volumen)"
 )
 
+# Relleno tolerado entre dos medidas enumeradas: verbos de agregar y
+# artículos/preposiciones. Arregla “el total de piezas **y de** siniestros”,
+# “**y el** total” y “**y agrega el** total”, que antes rompían la adyacencia.
+_FILLER_MEDIDAS = (
+	r"(?:(?:agrega|agregar|agregale|anade|anadir|incluye|incluir|sumale)\s+)?"
+	r"(?:(?:de|del|el|la|los|las|un|una)\s+)*"
+)
+
+RE_MEDIDAS_UNIDAS = (
+	rf"\b{RE_MEDIDA_EN_TEXTO}\s+(?:y|e)\s+{_FILLER_MEDIDAS}"
+	rf"{RE_MEDIDA_EN_TEXTO}\b"
+)
+
+# “y agrega siniestros”: el verbo de agregar pide una medida aunque la primera
+# quede lejos (p. ej. “efectividad por región y agrega siniestros”).
+RE_VERBO_MEDIDA = (
+	r"\b(?:agrega|agregar|agregale|anade|anadir|incluye|incluir|sumale)\b"
+	rf"(?:\s+\w+){{0,4}}\s+{RE_MEDIDA_EN_TEXTO}\b"
+)
+
 
 def _medidas_en_lista(texto, claves):
 	"""¿Las medidas están enumeradas en la pregunta (coma o “y”/“e”)?"""
 	if len(set(claves)) < 2:
 		return False
+	if "columna" in texto:
+		# “y agrega la columna de siniestro y marca” pide columnas del
+		# resultado: la familia de columnas manda sobre la mezcla.
+		return False
 	if "," in texto or "/" in texto or ":" in texto:
 		return True
-	return bool(
-		re.search(
-			rf"\b{RE_MEDIDA_EN_TEXTO}\s+(?:y|e)\s+{RE_MEDIDA_EN_TEXTO}\b",
-			texto,
-		)
-	)
+	return bool(re.search(RE_MEDIDAS_UNIDAS, texto) or re.search(RE_VERBO_MEDIDA, texto))
 
 
 def _medidas_mezcla(pregunta):
@@ -12123,6 +12171,10 @@ def _tabla_mezcla_medidas(spec, resultado, medidas):
 	filas_raw = resultado.get("filas") or []
 	dims = [str(g).lower() for g in spec.get("group_by") or []]
 	if not dims or dims[0] not in columnas_raw or not filas_raw:
+		return None
+	if not {"total", "recolectadas", "recolectadas_inconsistentes", "no_recolectadas", "siniestros"} & set(columnas_raw):
+		# Sin ninguna de las medidas de la mezcla, pintar la tabla solo
+		# produciría ceros: mejor no mostrar una tabla que parece un dato.
 		return None
 	idx_dim = columnas_raw.index(dims[0])
 
@@ -13239,6 +13291,40 @@ def _periodo_es_largo(spec):
 	return (hasta - desde).days + 1 > _dias_maximos_analisis()
 
 
+def _spec_de_medida_principal(spec):
+	"""Copia reducida del spec para analizar las piezas ingresadas (`total`).
+
+	`mezcla_medidas` y `categorias_multiples` traen `total` + recolectadas + no
+	recolectadas + pendientes + siniestros. El análisis de efectividad no aplica
+	(más de cuatro alias) y una lectura de una sola medida sería parcial, así que
+	se mide la columna que la tabla ya muestra: las piezas ingresadas del período.
+	Se conservan los filtros de valor y el `group_by`; el período va en el WHERE
+	global con `recolectable = 1`.
+	"""
+	rango = _rango_del_spec(spec)
+	if not rango:
+		return spec
+	filtros = dict(spec.get("filters") or {})
+	for campo in ("fecha_hora_carga", "fecha_hora_recoleccion", "id_estatus", "recolectable"):
+		filtros.pop(campo, None)
+	filtros["fecha_hora_carga"] = ["between", rango[0], rango[1]]
+	filtros["recolectable"] = ["=", 1]
+	nuevo = {
+		"doctype": "Pieza",
+		"fields": [],
+		"filters": filtros,
+		"aggregations": [{"func": "count", "field": "*", "alias": "total"}],
+		"group_by": list(spec.get("group_by") or []),
+		"order_by": [],
+		"limit": 1,
+		"out_of_scope": False,
+	}
+	try:
+		return validar_spec(nuevo)
+	except SpecInvalida:
+		return spec
+
+
 def _encabezado_de(argumentos):
 	"""Título y período que arma el código: lo que queda si la lectura se quita."""
 	return "\n\n".join(
@@ -13304,7 +13390,9 @@ def _verificar_lectura(texto, info_exp, pregunta, spec, resultado, argumentos, i
 		_verificar_tiempo(presupuesto)
 		texto2, info2 = explain(
 			pregunta, spec, resultado, **argumentos, modo="Analítico", intencion=intencion,
-			deadline=presupuesto.limite, analisis=pack, correccion=faltan,
+			deadline=presupuesto.limite,
+			analisis=None if (pack or {}).get("solo_sugerencias") else pack,
+			correccion=faltan,
 		)
 		permitidas2 = _verificacion.cifras_permitidas(
 			info2.get("datos") or {}, argumentos.get("periodo_texto"), argumentos.get("titulo_texto")
@@ -13321,6 +13409,86 @@ def _verificar_lectura(texto, info_exp, pregunta, spec, resultado, argumentos, i
 	if recortado and not _verificacion.sin_respaldo(recortado, permitidas):
 		return recortado, "Recortada", quitados
 	return _encabezado_de(argumentos), "Degradada", quitados
+
+
+# Familias que llevan preguntas sugeridas: las que miden algo y se pueden
+# seguir analizando. Los listados de filas y las respuestas directas no llevan
+# chips (dueño, 2026-12-08).
+INTENCIONES_SIN_SUGERENCIAS = frozenset({
+	"listado",
+	"listado_ingreso",
+	"listado_no_recolectadas",
+	"piezas_de_taller",
+	"piezas_por_estatus",
+	"piezas_de_siniestro",
+	"top_precio_taller",
+	"piezas_caras",
+	"prioridad_pendientes",
+	"recolecciones",
+	"catalogo",
+	"valor_inexistente",
+	"sincronizacion",
+	"sensible",
+	"aclaracion",
+})
+
+# Familias multi-medida que sí calculan un paquete real: se analiza solo la
+# medida principal (`total`, las piezas ingresadas), que es la columna que la
+# tabla ya muestra y el denominador de la efectividad.
+INTENCIONES_CON_ANALISIS_REAL = frozenset({"mezcla_medidas", "categorias_multiples"})
+
+# Perfil del playbook para las familias que no tienen un análisis propio. Los
+# tipos reales del análisis (`efectividad`, `conteo`, `dinero`, `recolectadas`,
+# `no_recolectadas`) se usan tal cual; esto solo cubre el paquete ligero.
+PERFIL_DE_SUGERENCIAS = {
+	"recolectadas": "recolectadas",
+	"preferencia_region": "recolectadas",
+	"recoleccion_por_bloque": "recolectadas",
+	"no_recolectadas": "no_recolectadas",
+	"no_localizadas": "no_recolectadas",
+	"precios": "dinero",
+	"promedio": "dinero",
+	"efectividad": "efectividad",
+	"mapa_efectividad": "efectividad",
+	"ficha_taller": "efectividad",
+	"mezcla_volumen_efectividad": "efectividad",
+	"anomalias": "efectividad",
+	"comparacion": "efectividad",
+	"por_que": "efectividad",
+}
+
+
+def _perfil_de_sugerencias(intencion):
+	"""Perfil del playbook para una familia sin análisis propio."""
+	return PERFIL_DE_SUGERENCIAS.get(intencion, "conteo")
+
+
+def _lleva_sugerencias(intencion, pregunta):
+	"""Chips solo en familias analíticas: fuera listados puros y respuestas directas."""
+	if intencion in INTENCIONES_SIN_SUGERENCIAS:
+		return False
+	return not _es_listado(pregunta)
+
+
+def _pack_de_sugerencias(tipo, spec):
+	"""Paquete mínimo que habilita los chips sin calcular un análisis.
+
+	Las familias que no se analizan (resumen, ficha, comparativas, porcentajes…)
+	no pueden producir un paquete completo sin inventar una lectura parcial. Este
+	paquete solo lleva el tipo de perfil y el período: alcanza para que
+	`_sugerencias_finales` use el playbook, no hace consultas extra y
+	`_lectura_en_codigo` no escribe nada (`solo_sugerencias`).
+	"""
+	rango = _rango_del_spec(spec)
+	periodo = {"desde": rango[0], "hasta": rango[1]} if rango else {}
+	return {
+		"analisis": {"tipo": tipo or "conteo", "periodo": periodo},
+		"hallazgos": [],
+		"sugerencias": [],
+		"consultas": 0,
+		"latencia_ms": 0,
+		"solo_sugerencias": True,
+	}
 
 
 def _modo_sugerencias():
@@ -14867,30 +15035,52 @@ def ask(pregunta, conversacion=None, universo=None, periodo=None, desde=None, ha
 	if explicacion_en_codigo:
 		# 3B: también las respuestas de código llevan lectura. Se arma en
 		# servidor desde el mismo paquete de análisis; no hay llamada al modelo.
-		if (
-			modo_pedido == "Analítico"
-			and not periodo_largo
-			and not lados_contra
-			and _permite_lectura_en_codigo(spec, pregunta_det)
+		# Las familias multi-medida de la mezcla y las categorías se analizan
+		# sobre su medida principal (`total`); el resto de familias analíticas
+		# que no se leen reciben un paquete ligero solo para los chips.
+		analisis_en_codigo = (
+			modo_pedido == "Analítico" and not periodo_largo and not lados_contra
+		)
+		if analisis_en_codigo and (
+			_permite_lectura_en_codigo(spec, pregunta_det)
+			or intencion in INTENCIONES_CON_ANALISIS_REAL
 		):
 			presupuesto_codigo = _Presupuesto(
 				limite=inicio_ask + _presupuesto_analisis_seg(),
 				estimado=duracion_principal,
 			)
+			spec_analisis = (
+				_spec_de_medida_principal(spec)
+				if intencion in INTENCIONES_CON_ANALISIS_REAL
+				else spec
+			)
 			try:
 				_marcar_progreso(progreso_id, "analisis")
 				pack = _analisis_completo(
-					spec, resultado, universo_turno, user, alcance, presupuesto_codigo,
-					registro=registro_complementaria,
+					spec_analisis, resultado, universo_turno, user, alcance,
+					presupuesto_codigo, registro=registro_complementaria,
 				)
 			except (TiempoPrevisto, TiempoAgotado, LLMTiempoAgotado) as e:
-				analisis_omitido = True
 				pack = None
-				nota_analisis = (
-					NOTA_TIEMPO_PREVISTO.format(segundos=round(e.segundos))
-					if isinstance(e, TiempoPrevisto)
-					else NOTA_TIEMPO_ANALISIS
-				)
+				if intencion in INTENCIONES_CON_ANALISIS_REAL:
+					# El análisis de la mezcla y las categorías solo servía para
+					# los chips: si no cabe, no se avisa ni se omite el modo; el
+					# paquete ligero de abajo deja las preguntas.
+					nota_analisis = ""
+				else:
+					analisis_omitido = True
+					nota_analisis = (
+						NOTA_TIEMPO_PREVISTO.format(segundos=round(e.segundos))
+						if isinstance(e, TiempoPrevisto)
+						else NOTA_TIEMPO_ANALISIS
+					)
+		if (
+			analisis_en_codigo
+			and pack is None
+			and not analisis_omitido
+			and _lleva_sugerencias(intencion, pregunta_det)
+		):
+			pack = _pack_de_sugerencias(_perfil_de_sugerencias(intencion), spec)
 		info_codigo = {"modo": "Código", "intencion": intencion}
 		info_codigo.update(_metricas_analisis(pack))
 		_marcar_progreso(progreso_id, "respuesta")
@@ -14916,10 +15106,17 @@ def ask(pregunta, conversacion=None, universo=None, periodo=None, desde=None, ha
 			)
 			try:
 				_marcar_progreso(progreso_id, "analisis")
+				spec_analisis = (
+					_spec_de_medida_principal(spec)
+					if intencion in INTENCIONES_CON_ANALISIS_REAL
+					else spec
+				)
 				pack = _analisis_completo(
-					spec, resultado, universo_turno, user, alcance, presupuesto,
+					spec_analisis, resultado, universo_turno, user, alcance, presupuesto,
 					registro=registro_complementaria,
 				)
+				if pack is None and _lleva_sugerencias(intencion, pregunta_det):
+					pack = _pack_de_sugerencias(_perfil_de_sugerencias(intencion), spec)
 				# Las sugerencias configuradas (Playbook/C) viajan al prompt para
 				# que el modelo cierre con una invitación pertinente. En "Modelo
 				# libre" se pide el bloque [SUGERENCIAS] y se valida después.
@@ -14937,7 +15134,10 @@ def ask(pregunta, conversacion=None, universo=None, periodo=None, desde=None, ha
 				explicacion, info_exp = explain(
 					pregunta_det, spec, resultado, **argumentos,
 					modo="Analítico", intencion=intencion,
-					deadline=presupuesto.limite, analisis=pack,
+					deadline=presupuesto.limite,
+					# Un paquete ligero solo habilita los chips: si viajara como
+					# `analisis`, el modelo escribiría una lectura sin datos.
+					analisis=None if (pack or {}).get("solo_sugerencias") else pack,
 				)
 				if sugerencias_ok and config_sugerencias == "Modelo libre":
 					explicacion, modelo_sugerencias = _extraer_sugerencias(explicacion)
@@ -16053,7 +16253,13 @@ def ask(pregunta, conversacion=None, universo=None, periodo=None, desde=None, ha
 
 	# 3B: la lectura de las respuestas de código va después del título y el
 	# período; el chat la parte y la pinta debajo de la tabla.
-	if explicacion_en_codigo and pack and "**Lo que veo**" not in explicacion:
+	if (
+		explicacion_en_codigo
+		and pack
+		and not pack.get("solo_sugerencias")
+		and _permite_lectura_en_codigo(spec, pregunta_det)
+		and "**Lo que veo**" not in explicacion
+	):
 		lectura = _lectura_en_codigo(
 			pack, con_comparativo=not bool(veredicto_efectividad)
 		)
@@ -16123,9 +16329,28 @@ def ask(pregunta, conversacion=None, universo=None, periodo=None, desde=None, ha
 	mostrar = _tabla_para_chat(spec, resultado, porcentajes, info_exp.get("datos"))
 	if tabla_comparativa is not None:
 		mostrar = tabla_comparativa
+	# Fila de Total al pie (dueño, 2026-12-07): se calcula sobre la tabla cruda
+	# y viaja aparte de `filas` para que las gráficas no la dibujen ni el
+	# recorte de 50 la borre.
+	fila_total = _fila_total(
+		spec,
+		mostrar,
+		info_exp.get("datos"),
+		pregunta_det,
+		user,
+		alcance,
+		resultado,
+	)
 	# Los números de la tabla llevan separador de miles (dueño, 2026-11-27):
 	# 5,434 en vez de 5434. El dinero ya viene formateado con "$".
 	mostrar = _tabla_con_miles(mostrar)
+	if fila_total is not None and mostrar.get("columnas"):
+		mostrar = {
+			**mostrar,
+			"fila_total": _tabla_con_miles(
+				{"columnas": mostrar["columnas"], "filas": [fila_total]}
+			)["filas"][0],
+		}
 	_registrar_resultado_vacio(pregunta, user, intencion, spec, resultado)
 	# Período vacío: en vez de dejar solo el aviso, se ofrece el último mes con
 	# datos (dueño, 2026-12-04). Solo cuando no hay NINGUNA pieza en el período;
@@ -16233,6 +16458,7 @@ def ask(pregunta, conversacion=None, universo=None, periodo=None, desde=None, ha
 		"respuesta": explicacion,
 		"columnas": mostrar["columnas"],
 		"filas": mostrar["filas"],
+		"fila_total": mostrar.get("fila_total"),
 		"cobertura": resultado["cobertura"],
 		"render_chart": spec.get("render_chart"),
 		"spec": spec,
@@ -16623,6 +16849,374 @@ def _resultado_de_un_solo_valor(spec, resultado):
 	)
 
 
+# Columnas que son cocientes y no se suman aunque sus celdas sean números.
+ETIQUETAS_NO_ADITIVAS = {"promedio", "precio promedio", "rendimiento"}
+
+
+def _numero_de_celda(valor):
+	"""Número de una celda del chat; None si no es una medida numérica."""
+	if isinstance(valor, bool):
+		return None
+	if isinstance(valor, (int, float, Decimal)):
+		return float(valor)
+	if not isinstance(valor, str):
+		return None
+	texto = valor.strip()
+	if not texto or texto in ("—", "-", "Sin dato", "None"):
+		return None
+	if texto.endswith("%"):
+		return None
+	texto = texto.replace("$", "").replace(",", "").replace(" ", "")
+	try:
+		return float(texto)
+	except ValueError:
+		return None
+
+
+def _suma_columna(filas, indice):
+	"""Suma una columna de celdas; None si no hay ninguna celda numérica."""
+	total = 0.0
+	hay = False
+	for fila in filas:
+		if indice >= len(fila):
+			continue
+		numero = _numero_de_celda(fila[indice])
+		if numero is None:
+			continue
+		total += numero
+		hay = True
+	return total if hay else None
+
+
+def _tabla_recortada(spec, filas, datos):
+	"""True si la tabla visible no muestra todos los grupos del resultado."""
+	if len(filas) > 50:
+		return True
+	datos = datos or {}
+	total = datos.get("total_filas")
+	mostradas = datos.get("mostradas")
+	try:
+		if total and mostradas and int(mostradas) < int(total):
+			return True
+	except (TypeError, ValueError):
+		pass
+	limite = spec.get("limit")
+	try:
+		limite = int(limite) if limite else 0
+	except (TypeError, ValueError):
+		limite = 0
+	# Con el límite alcanzado pudo haber más grupos que el SQL no devolvió. Los
+	# límites de presentación pequeños (1, ficha, resumen) no son un recorte.
+	return bool(limite and 10 <= limite < 500 and len(filas) >= limite)
+
+
+def _permite_fila_total(spec, pregunta):
+	"""Series, cruces y comparaciones no llevan fila de Total (dueño, 2026-12-07)."""
+	spec = spec or {}
+	dims = [str(g).lower() for g in spec.get("group_by") or []]
+	if "mes" in dims or "semana" in dims:
+		return False
+	if _es_tabla_comparativa(spec, pregunta) or _comparacion_clasificada(pregunta):
+		return False
+	if _pide_semanas(pregunta) or _pide_semana_simple(pregunta):
+		return False
+	if _pide_anomalias(pregunta) or _pide_crecimiento_siniestros(pregunta):
+		return False
+	if _pide_crecimiento_periodos(pregunta) or _pide_crecimiento_dimension(pregunta):
+		return False
+	if _pide_recoleccion_por_bloque(pregunta):
+		return False
+	return True
+
+
+def _valores_visibles_dim(spec, resultado, tabla):
+	"""Valores crudos de la dimensión que sí se ven en la tabla (o None)."""
+	dims = spec.get("group_by") or []
+	if len(dims) != 1:
+		return None
+	dim = str(dims[0]).lower()
+	columnas = [str(c).lower() for c in (resultado.get("columnas") or [])]
+	if dim not in columnas:
+		return None
+	indice = columnas.index(dim)
+	mapa = {}
+	for fila in resultado.get("filas") or []:
+		if indice >= len(fila):
+			continue
+		crudo = fila[indice]
+		mapa.setdefault(str(crudo), []).append(crudo)
+		mapa.setdefault(_valor_legible(crudo, dim), []).append(crudo)
+	visibles = tabla.get("filas") or []
+	valores = []
+	for fila in visibles[:50]:
+		if not fila:
+			continue
+		for crudo in mapa.get(str(fila[0]), [fila[0]]):
+			if crudo not in valores:
+				valores.append(crudo)
+	return valores
+
+
+def _total_no_aditivo(spec, resultado, tabla, alias, func, recortada, user, alcance):
+	"""Total de una medida no aditiva (`count_distinct`, `avg`).
+
+	Se consulta de nuevo, nunca se suman las celdas: sumar un conteo distinto
+	por grupo cuenta dos veces al mismo siniestro. Si la tabla muestra todos
+	los grupos se consulta sin agrupar; si está recortada se acota a los
+	valores de dimensión visibles. Con dos dimensiones no hay forma de acotar
+	sin adivinar: "—".
+	"""
+	if len(spec.get("group_by") or []) != 1:
+		return None
+	agregacion = next(
+		(
+			a
+			for a in spec.get("aggregations") or []
+			if isinstance(a, dict) and str(a.get("alias") or "").lower() == alias
+		),
+		None,
+	)
+	if not agregacion:
+		return None
+	filtros = dict(spec.get("filters") or {})
+	if recortada:
+		visibles = _valores_visibles_dim(spec, resultado, tabla)
+		if not visibles or any(v in (None, "") for v in visibles):
+			return None
+		filtros[str(spec["group_by"][0])] = ["in", visibles]
+	spec_total = {
+		"doctype": spec.get("doctype") or "Pieza",
+		"fields": [],
+		"filters": filtros,
+		"aggregations": [dict(agregacion)],
+		"group_by": [],
+		"order_by": [],
+		"limit": 1,
+	}
+	try:
+		replicado = ejecutar(spec_total, user=user, alcance=alcance)
+	except Exception:
+		return None
+	columnas = [str(c).lower() for c in (replicado.get("columnas") or [])]
+	if alias not in columnas or not replicado.get("filas"):
+		return None
+	numero = _numero_de_celda(replicado["filas"][0][columnas.index(alias)])
+	if numero is None:
+		return None
+	return int(round(numero)) if func == "count_distinct" else round(numero, 2)
+
+
+def _porcentaje_total(header, headers, visibles, pct_efectividad):
+	"""Porcentaje del total: se recalcula con numerador y denominador visibles."""
+	if header == "efectividad":
+		return f"{pct_efectividad:.1f}%" if pct_efectividad is not None else "—"
+	if header == "porcentaje":
+		# Tablas verticales de porcentaje (p. ej. porcentaje sin taller por
+		# estado): el numerador es la medida que precede a "Ingresadas".
+		if "ingresadas" not in headers:
+			return "—"
+		i_den = headers.index("ingresadas")
+		if i_den <= 1:
+			return "—"
+		numerador = _suma_columna(visibles, i_den - 1)
+		denominador = _suma_columna(visibles, i_den)
+		if not numerador or not denominador:
+			return "—"
+		return f"{numerador / denominador * 100:.1f}%"
+	if not header.startswith("%"):
+		return "—"
+	base = header[1:].strip()
+	if base.startswith("de ") or base not in headers:
+		return "—"
+	i_num = headers.index(base)
+	i_den = next(
+		(
+			headers.index(nombre)
+			for nombre in ("ingresadas", "total(ingresadas)", "total")
+			if nombre in headers
+		),
+		None,
+	)
+	if i_den is None:
+		return "—"
+	numerador = _suma_columna(visibles, i_num)
+	denominador = _suma_columna(visibles, i_den)
+	if not numerador or not denominador:
+		return "—"
+	return f"{numerador / denominador * 100:.1f}%"
+
+
+def _fila_total(
+	spec, tabla, datos=None, pregunta=None, user=None, alcance=None, resultado=None
+):
+	"""Fila de Total de una tabla, calculada en el servidor (dueño, 2026-12-07).
+
+	Refleja **lo mostrado** (las primeras 50 filas): con recorte la etiqueta
+	dice "Total mostrado". Los conteos y las sumas se suman celda a celda; los
+	`count_distinct` y los promedios se vuelven a consultar; los porcentajes se
+	recalculan con su numerador y denominador (nunca se promedian) y el
+	objetivo/mapa salen del porcentaje recalculado.
+	"""
+	try:
+		if not _permite_fila_total(spec, pregunta):
+			return None
+		if not tabla or not tabla.get("columnas") or not tabla.get("filas"):
+			return None
+		columnas = list(tabla["columnas"])
+		filas = list(tabla["filas"])
+		if len(columnas) < 2 or len(filas) < 2:
+			# Una sola fila: el total sería la misma fila.
+			return None
+		visibles = filas[:50]
+		for fila in visibles:
+			if fila and _sin_acentos(str(fila[0])).strip().lower() in (
+				"total",
+				"total mostrado",
+			):
+				# La tabla ya trae su propia fila de total (p. ej. porcentaje
+				# de no asignados): no se duplica.
+				return None
+		recortada = _tabla_recortada(spec or {}, filas, datos)
+		etiqueta = "Total mostrado" if recortada else "Total"
+		headers = [_sin_acentos(str(c)).strip().lower() for c in columnas]
+		aggs = [
+			a for a in (spec or {}).get("aggregations") or [] if isinstance(a, dict)
+		]
+		agregacion_por_alias = {
+			str(a.get("alias") or "").lower(): a for a in aggs if a.get("alias")
+		}
+		alias_por_etiqueta = {
+			_sin_acentos(_titulo_columna(alias)).strip().lower(): alias.lower()
+			for alias in agregacion_por_alias
+		}
+		# Con `render_chart` la tabla va con los alias crudos ("siniestros").
+		for alias in agregacion_por_alias:
+			alias_por_etiqueta.setdefault(alias, alias)
+		dinero = {str(c).lower() for c in _columnas_de_dinero(spec or {})}
+		dim_headers = set()
+		for fila in spec.get("group_by") or []:
+			dim_headers.add(
+				_sin_acentos(
+					ETIQUETAS_DIMENSION.get(str(fila), str(fila).replace("_", " ").title())
+				)
+				.strip()
+				.lower()
+			)
+			dim_headers.add(_sin_acentos(_titulo_columna(fila)).strip().lower())
+			dim_headers.add(_sin_acentos(str(fila)).strip().lower())
+		for campo in spec.get("fields") or []:
+			dim_headers.add(_sin_acentos(_titulo_columna(campo)).strip().lower())
+			dim_headers.add(_sin_acentos(str(campo)).strip().lower())
+		for alias in dinero:
+			dim_headers.discard(_sin_acentos(_titulo_columna(alias)).strip().lower())
+			dim_headers.discard(_sin_acentos(str(alias)).strip().lower())
+		dim_headers.discard("")
+		# La ficha del taller mezcla unidades (piezas, %, marcas, puntos): no
+		# hay un valor que las sume.
+		if headers[:2] == ["concepto", "valor"]:
+			return [etiqueta] + ["—"] * (len(columnas) - 1)
+
+		i_recolectadas = next(
+			(headers.index(n) for n in ("recolectadas", "recuperadas") if n in headers),
+			None,
+		)
+		i_ingresadas = next(
+			(
+				headers.index(n)
+				for n in ("ingresadas", "total(ingresadas)", "total")
+				if n in headers
+			),
+			None,
+		)
+		pct_efectividad = None
+		if i_recolectadas is not None and i_ingresadas is not None:
+			recolectadas = _suma_columna(visibles, i_recolectadas)
+			ingresadas = _suma_columna(visibles, i_ingresadas)
+			if recolectadas is not None and ingresadas:
+				pct_efectividad = 100.0 * recolectadas / ingresadas
+
+		fila_total = [etiqueta]
+		hay_dato = False
+		for indice in range(1, len(columnas)):
+			header = headers[indice]
+			es_dimension = header in dim_headers or (
+				" / " in header
+				and all(p.strip() in dim_headers for p in header.split("/"))
+			)
+			if es_dimension:
+				fila_total.append("—")
+				continue
+			if header == "efectividad" or header.startswith("%") or "porcentaje" in header:
+				valor = _porcentaje_total(header, headers, visibles, pct_efectividad)
+				fila_total.append(valor)
+				hay_dato = hay_dato or valor != "—"
+				continue
+			if header == "objetivo":
+				fila_total.append(
+					_etiqueta_objetivo(pct_efectividad)
+					if pct_efectividad is not None
+					else "—"
+				)
+				hay_dato = hay_dato or pct_efectividad is not None
+				continue
+			if header == "mapa":
+				fila_total.append(
+					_circulo_de_efectividad(pct_efectividad)
+					if pct_efectividad is not None
+					else "—"
+				)
+				hay_dato = hay_dato or pct_efectividad is not None
+				continue
+			alias = alias_por_etiqueta.get(header)
+			func = str((agregacion_por_alias.get(alias) or {}).get("func") or "").lower()
+			if func in ("avg", "count_distinct"):
+				numero = _total_no_aditivo(
+					spec,
+					resultado or {},
+					tabla,
+					alias,
+					func,
+					recortada,
+					user,
+					alcance,
+				)
+				if numero is None:
+					fila_total.append("—")
+				elif alias in dinero:
+					fila_total.append(f"${numero:,.2f}")
+					hay_dato = True
+				else:
+					fila_total.append(numero)
+					hay_dato = True
+				continue
+			if header in ETIQUETAS_NO_ADITIVAS or "promedio" in header:
+				fila_total.append("—")
+				continue
+			total = _suma_columna(visibles, indice)
+			if total is None:
+				fila_total.append("—")
+				continue
+			hay_dato = True
+			es_dinero = alias in dinero or any(
+				isinstance(fila[indice], str)
+				and fila[indice].strip().startswith("$")
+				for fila in visibles
+				if indice < len(fila)
+			)
+			if es_dinero:
+				fila_total.append(f"${total:,.2f}")
+			elif abs(total - round(total)) < 1e-6:
+				fila_total.append(int(round(total)))
+			else:
+				fila_total.append(round(total, 2))
+		return fila_total if hay_dato else None
+	except Exception:
+		frappe.log_error(
+			frappe.get_traceback(), "Molduplastic IA: fila de total"
+		)
+		return None
+
+
 def _tabla_para_chat(spec, resultado, porcentajes, datos=None):
 	"""Tabla que se pinta en el chat (no se toca ninguna fila)."""
 	return _tabla_para_chat_base(spec, resultado, porcentajes, datos)
@@ -16734,7 +17328,16 @@ def _guardar_mensajes(
 			"origen_pregunta": "",
 			"spec_json": json.dumps(spec, ensure_ascii=False) if spec else "",
 			"datos_json": json.dumps(
-				{"columnas": resultado["columnas"], "filas": resultado["filas"]},
+				{
+					"columnas": resultado["columnas"],
+					"filas": resultado["filas"],
+					# El total viaja aparte: las gráficas leen solo `filas`.
+					**(
+						{"fila_total": resultado["fila_total"]}
+						if resultado.get("fila_total")
+						else {}
+					),
+				},
 				ensure_ascii=False,
 				default=str,
 			)
@@ -17236,6 +17839,16 @@ def replicar_calificacion(nombre):
 		return {"ok": False, "mensaje": str(e)}
 	porcentajes = _porcentajes(spec, resultado) if _es_spec_efectividad(spec) else None
 	mostrar = _tabla_para_chat(spec, resultado, porcentajes) or {}
+	pregunta_rep = _pregunta_det(cal.pregunta or "")
+	fila_total = _fila_total(
+		spec,
+		mostrar,
+		None,
+		pregunta_rep,
+		conv.usuario,
+		fila.alcance_id or None,
+		resultado,
+	)
 	mostrar = _tabla_con_miles(mostrar) or {}
 	columnas = mostrar.get("columnas")
 	filas = mostrar.get("filas")
@@ -17243,6 +17856,12 @@ def replicar_calificacion(nombre):
 		columnas = [_titulo_columna(c) for c in (resultado.get("columnas") or [])]
 		filas = _formatear_dinero(spec, resultado, resultado.get("filas") or [])
 		filas = _tabla_con_miles({"columnas": columnas, "filas": filas})["filas"]
+	if fila_total is not None and columnas:
+		fila_total = _tabla_con_miles(
+			{"columnas": columnas, "filas": [fila_total]}
+		)["filas"][0]
+	else:
+		fila_total = None
 	filas = json.loads(json.dumps(filas or [], ensure_ascii=False, default=str))
 	# La respuesta que se mostró en el chat (snapshot) sirve para comparar: la
 	# consulta devuelve las filas completas, no el top ni los filtros que aplicó
@@ -17259,6 +17878,7 @@ def replicar_calificacion(nombre):
 		"original": original,
 		"columnas": columnas or [],
 		"filas": filas[:50],
+		"fila_total": fila_total,
 		"total_filas": len(filas),
 	}
 
@@ -17468,9 +18088,35 @@ def reabrir_reporte(nombre, reejecutar=0):
 		datos.update(
 			{"columnas": resultado["columnas"], "filas": resultado["filas"], "cobertura": resultado["cobertura"], "en_vivo": True}
 		)
+		# El total se calcula sobre la tabla de presentación (el reporte en vivo
+		# devuelve las columnas crudas, que el chat rotula al pintar).
+		try:
+			porcentajes = (
+				_porcentajes(spec, resultado) if _es_spec_efectividad(spec) else None
+			)
+			presentacion = _tabla_para_chat(spec, resultado, porcentajes) or {}
+			total = _fila_total(
+				spec, presentacion, None, "", frappe.session.user, doc.alcance or None, resultado
+			)
+			datos["fila_total"] = (
+				_tabla_con_miles(
+					{"columnas": presentacion.get("columnas"), "filas": [total]}
+				)["filas"][0]
+				if total and presentacion.get("columnas")
+				else None
+			)
+		except Exception:
+			datos["fila_total"] = None
 	else:
 		snap = _json_seguro(doc.snapshot_json, {})
-		datos.update({"columnas": snap.get("columnas", []), "filas": snap.get("filas", []), "en_vivo": False})
+		datos.update(
+			{
+				"columnas": snap.get("columnas", []),
+				"filas": snap.get("filas", []),
+				"fila_total": snap.get("fila_total"),
+				"en_vivo": False,
+			}
+		)
 	# El spec y la gráfica viajan de vuelta para que el chat pueda volver a
 	# graficar o guardar el reporte sin perder lo que ya tenía.
 	datos["spec"] = spec

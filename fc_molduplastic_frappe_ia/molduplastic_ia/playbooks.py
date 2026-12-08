@@ -2,8 +2,8 @@
 
 Las preguntas sugeridas salen de aquí, nunca del modelo: cada una se envía como una
 pregunta normal a `ask()` (pasa por los mismos controles). Agregar un tipo de
-análisis = una entrada en PLAYBOOKS y su caso en tests/test_playbooks.py, que
-verifica que cada pregunta caiga en una intención soportada.
+análisis = una entrada en PLAYBOOKS y su caso en tests/test_fase3.py, que verifica
+que cada pregunta caiga en una intención soportada.
 """
 
 MAX_SUGERIDAS = 3
@@ -22,9 +22,42 @@ PLAYBOOKS = {
 			"¿Qué estados tienen mucho volumen pero baja efectividad?",
 		),
 	},
-	# Los conteos por dimensión todavía no tienen preguntas de seguimiento: sus
-	# preguntas no caen en una intención propia (ver intencion.py).
-	"conteo": {"titulo": "Conteo por dimensión", "preguntas": ()},
+	# Perfiles de respaldo para las familias que no tienen un análisis de
+	# efectividad (dueño, 2026-12-08). Se usan cuando el modelo no propone
+	# preguntas (respuestas armadas por código) y como relleno en "Hallazgos +
+	# catálogo". Todas las preguntas las contesta el motor.
+	"conteo": {
+		"titulo": "Conteo por dimensión",
+		"preguntas": (
+			"¿Cuál es el volumen por marca en este período?",
+			"¿Cuál es el volumen por región en este período?",
+			"¿Cuáles son las piezas más caras del período?",
+		),
+	},
+	"dinero": {
+		"titulo": "Precios",
+		"preguntas": (
+			"¿Cuál es el precio promedio por marca en este período?",
+			"¿Cuáles son los precios por marca en este período?",
+			"¿Cuáles son las piezas más caras del período?",
+		),
+	},
+	"recolectadas": {
+		"titulo": "Piezas recolectadas",
+		"preguntas": (
+			"¿Qué talleres tienen más piezas recolectadas en este período?",
+			"¿Cuántas piezas se recolectaron por región en este período?",
+			"¿Cuál es la efectividad por taller en este período?",
+		),
+	},
+	"no_recolectadas": {
+		"titulo": "Piezas no recolectadas",
+		"preguntas": (
+			"¿Qué talleres concentran las piezas no recolectadas en este período?",
+			"¿Cuáles son los motivos de no entrega más frecuentes?",
+			"¿Cuántas piezas no recolectadas hay por región en este período?",
+		),
+	},
 }
 
 

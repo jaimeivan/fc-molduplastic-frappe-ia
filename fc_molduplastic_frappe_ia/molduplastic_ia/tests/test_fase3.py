@@ -316,15 +316,20 @@ class TestPlaybooks(FrappeTestCase):
 				with self.subTest(pregunta=pregunta):
 					intencion = api.intencion_de_pregunta(pregunta)
 					self.assertNotEqual(intencion, "general")
-					self.assertIn("efectividad", intencion)
+					self.assertNotIn(
+						intencion, ("sensible", "catalogo", "valor_inexistente")
+					)
 
 	def test_maximo_tres_preguntas(self):
 		for tipo in playbooks.PLAYBOOKS:
 			self.assertLessEqual(len(playbooks.preguntas_para(tipo)), playbooks.MAX_SUGERIDAS)
 
+	def test_los_perfiles_de_respaldo_tienen_preguntas(self):
+		for tipo in ("conteo", "dinero", "recolectadas", "no_recolectadas"):
+			self.assertTrue(playbooks.preguntas_para(tipo), tipo)
+
 	def test_tipo_sin_playbook_no_sugiere_nada(self):
 		self.assertEqual(playbooks.preguntas_para("inventado"), [])
-		self.assertEqual(playbooks.preguntas_para("conteo"), [])
 
 
 PACK_HALLAZGOS = {
@@ -407,6 +412,45 @@ class TestModosDeSugerencias(ConfigFase3):
 			res = api.ask("¿cuántas piezas hay?")
 		self.assertEqual(res["sugerencias_modo"], "Playbook")
 		self.assertEqual(res["preguntas_sugeridas"], playbooks.preguntas_para("efectividad"))
+
+	def test_el_paquete_ligero_habilita_el_playbook_sin_lectura(self):
+		self.configurar(modo_sugerencias="Modelo libre")
+		pack = api._pack_de_sugerencias(
+			"conteo",
+			{
+				"filters": {
+					"fecha_hora_carga": [
+						"between", "2026-09-01 00:00:00", "2026-09-30 23:59:59",
+					]
+				}
+			},
+		)
+		self.assertTrue(pack["solo_sugerencias"])
+		self.assertEqual(pack["consultas"], 0)
+		preguntas, origen = api._sugerencias_finales(pack, "Analítico", False)
+		self.assertEqual(origen, "Playbook")
+		self.assertEqual(preguntas, playbooks.preguntas_para("conteo"))
+		self.assertEqual(api._lectura_en_codigo(pack), "")
+
+	def test_los_listados_puros_no_llevan_chips(self):
+		self.assertFalse(
+			api._lleva_sugerencias(
+				"lista_explicita", "lista los talleres de la marca Nissan"
+			)
+		)
+		self.assertFalse(api._lleva_sugerencias("listado", "dame las plazas por región"))
+		self.assertFalse(
+			api._lleva_sugerencias("piezas_de_taller", "lista las piezas del taller CELLINI")
+		)
+		self.assertTrue(
+			api._lleva_sugerencias("general", "piezas por taller en septiembre")
+		)
+		self.assertTrue(
+			api._lleva_sugerencias(
+				"categorias_multiples",
+				"piezas recolectadas, no recolectadas y pendientes",
+			)
+		)
 
 	def test_validador(self):
 		validas = api._sugerencias_validas([

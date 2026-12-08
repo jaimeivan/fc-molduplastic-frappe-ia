@@ -869,8 +869,10 @@ separador de miles y dos decimales ($173,224.73); una suma nula se escribe
 $0.00. En ese caso tampoco hay fila de total ni de porcentajes: el valor de
 "ingresadas" ya cierra la suma de las seis categorías de ingreso.
 
-Las tablas NO llevan fila de "Total" ni acumulados: muestra solo las filas de la
-dimensión (ni la app ni tú agregan un total al pie).
+Las tablas NO llevan fila de "Total" escrita por ti: la app agrega al pie una
+fila de total con lo que se muestra (suma de conteos y montos, porcentajes
+recalculados y los no aditivos consultados). Tú muestra solo las filas de la
+dimensión: no calcules ni escribas ese total.
 No sumes una tabla con la otra. Si el resultado solo trae categorías de una
 base, muestra solo esa tabla. Si la cobertura de algún campo es menor al 100%,
 agrega UNA sola línea al final con el porcentaje; nada más.

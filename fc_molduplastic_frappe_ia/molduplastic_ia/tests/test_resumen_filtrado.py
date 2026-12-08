@@ -6,7 +6,7 @@ from unittest.mock import patch
 import frappe
 from frappe.tests.utils import FrappeTestCase
 
-from fc_molduplastic_frappe_ia.molduplastic_ia import api
+from fc_molduplastic_frappe_ia.molduplastic_ia import api, playbooks
 
 USUARIO_GNP = "pruebas.gnp@molduplastic.test"
 INFO = {
@@ -137,6 +137,21 @@ class TestResumenEnAsk(FrappeTestCase):
 		)
 		spec_ejecutado = ejecutar.call_args.args[0]
 		self.assertEqual(spec_ejecutado["filters"].get("id_plaza"), ["=", "CDMX"])
+
+	def test_el_resumen_corto_trae_chips_del_perfil_conteo(self):
+		with patch.object(api, "_modo_sugerencias", return_value="Modelo libre"), \
+			patch.object(api, "_sugerencias_habilitadas", return_value=True), \
+			patch.object(api, "_analisis_completo") as analizar, \
+			patch.object(api, "ejecutar", return_value=self._fila()):
+			res = api.ask(
+				"resumen de la plaza CDMX", periodo="personalizado",
+				desde="2026-09-01", hasta="2026-09-30",
+			)
+		self.assertTrue(res["ok"], res)
+		analizar.assert_not_called()
+		self.assertEqual(res["preguntas_sugeridas"], playbooks.preguntas_para("conteo"))
+		self.assertEqual(res["sugerencias_modo"], "Playbook")
+		self.assertNotIn("**Lo que veo**", res["respuesta"])
 
 	def test_sin_datos_avisa_y_no_pinta_ceros(self):
 		with patch.object(api, "ejecutar", return_value=self._fila(0, 0, 0, 0, 0, 0, 0)), \

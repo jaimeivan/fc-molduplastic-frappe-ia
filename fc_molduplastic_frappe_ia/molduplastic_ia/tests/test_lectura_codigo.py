@@ -212,3 +212,23 @@ class TestLecturaEnRespuestasDeCodigo(ConfigAnalisis):
 		self.assertTrue(res["ok"], res)
 		self.assertNotIn("**Lo que veo**", res["respuesta"])
 		explain.assert_not_called()
+
+
+class TestPaqueteLigeroDeSugerencias(FrappeTestCase):
+	"""El paquete ligero solo habilita chips: nunca escribe lectura (2026-12-08)."""
+
+	def test_el_paquete_ligero_no_escribe_lectura(self):
+		pack = api._pack_de_sugerencias("conteo", {"filters": {}})
+		self.assertTrue(pack["solo_sugerencias"])
+		self.assertEqual(pack["consultas"], 0)
+		self.assertEqual(api._lectura_en_codigo(pack), "")
+
+	def test_la_mezcla_no_permite_lectura(self):
+		spec = {"doctype": "Pieza", "fields": [], "aggregations": [], "filters": {}}
+		self.assertFalse(
+			api._permite_lectura_en_codigo(
+				spec,
+				"muestrame informacion por estado,efectividad,recolectadas,"
+				"no recolectadas,siniestros,total",
+			)
+		)
