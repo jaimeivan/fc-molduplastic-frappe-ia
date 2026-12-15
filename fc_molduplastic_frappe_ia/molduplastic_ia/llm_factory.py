@@ -18,6 +18,7 @@ import unicodedata
 import frappe
 import requests
 
+from fc_molduplastic_frappe_ia.molduplastic_ia import interpretacion as _interpretacion
 from fc_molduplastic_frappe_ia.molduplastic_ia.hallazgos import es_pendiente
 from fc_molduplastic_frappe_ia.molduplastic_ia.regiones import resumen_regiones
 from fc_molduplastic_frappe_ia.molduplastic_ia.whitelist import get_contexto_destilado
@@ -659,6 +660,57 @@ Esquema disponible:
 {esquema}
 """
 
+# Bloque que se agrega al prompt SOLO en el modo experimental de interpretación
+# (2026-12-15). No viaja en la generación normal: allí el prompt y la respuesta
+# quedan exactamente como antes.
+SYSTEM_SPEC_INTERPRETE = """
+
+INTERPRETACIÓN ESTRUCTURADA (obligatoria en esta respuesta; no cambia la
+gramática de la Query Spec). Además de las claves de la Query Spec, el MISMO
+objeto JSON lleva una clave "interpretacion" con lo que entendiste de la
+pregunta. No es SQL ni una consulta: es la lectura del significado.
+
+{
+  "interpretacion": {
+    "alcance": "consulta",
+    "pregunta_interpretada": "la misma pregunta, en español claro y canónico, sin cifras nuevas",
+    "intencion": "conteo | conteo_agrupado | ranking | efectividad | listado | comparacion | resumen | catalogo | otra",
+    "medida": "piezas | ingresadas | recolectadas | no_recolectadas | pendientes | no_localizadas | siniestros | efectividad | precio_total | precio_promedio | otra",
+    "dimensiones": ["taller | plaza | region | estado | marca | submarca | modelo | parte | tipo_carga | estatus | pais | siniestro"],
+    "filtros": [{"concepto": "marca | submarca | modelo | taller | plaza | region | estado | parte | tipo_carga | estatus | pais | siniestro", "valor": "el valor tal como lo escribió la persona"}],
+    "periodo": {"tipo": "seleccion | mes_actual | mes_pasado | anio_actual | anio | mes | rango | semana | trimestre | cuatrimestre | historico | desconocido", "texto": "lo que dijo la pregunta, si lo dijo"},
+    "agrupacion": ["la dimensión por la que se agrupa, si la hay"],
+    "comparacion": null
+  }
+}
+
+Reglas de la interpretación:
+
+- "pregunta_interpretada" dice lo mismo que la persona, pero sin abreviaturas,
+  errores de dedo ni puntuación rara. No agregues cifras, filtros ni períodos
+  que la persona no haya dicho.
+- "medida" es lo que se cuenta o mide; "dimensiones" y "agrupacion" son las
+  dimensiones del negocio; "filtros" solo los valores mencionados. Un período
+  ("septiembre", "2026", "el mes pasado", "esta semana") va en "periodo", no en
+  "filtros".
+- Si la pregunta es un seguimiento ("y por taller?", "esos mismos", "los dos
+  datos que solicité"), apóyate en el bloque "Contexto de esta conversación"
+  para completar la interpretación, pero la Query Spec se ejecuta de nuevo y
+  ninguna cifra del contexto se reutiliza.
+- "abreviaturas": interpreta las de uso común en este negocio (por ejemplo
+  "cdr" = taller, "plaza" = id_plaza, "submarca" = tipo, "tipo CDR" =
+  tipo_carga, "piezas" = piezas). Si una abreviatura no es inequívoca, pide
+  aclaración en vez de adivinar.
+- Si la pregunta admite DOS lecturas razonables (por ejemplo una palabra que es
+  marca y taller, o "entrega" que puede ser efectividad o piezas entregadas),
+  NO devuelvas Query Spec: devuelve SOLO
+  {"aclaracion": {"pregunta": "¿A qué te refieres?", "opciones": ["opción 1", "opción 2"]}}
+  con 2 a 4 opciones que conserven la pregunta original y resuelvan la
+  ambigüedad.
+- Si la pregunta NO trata de piezas, recolecciones o talleres, responde
+  exactamente {"out_of_scope": true}.
+"""
+
 SYSTEM_EXPLAIN = """Explicas resultados de consultas sobre piezas, recolecciones y
 talleres de una aseguradora. Responde en español, de forma conversacional y
 breve, como le hablarías a un compañero de trabajo: tutea y usa frases
@@ -1124,12 +1176,15 @@ def _bloque_contexto(historial):
 	return "\n".join(lineas)
 
 
-def generate_spec(pregunta, historial=None, ruta=None, intencion=None):
+def generate_spec(pregunta, historial=None, ruta=None, intencion=None, interpretar=False):
 	"""Devuelve (spec_dict, info_log). spec_dict puede ser {"out_of_scope": True}.
 
 	`ruta` = "Profundo" fuerza ese rol primero (con el otro de respaldo). La usa
 	`api` para las preguntas generales que no cubre ninguna familia determinista.
 	`intencion` agrega las definiciones del glosario Validado al prompt.
+	`interpretar` (experimental, 2026-12-15) agrega al prompt la petición de la
+	interpretación estructurada y devuelve `info["interpretacion"]`. No cambia
+	la generación normal: sin la bandera el prompt es el de siempre.
 	"""
 	s = frappe.get_cached_doc("Molduplastic IA Settings")
 	prompt_sistema = SYSTEM_SPEC.format(
@@ -1140,6 +1195,8 @@ def generate_spec(pregunta, historial=None, ruta=None, intencion=None):
 		objetivo_efectividad=objetivo_efectividad(),
 		vocabulario=bloque_para_prompt(),
 	)
+	if interpretar:
+		prompt_sistema += SYSTEM_SPEC_INTERPRETE
 	mensajes = [{"role": "system", "content": prompt_sistema}]
 	glosario = _bloque_glosario_spec(intencion)
 	if glosario:
@@ -1153,7 +1210,7 @@ def generate_spec(pregunta, historial=None, ruta=None, intencion=None):
 	)
 	prompt_completo += "\n\nUSUARIO: " + pregunta
 
-	resultado = {}
+	resultado = {"interpretacion": None, "aclaracion": None}
 
 	def _llamar(adapter):
 		texto, uso, latencia, costo = adapter.chat(mensajes, json_mode=True)
@@ -1165,8 +1222,20 @@ def generate_spec(pregunta, historial=None, ruta=None, intencion=None):
 			)
 		if not isinstance(spec, dict):
 			raise LLMProviderError(f"{adapter.nombre} devolvió un spec que no es un objeto.")
+		# La interpretación y la aclaración viajan en el mismo objeto JSON pero
+		# no son parte de la gramática del Query Spec: se retiran antes de
+		# validar. En el flujo normal (sin `interpretar`) se descartan igual,
+		# para que un modelo que las agregue no rompa la consulta.
+		interp = spec.pop("interpretacion", None)
+		aclaracion = spec.pop("aclaracion", None)
 		resultado["spec"] = spec
 		resultado["texto"] = texto
+		resultado["interpretacion"] = (
+			_interpretacion.normalizar(interp) if interpretar else None
+		)
+		resultado["aclaracion"] = (
+			_interpretacion.aclaracion(aclaracion) if interpretar else None
+		)
 		return texto, uso, latencia, costo
 
 	if ruta is None and (
@@ -1178,6 +1247,10 @@ def generate_spec(pregunta, historial=None, ruta=None, intencion=None):
 	texto, info = _con_fallback(_cadena(pregunta, ruta=ruta), _llamar)
 	info["prompt"] = prompt_completo
 	info["respuesta"] = texto
+	# Metadatos del modo experimental. En el flujo normal quedan vacíos y no
+	# cambian nada de lo que ya se guarda/registra.
+	info["interpretacion"] = resultado.get("interpretacion")
+	info["aclaracion"] = resultado.get("aclaracion")
 	return resultado["spec"], info
 
 

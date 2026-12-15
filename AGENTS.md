@@ -1290,3 +1290,98 @@ El dueño pidió listar las **Recolecciones del período** con `Estatus`, `Fecha
 - **Período y sin resultados (dueño, 2026-12-03)**: manda el período de la pregunta o el **selector de la interfaz**; **no se amplía solo al año** (el dueño preguntó "recolecciones de TRISTAN AUTOMOTRIZ" con un período elegido y la app respondió todo el año; se quitó ese fallback). Si no hay filas y se nombró un taller, `_ultima_recoleccion_de_taller` busca su recolección más reciente **en cualquier fecha** y la respuesta dice "La recolección más reciente de ese taller es del 15 de octubre de 2026 (Finalizada)."; si el taller no tiene ninguna, "Ese taller no tiene recolecciones registradas." Así el período visible en el chat es siempre el consultado.
 - **Verificado**: TRISTAN AUTOMOTRIZ (Afirme) en noviembre 2026 aparece con su recolección abierta `n7vlb119ub` (iniciada el **28 de marzo**, estatus Iniciada, sin completar) y **49 piezas recolectadas en noviembre / 0 no recolectadas / 0 pendientes / 49 total**; antes el listado por `fecha_inicio` decía 0 porque la recolección no nació en noviembre. En GNP noviembre también entran recolecciones abiertas de meses anteriores con piezas del período (p. ej. 2026-10-29 con 2 piezas, 2026-09-21 con 2, 2026-05-11 con 1) y las filas de KATER del 12 de noviembre cuentan solo sus piezas cargadas en noviembre (235), no las 283 históricas de la recolección. Todas las filas cumplen `Recolectadas + No recolectadas + Pendientes = Total`. Diciembre 2026 (sin datos) → "No hay recolecciones en el período."
 - Tests: `test_api.TestRecoleccionesDelPeriodo` (detección —incluido "por taller KATER"—, conteo de recolecciones, familias que no debe tocar, token, `ask` con tabla/sin filas, pendientes que suman el total, período del selector respetado y taller sin recolecciones con su última fecha), `test_validate_spec.TestRespuestaDirecta` (token) y el caso de intención en `test_intencion.py`.
+
+## Interpretación estructurada con el agente (experimental, 2026-12-15)
+
+El dueño pidió probar una interpretación **deliberadamente experimental** de la
+pregunta: un solo turno del agente devuelve, junto con la Query Spec, lo que
+entendió (intención, medida, dimensiones, filtros y valores, período,
+agrupación y comparación). En este modo **se omiten las rutas deterministas de
+negocio** (incluidas las que arman su spec en código) para observar cómo se
+comporta el agente incluso en las preguntas básicas. Es reversible: sin la
+bandera el flujo actual no cambia.
+
+- **Activación**: `api.ask(..., interpretacion_agente=1)`, **solo**
+  administrador (`get_user_aseguradoras(user) is None`, comprobado en
+  `api._interpretacion_agente_habilitada`). Un usuario de tenant nunca lo
+  activa aunque mande la bandera. No hay campo nuevo en el Settings ni cambio
+  de esquema: no hace falta `migrate` para probarlo y retirarlo es dejar de
+  mandar la bandera (o quitar la rama).
+- **Una sola llamada al modelo**: `llm_factory.generate_spec(..., interpretar=True)`
+  agrega `SYSTEM_SPEC_INTERPRETE` al prompt existente; no se duplica el turno
+  ni se hace una segunda llamada de interpretación. Sin la bandera el prompt es
+  exactamente el de antes.
+- **Trazabilidad**: la pregunta original sigue siendo la del mensaje del
+  usuario. La interpretación (con `pregunta_interpretada`) se guarda en
+  `IA Mensaje.datos_json` junto a la tabla, y el `ask` devuelve
+  `pregunta_interpretada`, `interpretacion`, `consulta_id`, `intencion`,
+  `modo_respuesta` y `tiempos`. El JSON completo del agente queda en
+  `IA API Log.respuesta` y el spec final en `spec_json`/`IA API Log.consulta_spec`.
+- **Traducción al Query Spec**: `api._preparar_spec_interpretado` usa la
+  interpretación para decidir medida y agrupación, y conserva las definiciones
+  del negocio: efectividad (`_completar_efectividad`), recolectadas
+  (`_completar_recolectadas`) y no recolectadas (`_completar_no_recuperadas`)
+  se reemplazan por sus agregaciones canónicas; ingresadas/piezas, siniestros,
+  pendientes, no localizadas y precios se arman con sus conteos/sumas
+  canónicos; el período del selector se aplica con `_aplicar_periodo`; la
+  agrupación solo se agrega si el modelo no la trajo; `order_by` inválido se
+  descarta. El spec resultante sigue pasando por `validar_spec` y `ejecutar`.
+- **Guardas que no se omiten**: datos sensibles, catálogo/valor inexistente,
+  `_aclaracion_necesaria`, validación de la whitelist, tenant/aseguradora,
+  universo BI, parámetros SQL y permisos. El agente no construye SQL ni decide
+  el alcance.
+- **Aclaración del agente**: si el modelo devuelve `aclaracion` (2 a 4
+  opciones), `interpretacion.py` la valida y `ask` responde el texto con chips
+  `sugerencias_modo="Aclaración"` **sin consultar la base**. Las opciones se
+  reenvían como preguntas normales y vuelven a pasar por todo el flujo, así que
+  no pueden saltarse la validación ni el alcance.
+- **Fallback/errores**: se conserva la cadena de proveedores y el reintento
+  actual; un JSON inválido o vacío cuenta como fallo de ese proveedor. Si la
+  interpretación es inválida o falta, el spec validado se ejecuta pero la
+  bitácora lo marca (no se inventa una interpretación); si el proveedor no
+  está disponible, se devuelve el error actual y no se ejecuta una consulta
+  parcial. Una puntuación de confianza del modelo no autoriza nada.
+- **Evaluación real (sin mocks)**: `molduplastic_ia/evaluacion_interpretacion.py`
+  corre máximo **20** preguntas (15 del dueño + 5 de abreviaturas/erratas,
+  seguimiento y valor de catálogo) en una sola conversación y escribe
+  `evaluacion/interpretacion_agente/resultados.csv` y `resultados.md` con
+  pregunta original/interpretada, interpretación, spec, respuesta, aclaración,
+  sugerencias, verificación, hallazgos, tokens, proveedor/modelo, fallback y
+  tiempos (spec, explicación, construcción, BD, análisis, total). Uso:
+  `IA_EVAL_UNIVERSO=Afirme bench --site <site> execute
+  fc_molduplastic_frappe_ia.molduplastic_ia.evaluacion_interpretacion.ejecutar`.
+  Consume tokens reales y escribe conversación/logs; no se corre en la suite.
+- **Pruebas de flujo (con mocks)**: `tests/test_interpretacion_agente.py` (21)
+  comprueba validación de la interpretación, que se retire del spec, el prompt
+  sin la bandera, la traducción canónica, la agrupación, la aclaración, el
+  almacenamiento de ambas preguntas, que un tenant no active el experimento,
+  que no se llame `_spec_sin_modelo` en el modo experimental, el
+  `render_chart` inválido, el valor de catálogo inventado, el mapeo de filtros
+  (estado, tipo CDR, plaza, estatus) y la resolución de “Pago de daños” a 203.
+  Estos mocks demuestran el flujo, **no** la calidad lingüística del modelo:
+  eso lo mide la evaluación real de 20 preguntas.
+- **Resultados de la corrida real (Afirme, 2026-12-14/15; 20 preguntas, sin
+  mocks)**: **19 respuestas ok, 3 aclaraciones y 1 fallo duro**; 388.168 tokens;
+  949 s de tiempo total de los turnos (promedio 63,3 s, máximo 143,9 s); 4
+  fallbacks; 10 lecturas verificadas `Aprobada`. El fallo duro fue la pregunta
+  2 (“desgloce por estado”: `render_chart.y` apuntaba a un alias eliminado),
+  corregido y cubierto por prueba; las preguntas 4 y 5 se ejecutaron antes del
+  guarda de catálogo (el agente inventó “Guadalajara Remoto”/“Guadalajara”
+  como plaza y devolvió 0), también corregido. Las preguntas 6 y 7 acertaron
+  al interpretar “Ciudad de México” como región; la 8 heredó el contexto (“y
+  por taller?”); la 9 eligió submarcas; la 11 resolvió “Pago de daños” a 203;
+  la 12 contó 205 motores en 2026; la 14 respondió la dirección del taller; la
+  17 (erratas y “sep”) devolvió **5.434**, igual a la 1; la 19 avisó que la
+  plaza ZZZ no existe; la 20 cruzó Marca × Estado. Las aclaraciones
+  (preguntas 3, 10 y 18)
+  no consultaron la base. Bitácora completa:
+  `evaluacion/interpretacion_agente/resultados.csv` y `resultados.md`.
+- **Decisión**: si la evaluación no es satisfactoria, no se adopta. El
+  experimento no cambia cifras ni comportamiento por defecto. La corrida
+  completa de la app (`run-tests --app`) excedió 30 minutos y se canceló; se
+  ejecutaron por módulo/clase 300 pruebas relevantes, todas OK:
+  `test_interpretacion_agente` (21), `test_ruta` (9), `test_validate_spec`
+  (85), `test_vocabulario` (22), `test_vocabulario_aprendido` (13),
+  `test_llm` (114), `test_api.TestAsk` (13),
+  `test_api.TestHistorialParaLLM` (7), `test_api.TestEndpointsWhitelisted`
+  (4) y `test_aclaracion` (12).

@@ -45,6 +45,7 @@ from fc_molduplastic_frappe_ia.molduplastic_ia.campos import normalizar_ingreso
 from fc_molduplastic_frappe_ia.molduplastic_ia import playbooks as _playbooks
 from fc_molduplastic_frappe_ia.molduplastic_ia import verificacion as _verificacion
 from fc_molduplastic_frappe_ia.molduplastic_ia import vocabulario as _vocabulario
+from fc_molduplastic_frappe_ia.molduplastic_ia import interpretacion as _interpretacion
 from fc_molduplastic_frappe_ia.molduplastic_ia import sincronizacion
 from fc_molduplastic_frappe_ia.molduplastic_ia.intencion import clasificar
 from fc_molduplastic_frappe_ia.molduplastic_ia.query_executor import ejecutar
@@ -13729,12 +13730,344 @@ def _explicacion_en_codigo(spec, pregunta):
 	)
 
 
-def _preparar_spec(spec, pregunta_det, periodo, pregunta, desde, hasta):
+DIMENSION_A_CAMPO = {
+	"taller": "taller_asignado",
+	"plaza": "id_plaza",
+	"region": "region_pais",
+	"estado": "estadolocalidad",
+	"marca": "marca",
+	"submarca": "tipo",
+	"modelo": "modelo",
+	"parte": "parte_pieza",
+	"tipo_carga": "tipo_carga",
+	"estatus": "id_estatus",
+	"pais": "pais_origen",
+	"siniestro": "siniestro",
+	"mes": "mes",
+	"semana": "semana",
+	"anio": "modelo",
+}
+
+
+def _interpretacion_agente_habilitada(user, flag):
+	"""Modo experimental (2026-12-15): solo un administrador y con bandera.
+
+	No es una configuración del site ni un campo del DocType: la bandera viaja
+	en la llamada y el servidor la ignora para cualquier usuario con aseguradora
+	asignada. Al no tocar esquema ni site, el experimento se revierte dejando de
+	mandar la bandera (o quitando esta rama).
+	"""
+	if flag not in (1, "1", True, "true", "True"):
+		return False
+	try:
+		return get_user_aseguradoras(user) is None
+	except Exception:
+		return False
+
+
+CONCEPTOS_VALOR_CATALOGO = {
+	"plaza", "taller", "marca", "submarca", "estado", "region",
+	"parte", "tipo_carga", "pais", "modelo",
+}
+
+
+FILTRO_A_CAMPO = {
+	"marca": "marca",
+	"taller": "taller_asignado",
+	"plaza": "id_plaza",
+	"estado": "estadolocalidad",
+	"region": "region_pais",
+	"submarca": "tipo",
+	"parte": "parte_pieza",
+	"tipo_carga": "tipo_carga",
+	"pais": "pais_origen",
+	"modelo": "modelo",
+	"estatus": "id_estatus",
+	"siniestro": "siniestro",
+}
+
+
+def _canonico_de_catalogo(campo, valor):
+	"""Valor del catálogo que corresponde a la mención (misma caja/alias)."""
+	catalogos = _catalogos_de_valores()
+	if campo == "tipo_carga":
+		norm = _sin_acentos(valor).upper()
+		for nombre, ident in (catalogos.get("tipo_carga_map") or {}).items():
+			if _sin_acentos(nombre).upper() == norm:
+				return ident
+		return valor
+	if campo == "region":
+		norm = _sin_acentos(valor).upper()
+		for region in REGIONES:
+			if _sin_acentos(region).upper() == norm:
+				return region
+		return valor
+	if campo == "pais":
+		canonico = _pais_canonico(valor)
+		return canonico if canonico in PAISES_CATALOGO else valor
+	if campo == "modelo":
+		try:
+			return int(valor)
+		except (TypeError, ValueError):
+			return valor
+	if campo == "id_estatus":
+		# "Pago de daños" (203), "Pieza no localizada" (206), "Pendiente"
+		# (vacío en Pieza). El catálogo manda; el nombre no va al SQL.
+		estatus = _estatus_mencionado("estatus " + str(valor))
+		if estatus:
+			return estatus["condicion"][1] if estatus["condicion"][0] == "=" else "pendiente"
+		return valor
+	if campo == "estado":
+		estado, _ = _estado_mencionado(valor)
+		return estado or valor
+	if campo == "submarca":
+		return _tipo_base(valor) or valor
+	norm = _sin_acentos(valor).upper()
+	for candidato in catalogos.get(campo) or []:
+		if _sin_acentos(str(candidato)).upper() == norm:
+			return str(candidato)
+	return valor
+
+
+def _condicion_de_filtro(campo, valor):
+	"""Condición del spec para un filtro de la interpretación."""
+	if campo == "tipo":
+		base = _canonico_de_catalogo("submarca", valor)
+		return ["like", f"{base}%"]
+	if campo == "estadolocalidad":
+		estado = _canonico_de_catalogo("estado", valor)
+		return _condicion_de_estado(estado)
+	if campo == "siniestro":
+		return ["=", valor]
+	canonico = _canonico_de_catalogo(campo, valor)
+	if campo == "id_estatus" and str(canonico).lower() in ("pendiente", "empty", ""):
+		return ["is", "empty"]
+	if campo in ("id_estatus", "modelo"):
+		try:
+			canonico = int(canonico)
+		except (TypeError, ValueError):
+			return ["=", canonico]
+	return ["=", canonico]
+
+
+def _aplicar_filtros_interpretacion(spec, interpretacion):
+	"""Fija en el spec los valores que la interpretación sí identificó.
+
+	El modelo a veces escribe el concepto en `filters` (`"estado"`, que no es
+	campo) o lo omite; la interpretación ya validada contra catálogo manda aquí.
+	No borra filtros que no correspondan a un concepto interpretado.
+	"""
+	if not interpretacion or not interpretacion.get("filtros"):
+		return spec
+	filtros = dict(spec.get("filters") or {})
+	for filtro in interpretacion["filtros"]:
+		concepto = filtro.get("concepto")
+		valor = filtro.get("valor")
+		campo = FILTRO_A_CAMPO.get(concepto)
+		if not campo or not valor:
+			continue
+		# El modelo pudo haber usado el nombre del concepto como campo
+		# ("estado"): se retira para que valide la whitelist.
+		filtros.pop(concepto, None)
+		filtros[campo] = _condicion_de_filtro(campo, valor)
+	spec["filters"] = filtros
+	return spec
+
+
+def _valor_inexistente_interpretacion(interpretacion):
+	"""Token de catálogo si un filtro de la interpretación no existe.
+
+	La corrida real (2026-12-15) destapó que el agente podía inventar una plaza
+	("GUADALAJARA REMOTO") y el spec se ejecutaba con 0 piezas, como si el
+	valor existiera. Aquí el servidor comprueba el valor contra los catálogos
+	reales antes de consultar; si no está, la pregunta se contesta con el aviso
+	de catálogo (y el valor parecido cuando lo hay) sin ejecutar SQL.
+	"""
+	for filtro in (interpretacion or {}).get("filtros") or []:
+		concepto = filtro.get("concepto")
+		valor = filtro.get("valor")
+		if concepto not in CONCEPTOS_VALOR_CATALOGO or not valor:
+			continue
+		try:
+			existe, _sugerencias, _mapeadas = _valor_en_catalogo(concepto, valor)
+		except Exception:
+			continue
+		if not existe:
+			return f"VALOR_INEXISTENTE: {concepto}|{valor}"
+	return ""
+
+
+def _preparar_spec_interpretado(spec, periodo, pregunta, desde, hasta, interpretacion):
+	"""Traduce la interpretación del agente a la Query Spec, en servidor.
+
+	La interpretación decide medida, dimensiones y agrupación; el servidor
+	conserva las definiciones del negocio:
+
+	- efectividad, recolectadas y no recolectadas usan las agregaciones canónicas
+	  (no las que invente el modelo);
+	- el período del selector se aplica con `_aplicar_periodo`;
+	- los filtros de valor y el group_by que ya trajo el spec se respetan; si no
+	  hay group_by y la interpretación nombra una agrupación, se agrega;
+	- un alias de `order_by` que deje de existir se descarta.
+
+	No ejecuta nada: devuelve el spec que luego pasa por `validar_spec` y el
+	ejecutor, donde se imponen tenant, whitelist y parámetros.
+	"""
+	if not isinstance(spec, dict):
+		return spec
+	spec = normalizar_ingreso(spec)
+	if spec.get("out_of_scope") or spec.get("respuesta_directa") or spec.get("aclaracion"):
+		return spec
+	inexistente = _valor_inexistente_interpretacion(interpretacion)
+	if inexistente:
+		return {"respuesta_directa": inexistente}
+	spec = _aplicar_filtros_interpretacion(spec, interpretacion)
+	texto = (interpretacion or {}).get("pregunta_interpretada") or pregunta
+	# Si la pregunta interpretada nombra un período (mes, año, rango, bloque),
+	# ese rango manda sobre el que haya puesto el modelo. Sin esto, el spec del
+	# modelo podía traer el período del turno anterior y "septiembre" medirse
+	# sobre otro mes.
+	if _trae_periodo(texto) or _trae_rango_de_fechas(texto):
+		rango_texto = _rango_de_comparacion(texto)
+		if rango_texto:
+			filtros = dict(spec.get("filters") or {})
+			filtros.pop("fecha_hora_recoleccion", None)
+			filtros["fecha_hora_carga"] = ["between", rango_texto[0], rango_texto[1]]
+			spec["filters"] = filtros
+	spec = _aplicar_periodo(spec, periodo, texto, desde, hasta)
+	medida = (interpretacion or {}).get("medida") or "otra"
+	intencion = (interpretacion or {}).get("intencion") or "otra"
+	# Un listado de piezas no es un conteo: si el spec trae `fields` o la
+	# interpretación dice "listado", se respeta lo que pidió la persona y solo
+	# se corrigen las medidas que sí son una tasa o una categoría canónica.
+	es_listado = bool(spec.get("fields")) or intencion == "listado"
+
+	if medida == "efectividad":
+		# Se agrega "efectividad" al texto para forzar la fórmula canónica: la
+		# interpretación ya dijo que la medida es la tasa, aunque la redacción
+		# original ("entrega", "rendimiento", "eficiencia") no dispare el
+		# detector por sí sola.
+		spec = _completar_efectividad(spec, texto + " efectividad")
+	elif es_listado:
+		pass
+	elif medida == "recolectadas":
+		spec = _completar_recolectadas(spec, texto + " recolectadas")
+	elif medida == "no_recolectadas":
+		spec = _completar_no_recuperadas(spec, texto + " no recolectadas")
+	elif medida in ("piezas", "ingresadas"):
+		spec["fields"] = []
+		spec["aggregations"] = [
+			{
+				"func": "count",
+				"field": "*",
+				"alias": "piezas",
+				"filtros": {"recolectable": ["=", 1]},
+			}
+		]
+	elif medida == "siniestros":
+		spec["fields"] = []
+		spec["aggregations"] = [
+			{
+				"func": "count_distinct",
+				"field": "siniestro",
+				"alias": "siniestros",
+				"filtros": {"recolectable": ["=", 1]},
+			}
+		]
+	elif medida == "pendientes":
+		spec["fields"] = []
+		spec["aggregations"] = [
+			{
+				"func": "count",
+				"field": "*",
+				"alias": "pendientes",
+				"filtros": {
+					"recolectable": ["=", 1],
+					"id_estatus": ["is", "empty"],
+					"fecha_hora_recoleccion": ["is", "empty"],
+				},
+			}
+		]
+	elif medida == "no_localizadas":
+		spec["fields"] = []
+		spec["aggregations"] = [
+			{
+				"func": "count",
+				"field": "*",
+				"alias": "no_localizadas",
+				"filtros": {"recolectable": ["=", 1], "id_estatus": ["=", 206]},
+			}
+		]
+	elif medida == "precio_total":
+		spec["fields"] = []
+		spec["aggregations"] = [
+			{
+				"func": "sum",
+				"field": "preciovale",
+				"alias": "precios",
+				"filtros": {"recolectable": ["=", 1]},
+			}
+		]
+	elif medida == "precio_promedio":
+		spec["fields"] = []
+		spec["aggregations"] = [
+			{
+				"func": "avg",
+				"field": "preciovale",
+				"alias": "precio_promedio",
+				"filtros": {"recolectable": ["=", 1]},
+			}
+		]
+
+	# La agrupación la decide la interpretación cuando el modelo no la puso.
+	if not spec.get("group_by") and (interpretacion or {}).get("agrupacion"):
+		campos = [
+			DIMENSION_A_CAMPO[d]
+			for d in interpretacion["agrupacion"]
+			if d in DIMENSION_A_CAMPO
+		]
+		if campos:
+			spec["group_by"] = campos[:3]
+
+	if medida == "efectividad" and spec.get("group_by"):
+		_aplicar_minimo_ingresadas(spec, texto)
+	# Las agregaciones canónicas cambian los alias; un `render_chart` que
+	# apuntaba al alias del modelo (`piezas`, `total`…) haría fallar
+	# `validar_spec` ("render_chart.y debe ser una columna del resultado") y la
+	# pregunta no llegaría a consultarse. En el modo experimental la tabla es lo
+	# que importa: el gráfico se puede pedir después.
+	spec.pop("render_chart", None)
+	spec = _sanear_order_by(spec)
+	return spec
+
+
+def _respuesta_error_spec(error, consulta_id, interpretacion=None):
+	"""Error de spec con la trazabilidad del turno (la bitácora no pierde el id)."""
+	return {
+		"ok": False,
+		"mensaje": f"No pude construir una consulta válida: {error}",
+		"consulta_id": consulta_id,
+		"interpretacion": interpretacion,
+		"pregunta_interpretada": (
+			(interpretacion or {}).get("pregunta_interpretada") or ""
+		),
+	}
+
+
+def _preparar_spec(spec, pregunta_det, periodo, pregunta, desde, hasta, interpretacion=None):
 	"""Normaliza el spec y le aplica todos los completers y el período.
 
 	Vive aparte de `ask` para reutilizarlo cuando el primer spec del modelo no
 	valida y se reintenta con el rol Profundo (bloque 2, 2026-12-03).
+
+	Con `interpretacion` (modo experimental) no corre la cadena de familias: la
+	medida y la agrupación salen de la interpretación y solo se conservan las
+	definiciones canónicas del negocio.
 	"""
+	if interpretacion is not None:
+		return _preparar_spec_interpretado(
+			spec, periodo, pregunta, desde, hasta, interpretacion
+		)
 	# El campo de período de Pieza es `fecha_hora_carga` (2026-11-17). Si el
 	# modelo devolvió el campo viejo, se reescribe antes de los completers para
 	# que también ellos (período, efectividad, resumen) lo vean.
@@ -13862,7 +14195,7 @@ def _ruta_del_modelo(pregunta, intencion):
 
 def _reintentar_spec_invalida(
 	pregunta, pregunta_det, historial, intencion, periodo, desde, hasta, user, alcance,
-	consulta_id, aseguradora_log,
+	consulta_id, aseguradora_log, interpretar=False,
 ):
 	"""Reintenta el spec con el rol Profundo cuando el primero no validó.
 
@@ -13872,9 +14205,15 @@ def _reintentar_spec_invalida(
 	"""
 	try:
 		spec, info = generate_spec(
-			pregunta.strip(), historial=historial, ruta="Profundo", intencion=intencion
+			pregunta.strip(), historial=historial, ruta="Profundo", intencion=intencion,
+			interpretar=interpretar,
 		)
-		spec = _preparar_spec(spec, pregunta_det, periodo, pregunta, desde, hasta)
+		if info.get("aclaracion"):
+			return None
+		spec = _preparar_spec(
+			spec, pregunta_det, periodo, pregunta, desde, hasta,
+			interpretacion=((info.get("interpretacion") or {}) if interpretar else None),
+		)
 		if spec.get("out_of_scope") or spec.get("respuesta_directa"):
 			return None
 		resultado = ejecutar(spec, user, alcance=alcance)
@@ -14505,7 +14844,7 @@ def _aclaracion_necesaria(pregunta):
 
 
 @frappe.whitelist()
-def ask(pregunta, conversacion=None, universo=None, periodo=None, desde=None, hasta=None, progreso_id=None, sugerencia_id=None, sugerencia_indice=None, sugerencia_modo=None, **_ignorados):
+def ask(pregunta, conversacion=None, universo=None, periodo=None, desde=None, hasta=None, progreso_id=None, sugerencia_id=None, sugerencia_indice=None, sugerencia_modo=None, interpretacion_agente=None, **_ignorados):
 	"""Flujo completo: universo -> spec -> validación -> ejecución -> explicación.
 
 	El modo de respuesta no es un parámetro del cliente: cualquier clave extra
@@ -14516,6 +14855,10 @@ def ask(pregunta, conversacion=None, universo=None, periodo=None, desde=None, ha
 	user = frappe.session.user
 	if user == "Guest":
 		frappe.throw("Debes iniciar sesión.", frappe.PermissionError)
+	# Modo experimental (2026-12-15): la interpretación estructurada del agente
+	# reemplaza la generación del spec y las familias deterministas de negocio.
+	# Solo un administrador lo puede pedir; un usuario de tenant nunca lo activa.
+	experimental = _interpretacion_agente_habilitada(user, interpretacion_agente)
 	# Clave del selector de período: cualquier valor desconocido (o un
 	# personalizado sin fechas válidas) cae al default. Si el cliente manda
 	# fechas válidas sin la clave (o con una clave vieja), se usan como
@@ -14708,11 +15051,20 @@ def ask(pregunta, conversacion=None, universo=None, periodo=None, desde=None, ha
 	info = {}
 	# La sincronización se contesta con el registro real (respuesta directa); el
 	# resto de familias deterministas arma su spec de Pieza en código.
-	spec = (
-		_spec_sincronizacion(pregunta_det)
-		or _spec_recolecciones_del_periodo(pregunta_det)
-		or _spec_sin_modelo(pregunta_det)
-	)
+	if experimental:
+		# Se omiten a propósito las familias deterministas de negocio (el agente
+		# interpreta también esas preguntas). La sincronización no es una consulta
+		# de Pieza y se conserva. Los valores de catálogo se validan después sobre
+		# la interpretación (`_valor_inexistente_interpretacion`), no con el
+		# detector de texto: la corrida real mostró que este último confundía
+		# "Ciudad de México" (estado) con una región y bloqueaba al agente.
+		spec = _spec_sincronizacion(pregunta_det)
+	else:
+		spec = (
+			_spec_sincronizacion(pregunta_det)
+			or _spec_recolecciones_del_periodo(pregunta_det)
+			or _spec_sin_modelo(pregunta_det)
+		)
 	armado_en_codigo = spec is not None
 	if spec is not None:
 		_log_llamada(
@@ -14724,7 +15076,8 @@ def ask(pregunta, conversacion=None, universo=None, periodo=None, desde=None, ha
 		ruta_modelo = _ruta_del_modelo(pregunta_det, intencion)
 		try:
 			spec, info = generate_spec(
-				pregunta.strip(), historial=historial, ruta=ruta_modelo, intencion=intencion
+				pregunta.strip(), historial=historial, ruta=ruta_modelo,
+				intencion=intencion, interpretar=experimental,
 			)
 		except (LLMConfigError, LLMProviderError) as e:
 			_log_llamada(
@@ -14735,8 +15088,12 @@ def ask(pregunta, conversacion=None, universo=None, periodo=None, desde=None, ha
 			# Sin saldo en el proveedor no es "servicio caído": el aviso ya dice
 			# qué hacer, así que no se le antepone nada.
 			if "no tiene saldo" in mensaje:
-				return {"ok": False, "mensaje": mensaje}
-			return {"ok": False, "mensaje": f"El servicio de IA no está disponible: {e}"}
+				return {"ok": False, "mensaje": mensaje, "consulta_id": consulta_id}
+			return {
+				"ok": False,
+				"mensaje": f"El servicio de IA no está disponible: {e}",
+				"consulta_id": consulta_id,
+			}
 		_log_llamada(
 			info, "generate_spec", "Éxito", consulta_id, user, aseguradora_log,
 			historial=historial,
@@ -14745,9 +15102,56 @@ def ask(pregunta, conversacion=None, universo=None, periodo=None, desde=None, ha
 		# términos que el vocabulario no reconoce: va a la cola de revisión.
 		if intencion == "general" and not spec.get("out_of_scope"):
 			_registrar_pregunta_no_entendida(pregunta, user, intencion)
+		# El experimento también puede pedir aclaración desde el agente. Las
+		# opciones son preguntas-prefijo que el chat reenvía; el servidor las
+		# vuelve a pasar por todo el flujo (tenant, validación, SQL).
+		if experimental and info.get("aclaracion"):
+			aclaracion = info["aclaracion"]
+			texto_aclaracion = aclaracion["pregunta"]
+			if not texto_aclaracion.rstrip().endswith(("?", ":")):
+				texto_aclaracion += ":"
+			doc, _ = _get_conversacion(
+				conversacion, user, aseguradora_conversacion, universo
+			)
+			sugerencias_id = _sugerencias_id("Aclaración", aclaracion["opciones"])
+			mensaje_id = _guardar_mensajes(
+				doc, pregunta, texto_aclaracion, None, None, None,
+				primera=not conversacion, universo=universo_turno,
+				origen=origen_info, consulta_id=consulta_id,
+				sugerencias=aclaracion["opciones"],
+				sugerencias_modo="Aclaración", sugerencias_id=sugerencias_id,
+				alcance_id=alcance or "",
+				interpretacion=info.get("interpretacion"),
+			)
+			return {
+				"ok": True,
+				"respuesta": texto_aclaracion,
+				"mensaje": texto_aclaracion,
+				"conversacion": doc.name,
+				"mensaje_id": mensaje_id,
+				"universo": universo,
+				"universo_nombre": _nombre_aseguradora(universo),
+				"preguntas_sugeridas": aclaracion["opciones"],
+				"sugerencias_modo": "Aclaración",
+				"sugerencias_id": sugerencias_id,
+				"texto_sugerencias": "",
+				"columnas": None,
+				"filas": None,
+				"consulta_id": consulta_id,
+				"interpretacion": info.get("interpretacion"),
+				"pregunta_interpretada": (
+					(info.get("interpretacion") or {}).get("pregunta_interpretada") or ""
+				),
+			}
 		# El LLM no es construcción: el código que arma el SQL empieza al volver.
 		inicio_construccion = time.perf_counter()
-	spec = _preparar_spec(spec, pregunta_det, periodo, pregunta, desde, hasta)
+	interpretacion_actual = (
+		(info.get("interpretacion") or {}) if experimental else None
+	)
+	spec = _preparar_spec(
+		spec, pregunta_det, periodo, pregunta, desde, hasta,
+		interpretacion=interpretacion_actual,
+	)
 	if _pide_anio_en_curso(pregunta):
 		# La respuesta devuelve el período que de verdad se consultó (el selector
 		# se queda en "Este año" en el chat aunque estuviera en otro preset).
@@ -14796,7 +15200,15 @@ def ask(pregunta, conversacion=None, universo=None, periodo=None, desde=None, ha
 				info, "generate_spec", "Spec rechazada", consulta_id, user, aseguradora_log, str(e),
 				historial=historial,
 			)
-			return {"ok": False, "mensaje": f"No pude construir una consulta válida: {e}"}
+			return {
+				"ok": False,
+				"mensaje": f"No pude construir una consulta válida: {e}",
+				"consulta_id": consulta_id,
+				"interpretacion": interpretacion_actual,
+				"pregunta_interpretada": (
+					(interpretacion_actual or {}).get("pregunta_interpretada") or ""
+				),
+			}
 
 		# La tabla y la región las arma el servidor desde regiones.ESTADOS. Si las
 		# escribiera el modelo, podría omitir estados, mover una región de lugar
@@ -14867,10 +15279,13 @@ def ask(pregunta, conversacion=None, universo=None, periodo=None, desde=None, ha
 		):
 			reintento = _reintentar_spec_invalida(
 				pregunta, pregunta_det, historial, intencion, periodo, desde, hasta,
-				user, alcance, consulta_id, aseguradora_log,
+				user, alcance, consulta_id, aseguradora_log, interpretar=experimental,
 			)
 			if reintento:
 				spec, info, resultado = reintento
+				interpretacion_actual = (
+					(info.get("interpretacion") or {}) if experimental else None
+				)
 				duracion_principal = time.time() - inicio_principal
 				# El reintento suma al tiempo total; las etapas se quedan con la
 				# primera construcción para no mezclar modelo y BD.
@@ -14883,15 +15298,15 @@ def ask(pregunta, conversacion=None, universo=None, periodo=None, desde=None, ha
 					info, "generate_spec", "Spec rechazada", consulta_id, user, aseguradora_log,
 					str(e), historial=historial,
 				)
-				return {"ok": False, "mensaje": f"No pude construir una consulta válida: {e}"}
+				return _respuesta_error_spec(e, consulta_id, interpretacion_actual)
 		else:
 			_log_llamada(
 				info, "generate_spec", "Spec rechazada", consulta_id, user, aseguradora_log,
 				str(e), historial=historial,
 			)
-			return {"ok": False, "mensaje": f"No pude construir una consulta válida: {e}"}
+			return _respuesta_error_spec(e, consulta_id, interpretacion_actual)
 	except frappe.PermissionError as e:
-		return {"ok": False, "mensaje": str(e)}
+		return {"ok": False, "mensaje": str(e), "consulta_id": consulta_id}
 
 	# Sin período explícito que cae en un mes sin datos (los primeros días del
 	# mes): se amplía al año en curso para poder contestar. El encabezado muestra
@@ -14905,7 +15320,13 @@ def ask(pregunta, conversacion=None, universo=None, periodo=None, desde=None, ha
 	# año la reemplazaría por las cuatro cifras, perdiendo las otras medidas.
 	es_efectividad = (
 		_es_spec_efectividad(spec)
-		and _pide_efectividad(pregunta_det)
+		and (
+			_pide_efectividad(pregunta_det)
+			or bool(
+				experimental
+				and (interpretacion_actual or {}).get("medida") == "efectividad"
+			)
+		)
 		and not _pide_mezcla_medidas(pregunta_det)
 	)
 	lados_contra = _comparacion_clasificada(pregunta_det)
@@ -16393,6 +16814,7 @@ def ask(pregunta, conversacion=None, universo=None, periodo=None, desde=None, ha
 		sugerencias_id=sugerencias_id_final,
 		consulta_id=consulta_id,
 		alcance_id=alcance or "",
+		interpretacion=interpretacion_actual,
 	)
 	# Trazabilidad del turno en todas las filas del log (generate_spec, explain
 	# y fallos): se escribe al final, cuando ya existen.
@@ -16462,6 +16884,20 @@ def ask(pregunta, conversacion=None, universo=None, periodo=None, desde=None, ha
 		"cobertura": resultado["cobertura"],
 		"render_chart": spec.get("render_chart"),
 		"spec": spec,
+		# Trazabilidad del turno para la bitácora de evaluación: id de log,
+		# interpretación (solo en el modo experimental), intención y tiempos.
+		"consulta_id": consulta_id,
+		"interpretacion": interpretacion_actual,
+		"pregunta_interpretada": (
+			(interpretacion_actual or {}).get("pregunta_interpretada") or ""
+		),
+		"intencion": intencion,
+		"modo_respuesta": modo_pedido,
+		"tiempos": {
+			"construccion_ms": tiempos_etapas.get("construccion_ms") or 0,
+			"bd_ms": tiempos_etapas.get("bd_ms") or 0,
+			"total_ms": int((time.perf_counter() - inicio_total) * 1000),
+		},
 	}
 
 
@@ -17288,10 +17724,31 @@ def _tabla_para_chat_base(spec, resultado, porcentajes, datos=None):
 	}
 
 
+def _datos_json_mensaje(resultado, interpretacion=None):
+	"""Snapshot del mensaje: tabla y, en el modo experimental, la interpretación.
+
+	La interpretación va junto a la tabla (no dentro de `spec_json`, que se
+	revalida al replicar) para conservar la pregunta original y la que entendió
+	el agente sin cambiar el esquema de `IA Mensaje`.
+	"""
+	datos = {}
+	if interpretacion:
+		datos["interpretacion"] = interpretacion
+	if resultado:
+		datos["columnas"] = resultado["columnas"]
+		datos["filas"] = resultado["filas"]
+		# El total viaja aparte: las gráficas leen solo `filas`.
+		if resultado.get("fila_total"):
+			datos["fila_total"] = resultado["fila_total"]
+	if not datos:
+		return ""
+	return json.dumps(datos, ensure_ascii=False, default=str)
+
+
 def _guardar_mensajes(
 	doc, pregunta, respuesta, spec, resultado, cobertura, primera=False, universo="",
 	origen=None, sugerencias=None, sugerencias_modo="", sugerencias_id="", consulta_id="",
-	alcance_id="",
+	alcance_id="", interpretacion=None,
 ):
 	ahora = _ahora()
 	# El universo se guarda legible ("GNP", no "6"): es para auditar cada turno
@@ -17327,22 +17784,7 @@ def _guardar_mensajes(
 			# para no ensuciar la analítica por turno.
 			"origen_pregunta": "",
 			"spec_json": json.dumps(spec, ensure_ascii=False) if spec else "",
-			"datos_json": json.dumps(
-				{
-					"columnas": resultado["columnas"],
-					"filas": resultado["filas"],
-					# El total viaja aparte: las gráficas leen solo `filas`.
-					**(
-						{"fila_total": resultado["fila_total"]}
-						if resultado.get("fila_total")
-						else {}
-					),
-				},
-				ensure_ascii=False,
-				default=str,
-			)
-			if resultado
-			else "",
+			"datos_json": _datos_json_mensaje(resultado, interpretacion),
 			"cobertura_json": json.dumps(cobertura, ensure_ascii=False, default=str) if cobertura else "",
 			# Set de sugerencias ofrecido en el turno (para el id de la
 			# siguiente pregunta y para auditar el modo).
