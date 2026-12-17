@@ -13,6 +13,7 @@ agregaciones GROUP BY no son viables en Python.
 import frappe
 
 from fc_molduplastic_frappe_ia.molduplastic_ia.campos import UNIVERSO_PIEZA
+from fc_molduplastic_frappe_ia.molduplastic_ia import medidas as _medidas
 from fc_molduplastic_frappe_ia.molduplastic_ia.permissions import _alcance_efectivo, get_tenant_scope
 from fc_molduplastic_frappe_ia.molduplastic_ia.validate_spec import validar_spec
 
@@ -178,6 +179,13 @@ def _ejecutar_dos_bases(spec, user, alcance):
 	if set(orden) <= set(columnas):
 		filas = [[fila[columnas.index(c)] for c in orden] for fila in filas]
 		columnas = orden
+	# La base de recolección trae todos sus grupos para poder emparejarlos; los
+	# grupos que no estaban en la principal se agregan con ceros. Si el SQL no
+	# se amplió para ordenar en Python, se respeta el `limit` del spec para no
+	# devolver esos grupos extra (el resumen y otras tablas multi-medida).
+	limite = spec.get("limit")
+	if limite and _limite_sql(spec) == limite and len(filas) > int(limite):
+		filas = filas[: int(limite)]
 	return {"columnas": columnas, "filas": filas, "cobertura": {}}
 
 
@@ -433,11 +441,15 @@ def _condicion_simple(tabla, campo, cond):
 		return f"{col} BETWEEN %s AND %s"
 	if op == "in":
 		return f"{col} IN ({', '.join(['%s'] * len(cond[1]))})"
+	if op == "not_in":
+		return f"{col} NOT IN ({', '.join(['%s'] * len(cond[1]))})"
 	if op == "in_like":
 		# OR de prefijos: "submarcas Versa y Sentra" → LIKE VERSA% OR LIKE SENTRA%
 		return "(" + " OR ".join([f"{col} LIKE %s"] * len(cond[1])) + ")"
 	if op == "like":
 		return f"{col} LIKE %s"
+	if op == "not_like":
+		return f"{col} NOT LIKE %s"
 	return f"{col} {op} %s"
 
 
@@ -461,13 +473,13 @@ def _params_de(cond):
 		return []
 	if op == "between":
 		return [cond[1], cond[2]]
-	if op == "in":
+	if op in ("in", "not_in"):
 		return list(cond[1])
 	if op == "in_like":
 		return [_sanear_like(v) for v in cond[1]]
 	if op == "is":
 		return []
-	if op == "like":
+	if op in ("like", "not_like"):
 		return [_sanear_like(cond[1])]
 	return [cond[1]]
 
@@ -550,22 +562,34 @@ def _limite_sql(spec):
 	if not aggs or not spec.get("group_by"):
 		return spec["limit"]
 	alias = {str(a.get("alias") or "").strip().lower() for a in aggs}
-	if "recolectadas" in alias:
+	if _medidas.es_spec_resumen(spec):
+		# El resumen agrupado ordena por `total` en el SQL y su limit ya es el
+		# top pedido (10 por defecto); no hay que ampliar a max_limit como en
+		# efectividad, donde el porcentaje se ordena después en Python.
+		return spec["limit"]
+	if _medidas.es_spec_efectividad(spec) or _medidas.es_spec_solo_recolectadas(spec):
+		# Efectividad y la unión de recolectadas se ordenan/recortan en Python
+		# (`explain`): se necesitan todos los grupos para no perder los mejores.
 		return max(spec["limit"], _max_limit())
-	# "No recuperadas" también se ordena en Python por la suma de las tres
-	# categorías: con el limit del modelo se perdían grupos antes de sumar.
-	if {"no_recolectadas", "inconsistentes_no_recolectadas", "rezagadas_no_recolectadas"} <= alias:
+	if {
+		"no_recolectadas",
+		"inconsistentes_no_recolectadas",
+		"rezagadas_no_recolectadas",
+	} <= alias:
+		# No recolectadas también se ordena en Python por la suma de las tres
+		# categorías: con el limit del modelo se perdían grupos antes de sumar.
 		return max(spec["limit"], _max_limit())
-	# Ranking con filtro (una medida con "filtros" propia: "piezas no
-	# localizadas por taller"): el COUNT da 0 en los grupos sin ninguna, MySQL
-	# devuelve esos ceros mezclados y `explain` los descarta DESPUÉS del LIMIT,
-	# así que el desglose salía con una sola fila. Se traen todos los grupos.
-	if any(a.get("filtros") for a in aggs):
+	# Ranking con filtro de UNA sola medida (p. ej. "piezas no localizadas por
+	# taller"): el COUNT da 0 en los grupos sin ninguna y `explain` descarta esos
+	# ceros DESPUÉS del LIMIT; se traen todos los grupos. En tablas multi-medida
+	# no se amplía el límite.
+	if len(aggs) == 1 and any(a.get("filtros") for a in aggs):
 		return max(spec["limit"], _max_limit())
 	return spec["limit"]
 
 
-def _consultar(tabla, spec, where, params):
+def _sql_de_consulta(tabla, spec, where, params):
+	"""Arma el SQL y sus parámetros sin ejecutarlo (también sirve al preview)."""
 	forzado = _indice_forzado(tabla, spec, spec.get("filters"))
 	if spec["aggregations"]:
 		select = [_select(tabla, g) for g in spec["group_by"]]
@@ -586,9 +610,64 @@ def _consultar(tabla, spec, where, params):
 			orden.append(f"`{o['field']}` {o['dir'].upper()}")
 		sql += f" ORDER BY {', '.join(orden)}"
 	sql += " LIMIT %s"
-	rows = frappe.db.sql(sql, params + [_limite_sql(spec)], as_dict=True)
+	return sql, params + [_limite_sql(spec)]
+
+
+def _consultar(tabla, spec, where, params):
+	sql, final_params = _sql_de_consulta(tabla, spec, where, params)
+	rows = frappe.db.sql(sql, final_params, as_dict=True)
 	columnas = _columnas_salida(spec)
 	return [[r[c] for c in columnas] for r in rows], columnas
+
+
+def vista_previa_sql(spec, user=None, alcance=None):
+	"""SQL y parámetros que ejecutaría el asistente, para auditoría admin.
+
+	No ejecuta la consulta. Los parámetros se devuelven como texto corto para
+	verificar filtros y tenant sin exponer credenciales (aquí no hay).
+	"""
+	spec = validar_spec(spec)
+	user = user or frappe.session.user
+	if _un_solo_tenant(user, alcance) and _tiene_filtro_aseguradora(spec):
+		spec = _sin_filtro_aseguradora(spec)
+	spec = _spec_con_aseguradora(spec)
+	tabla = TABLAS.get(spec.get("doctype") or "Pieza", "tabPieza")
+
+	def _preview(un_spec, etiqueta):
+		where, params = _construir_where(
+			tabla, un_spec["filters"], un_spec.get("doctype") or "Pieza", user, alcance
+		)
+		sql, final_params = _sql_de_consulta(tabla, un_spec, where, params)
+		return {
+			"etiqueta": etiqueta,
+			"sql": sql,
+			"parametros": [
+				str(p)[:200] if p is not None else None for p in final_params
+			],
+		}
+
+	if _lleva_dos_bases(spec):
+		aggs = spec["aggregations"]
+		por_ingreso = [a for a in aggs if _base_de_agg(a, spec) != "recoleccion"]
+		por_recoleccion = [a for a in aggs if _base_de_agg(a, spec) == "recoleccion"]
+		principal = {**spec, "aggregations": por_ingreso}
+		periodo = _periodo_comun(por_ingreso, "fecha_hora_carga")
+		if periodo:
+			principal["filters"] = {**(spec.get("filters") or {}), "fecha_hora_carga": periodo}
+		aparte = {
+			**spec,
+			"filters": dict(spec.get("filters") or {}),
+			"aggregations": por_recoleccion,
+			"order_by": [],
+			"limit": _max_limit(),
+		}
+		periodo_r = _periodo_comun(por_recoleccion, "fecha_hora_recoleccion")
+		if periodo_r:
+			aparte["filters"]["fecha_hora_recoleccion"] = periodo_r
+		aparte["filters"].pop("fecha_hora_carga", None)
+		principal["filters"].pop("fecha_hora_recoleccion", None)
+		return [_preview(principal, "base ingreso"), _preview(aparte, "base recolección")]
+	return [_preview(spec, "consulta")]
 
 
 def _agregacion(tabla, agg, params_salida):

@@ -51,7 +51,9 @@
   "modo_sugerencias",
   "modo_excepciones",
   "glosario_section",
-  "glosario"
+  "glosario",
+  "ayuda_section",
+  "ayuda"
  ],
  "fields": [
   {
@@ -356,12 +358,24 @@
    "label": "Glosario",
    "options": "IA Glosario",
    "description": "Definiciones, umbrales, causas y acciones por intención. Las entradas en Borrador no se usan; las validadas por el administrador sí."
+  },
+  {
+   "fieldname": "ayuda_section",
+   "fieldtype": "Section Break",
+   "label": "Ayuda y capacidades"
+  },
+  {
+   "fieldname": "ayuda",
+   "fieldtype": "Table",
+   "label": "Textos de ayuda",
+   "options": "IA Ayuda",
+   "description": "Respuestas textuales de saludos, capacidades, definiciones, metodología, uso de la aplicación y alcance. Solo el administrador las edita."
   }
  ],
  "index_web_pages_for_search": 0,
  "issingle": 1,
  "links": [],
- "modified": "2026-11-23 00:00:00.000000",
+ "modified": "2026-12-17 00:00:00.000000",
  "modified_by": "Administrator",
  "module": "Molduplastic IA",
  "name": "Molduplastic IA Settings",

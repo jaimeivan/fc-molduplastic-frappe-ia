@@ -52,7 +52,45 @@ frappe.pages["sugerencias-ia"].on_page_load = function (wrapper) {
 		<div id="ia-sug-chart"></div>
 		<div id="ia-sug-empty" style="display:none">No hay sugerencias registradas en el período.</div>
 		<div id="ia-sug-table-wrap"></div>
+		<h5 style="margin-top:24px">Fluidez de la conversación</h5>
+		<div id="ia-sug-fluidez" class="ia-sug-summary"></div>
+		<div id="ia-sug-fluidez-detalle"></div>
 	`);
+
+	function pintarFluidez(d) {
+		const r = (d && d.resumen) || {};
+		const $cont = $body.find("#ia-sug-fluidez").empty();
+		const tarjeta = (valor, etiqueta) => {
+			$("<div>").addClass("ia-sug-metric")
+				.append($("<div>").addClass("valor").text(valor))
+				.append($("<div>").addClass("etiqueta").text(etiqueta))
+				.appendTo($cont);
+		};
+		tarjeta(numero(r.turnos), "Turnos");
+		tarjeta(numero(r.ayuda), "Respuestas de ayuda");
+		tarjeta(numero(r.seguimientos), "Seguimientos");
+		tarjeta(numero(r.acciones_contextuales), "Acciones contextuales");
+		tarjeta(
+			`${numero(r.aclaraciones_aceptadas)} / ${numero(r.aclaraciones_ofrecidas)}`,
+			"Aclaraciones aceptadas"
+		);
+		tarjeta(porcentaje(r.tasa_fallos), "Tasa de fallos");
+		tarjeta(porcentaje(r.tasa_calificacion_positiva), "Calificación positiva");
+		const $det = $body.find("#ia-sug-fluidez-detalle").empty();
+		const bloques = [
+			["Respuestas de ayuda por tipo", d.ayuda_por_tipo],
+			["Seguimientos por tipo", d.seguimientos_por_tipo],
+			["Acciones contextuales por tipo", d.acciones_por_tipo],
+		];
+		bloques.forEach(([titulo, datos]) => {
+			const pares = Object.entries(datos || {});
+			if (!pares.length) return;
+			$("<div>").addClass("text-muted small").css("margin-top", "6px").text(titulo).appendTo($det);
+			$("<div>").addClass("small").text(
+				pares.map(([k, v]) => `${k}: ${numero(v)}`).join(" · ")
+			).appendTo($det);
+		});
+	}
 
 	function leerSeleccion() {
 		try {
@@ -200,6 +238,14 @@ frappe.pages["sugerencias-ia"].on_page_load = function (wrapper) {
 				});
 			}
 			pintarTabla(modos);
+			frappe.call(API + ".metricas_fluidez", {
+				periodo: seleccion.clave,
+				desde: seleccion.desde || null,
+				hasta: seleccion.hasta || null,
+			}).then((rf) => {
+				if (id !== secuencia) return;
+				pintarFluidez(rf && rf.message);
+			}).catch(() => {});
 		}).catch((error) => {
 			if (id !== secuencia) return;
 			const mensaje =

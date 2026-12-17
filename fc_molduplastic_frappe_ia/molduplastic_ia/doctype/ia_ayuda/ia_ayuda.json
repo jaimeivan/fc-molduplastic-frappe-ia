@@ -1,0 +1,66 @@
+{
+ "actions": [],
+ "creation": "2026-12-17 00:00:00.000000",
+ "doctype": "DocType",
+ "editable_grid": 1,
+ "engine": "InnoDB",
+ "field_order": [
+  "clave",
+  "titulo",
+  "activo",
+  "orden",
+  "contenido",
+  "sugerencias"
+ ],
+ "fields": [
+  {
+   "description": "Identificador interno del texto (no se muestra al usuario).",
+   "fieldname": "clave",
+   "fieldtype": "Data",
+   "in_list_view": 1,
+   "label": "Clave",
+   "reqd": 1
+  },
+  {
+   "fieldname": "titulo",
+   "fieldtype": "Data",
+   "in_list_view": 1,
+   "label": "Título"
+  },
+  {
+   "default": "1",
+   "fieldname": "activo",
+   "fieldtype": "Check",
+   "in_list_view": 1,
+   "label": "Activo"
+  },
+  {
+   "default": "0",
+   "fieldname": "orden",
+   "fieldtype": "Int",
+   "in_list_view": 1,
+   "label": "Orden"
+  },
+  {
+   "description": "Texto que se muestra en el chat. Solo el administrador edita esta tabla en la configuración.",
+   "fieldname": "contenido",
+   "fieldtype": "Long Text",
+   "label": "Contenido"
+  },
+  {
+   "description": "Preguntas sugeridas que se muestran como chips debajo de esta respuesta. Escríbelas separadas por | (por ejemplo: ¿Qué es efectividad? | ¿Cómo se calcula la efectividad?). Vacío = sin chips.",
+   "fieldname": "sugerencias",
+   "fieldtype": "Small Text",
+   "label": "Sugerencias (chips, separadas por |)"
+  }
+ ],
+ "index_web_pages_for_search": 0,
+ "istable": 1,
+ "links": [],
+ "modified": "2026-12-17 00:00:00.000000",
+ "modified_by": "Administrator",
+ "module": "Molduplastic IA",
+ "name": "IA Ayuda",
+ "owner": "Administrator",
+ "permissions": []
+}

@@ -38,6 +38,21 @@ class TestNormalizarVocabulario(FrappeTestCase):
 			vocabulario.normalizar("piezas recoletadas"), "piezas recolectadas"
 		)
 
+	def test_erratas_abreviaturas_y_eficiencia(self):
+		self.assertEqual(
+			vocabulario.normalizar("kntas pizas ingresaron en sep?"),
+			"cuántas piezas ingresaron en septiembre?",
+		)
+		self.assertEqual(
+			vocabulario.normalizar("muestrame el desgloce por estado"),
+			"muestrame el desglose por estado",
+		)
+		self.assertTrue(
+			api._pide_efectividad(
+				api._pregunta_det("mejor eficiencia de recolección en CDMX")
+			)
+		)
+
 	def test_recaudadas_y_entregadas(self):
 		self.assertTrue(
 			api._pide_recolectadas(api._pregunta_det("piezas recaudadas en septiembre"))

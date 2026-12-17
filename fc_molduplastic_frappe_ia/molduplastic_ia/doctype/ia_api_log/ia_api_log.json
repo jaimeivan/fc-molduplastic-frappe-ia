@@ -21,6 +21,8 @@
   "origen_pregunta",
   "sugerencia_modo",
   "sugerencia_indice",
+  "seguimiento_tipo",
+  "accion_contextual",
   "analisis_omitido",
   "consultas_complementarias",
   "latencia_analisis_ms",
@@ -311,11 +313,23 @@
    "fieldname": "sugerencia_indice",
    "fieldtype": "Int",
    "label": "Índice de la sugerencia"
+  },
+  {
+   "fieldname": "seguimiento_tipo",
+   "fieldtype": "Data",
+   "label": "Tipo de seguimiento",
+   "description": "nueva, datos, explicativo o aclaracion; ayuda para respuestas de ayuda."
+  },
+  {
+   "fieldname": "accion_contextual",
+   "fieldtype": "Data",
+   "label": "Acción contextual",
+   "description": "Acción de drill-down aplicada sobre el turno anterior (dimension/filtrar/medida)."
   }
  ],
  "index_web_pages_for_search": 0,
  "links": [],
- "modified": "2026-11-23 00:00:00.000000",
+ "modified": "2026-12-17 00:00:00.000000",
  "modified_by": "Administrator",
  "module": "Molduplastic IA",
  "name": "IA API Log",

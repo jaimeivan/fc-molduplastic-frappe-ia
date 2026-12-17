@@ -19,6 +19,7 @@ import frappe
 import requests
 
 from fc_molduplastic_frappe_ia.molduplastic_ia import interpretacion as _interpretacion
+from fc_molduplastic_frappe_ia.molduplastic_ia import medidas as _medidas
 from fc_molduplastic_frappe_ia.molduplastic_ia.hallazgos import es_pendiente
 from fc_molduplastic_frappe_ia.molduplastic_ia.regiones import resumen_regiones
 from fc_molduplastic_frappe_ia.molduplastic_ia.whitelist import get_contexto_destilado
@@ -68,14 +69,16 @@ Cada filtro es un valor escalar o una lista cuyo primer elemento es el operador:
   "marca": ["=", "Toyota"]
   "marca": ["!=", "Toyota"]
   "marca": ["in", ["Toyota", "Nissan"]]          lista de valores, máximo 100
+  "marca": ["not_in", ["Toyota"]]                excluye valores de la lista
   "tipo": ["in_like", ["VERSA%", "SENTRA%"]]     OR de prefijos (submarcas), máximo 100
+  "tipo": ["not_like", "VERSA%"]                 excluye un patrón de prefijo
   "estatus_nombre": ["like", "Rec%"]             comodín % solo al inicio o al final
   "fecha_hora_recoleccion": ["is", "null"]       o ["is", "not null"]
   "id_estatus": ["is", "empty"]                  null O cadena vacía
   "fecha_hora_recoleccion": ["between", "2026-01-01 00:00:00", "2026-03-31 23:59:59"]
 between lleva siempre tres elementos planos: operador, desde y hasta. Los dos
 límites NO van anidados en una lista: ["between", ["desde", "hasta"]] es
-incorrecto. Solo "in" e "in_like" meten sus valores en una lista. En los ejemplos de este
+incorrecto. Solo "in", "not_in" e "in_like" meten sus valores en una lista. En los ejemplos de este
 prompt "DESDE" y "HASTA" son marcadores: ahí van las fechas ISO del período que
 pida la pregunta, nunca se copian literalmente.
 
@@ -201,7 +204,15 @@ pregunta): las tres comparten el período sobre fecha_hora_carga. Pon el between
 en "filters" global y ponles a las tres el mismo "filtros" propio con
 {{"recolectable": ["=", 1]}}: total, recolectadas (más la definición estricta
 de más abajo) y pendientes (más la de pendientes). En ese caso no uses between
-sobre fecha_hora_recoleccion. Efectividad del mes = (recolectadas en periodo +
+sobre fecha_hora_recoleccion.
+“pendientes y cuánto valen” (o “cuántas piezas pendientes hay y cuál es su
+valor”) pide DOS medidas sobre la misma población de pendientes: count(*) con
+alias “pendientes” (id_estatus vacío, fecha_hora_recoleccion vacía,
+recolectable = 1 y período sobre fecha_hora_carga) y sum(preciovale) con alias
+“valor” y EXACTAMENTE los mismos filtros. No devuelvas solo el conteo ni solo
+el monto: si falta una de las dos, la respuesta queda incompleta. La app arma
+este spec en código para las variantes reconocidas.
+Efectividad del mes = (recolectadas en periodo +
 inconsistentes recolectadas) / ingresadas × 100: el numerador suma esas dos
 categorías (las rezagadas NO) y el denominador es "total" (ingresadas con
 recolectable = 1); el spec exacto va más abajo.
@@ -562,10 +573,12 @@ queda en "filters" global). No lo leas como "total de la base" (histórico) ni
 como "suma de preciovale": solo cuenta piezas recolectables. Si piden
 "totalizado" o "suma", entonces sí preciovale.
 Si los Datos traen "tabla_servidor": true (listado de piezas pendientes por
-prioridad), NO escribas la tabla ni comentes su contenido: responde solo con el
-encabezado (título, línea en blanco y período si viene). La app pinta la tabla
-con sus encabezados exactos (Siniestro, Marca, Modelo, Submarca, Nombre pieza,
-Precio), así que no la repitas ni la reordenes.
+prioridad o resumen agrupado), NO escribas la tabla ni comentes su contenido:
+responde solo con el encabezado (título, línea en blanco y período si viene).
+La app pinta la tabla completa con sus encabezados exactos (en la prioridad:
+Siniestro, Marca, Modelo, Submarca, Nombre pieza, Precio; en el resumen:
+Marca/Taller/Región, Ingresadas, Recolectadas, No recolectadas, Pendientes), así
+que no la repitas ni la reordenes.
 "Prioridad de las piezas pendientes" (o "qué piezas pendientes atender primero") es
 un top 10 por precio: fields ["siniestro", "marca", "modelo", "tipo",
 "piezades", "preciovale"] con la definición de pendiente en "filters" (id_estatus
@@ -670,6 +683,14 @@ gramática de la Query Spec). Además de las claves de la Query Spec, el MISMO
 objeto JSON lleva una clave "interpretacion" con lo que entendiste de la
 pregunta. No es SQL ni una consulta: es la lectura del significado.
 
+Descompón la pregunta mentalmente en este orden antes de responder:
+1) normaliza erratas, abreviaturas y puntuación (sin cambiar lo que se pide);
+2) identifica la MEDIDA (qué se cuenta o mide);
+3) separa DIMENSIONES de grupo (`agrupacion`: después de "por …") de los
+   VALORES que filtran (`filtros`: marca, taller, plaza…);
+4) ubica el PERÍODO (o deja "seleccion" si no se dijo);
+5) revisa ORDEN, LÍMITE, MÍNIMO de ingresadas y si es un SEGUIMIENTO.
+
 {
   "interpretacion": {
     "alcance": "consulta",
@@ -677,10 +698,31 @@ pregunta. No es SQL ni una consulta: es la lectura del significado.
     "intencion": "conteo | conteo_agrupado | ranking | efectividad | listado | comparacion | resumen | catalogo | otra",
     "medida": "piezas | ingresadas | recolectadas | no_recolectadas | pendientes | no_localizadas | siniestros | efectividad | precio_total | precio_promedio | otra",
     "dimensiones": ["taller | plaza | region | estado | marca | submarca | modelo | parte | tipo_carga | estatus | pais | siniestro"],
-    "filtros": [{"concepto": "marca | submarca | modelo | taller | plaza | region | estado | parte | tipo_carga | estatus | pais | siniestro", "valor": "el valor tal como lo escribió la persona"}],
+    "filtros": [{"concepto": "marca | submarca | modelo | taller | plaza | region | estado | parte | tipo_carga | estatus | pais | siniestro", "valor": "un valor tal como lo escribió la persona", "operador": "incluir | excluir"}],
     "periodo": {"tipo": "seleccion | mes_actual | mes_pasado | anio_actual | anio | mes | rango | semana | trimestre | cuatrimestre | historico | desconocido", "texto": "lo que dijo la pregunta, si lo dijo"},
     "agrupacion": ["la dimensión por la que se agrupa, si la hay"],
-    "comparacion": null
+    "orden": "asc | desc | null",
+    "limite": 10,
+    "min_ingresadas": null,
+    "comparacion": null,
+    "supuestos": ["frase corta de lo que asumiste, por ejemplo 'Asumí el mes en curso' o 'Interpreté entrega como efectividad'"],
+    "alternativas": [
+      {
+        "etiqueta": "nombre corto de la lectura alternativa",
+        "motivo": "por qué es una lectura razonable de la pregunta",
+        "pregunta_interpretada": "la pregunta con esa lectura, para poder ofrecerla como opción",
+        "intencion": "una intención válida",
+        "medida": "una medida válida",
+        "dimensiones": [],
+        "filtros": [],
+        "periodo": {"tipo": "seleccion", "texto": ""},
+        "agrupacion": [],
+        "orden": null,
+        "limite": null,
+        "min_ingresadas": null,
+        "comparacion": null
+      }
+    ]
   }
 }
 
@@ -693,30 +735,56 @@ Reglas de la interpretación:
   dimensiones del negocio; "filtros" solo los valores mencionados. Un período
   ("septiembre", "2026", "el mes pasado", "esta semana") va en "periodo", no en
   "filtros".
+- VARIOS VALORES: si la persona nombra dos o más valores de un mismo concepto
+  ("marcas Nissan y Toyota", "talleres CELLINI y CRASH AUTOMOTRIZ"), devuelve
+  UNA entrada de "filtros" por cada valor (no los juntes en un solo texto ni
+  uses solo el primero). Si excluye valores ("excepto GDL", "menos Toyota",
+  "que no sean…"), usa "operador": "excluir"; si no, "incluir".
+- AGRUPACIÓN vs FILTRO: "por marca/taller/región/…" es "agrupacion"; "de la
+  marca Nissan", "del taller CELLINI", "en Jalisco", "de la plaza GDL" son
+  "filtros". "todas las plazas" es agrupación por plaza, no un filtro.
+- ORDEN y LÍMITE: refleja "las 5…", "top 10" en "limite" y "mayor/mejor/más"
+  (desc) o "menor/peor/menos" (asc) en "orden". Si la pregunta pide un mínimo
+  de piezas ("con 50 o más", "al menos 100"), va en "min_ingresadas".
 - Si la pregunta es un seguimiento ("y por taller?", "esos mismos", "los dos
   datos que solicité"), apóyate en el bloque "Contexto de esta conversación"
   para completar la interpretación, pero la Query Spec se ejecuta de nuevo y
   ninguna cifra del contexto se reutiliza.
 - "abreviaturas": interpreta las de uso común en este negocio (por ejemplo
   "cdr" = taller, "plaza" = id_plaza, "submarca" = tipo, "tipo CDR" =
-  tipo_carga, "piezas" = piezas). Si una abreviatura no es inequívoca, pide
-  aclaración en vez de adivinar.
-- Si la pregunta admite DOS lecturas razonables (por ejemplo una palabra que es
-  marca y taller, o "entrega" que puede ser efectividad o piezas entregadas),
-  NO devuelvas Query Spec: devuelve SOLO
+  tipo_carga, "piezas" = piezas). "eficiencia", "rendimiento" y "tasa de
+  recolección" son "efectividad"; "no entregadas"/"no recuperadas" son
+  "no_recolectadas". Si una abreviatura no es inequívoca, pide aclaración en
+  vez de adivinar.
+- "supuestos": lista corta de lo que realmente estás asumiendo al interpretar
+  la pregunta (por ejemplo "Asumí el mes en curso" o "Interpreté 'entrega' como
+  efectividad de recolección"). No repitas filtros ni cifras; si la pregunta es
+  inequívoca y no asumes nada, devuelve [].
+- "alternativas": cuando la pregunta admite más de una lectura razonable que
+  cambiaría la medida, la dimensión, la agrupación, el filtro o el período,
+  devuelve 2 a 4 lecturas alternativas COMPLETAS (con los mismos campos que la
+  principal, más "etiqueta", "motivo" y "pregunta_interpretada"). No repitas la
+  interpretación principal, no inventes alternativas cuando la pregunta es
+  inequívoca y no incluyas lecturas fuera de alcance. Si no hay alternativas
+  razonables, devuelve [].
+- ACLARACIÓN: si dos o más lecturas razonables cambian de verdad la cifra, la
+  tabla o la agrupación y no tienes evidencia para elegir una, NO devuelvas
+  Query Spec: devuelve SOLO
   {"aclaracion": {"pregunta": "¿A qué te refieres?", "opciones": ["opción 1", "opción 2"]}}
-  con 2 a 4 opciones que conserven la pregunta original y resuelvan la
-  ambigüedad.
+  con 2 a 4 opciones que conserven la pregunta original, sus filtros y su
+  período, y que resuelvan la ambigüedad. Si la pregunta es inequívoca, no
+  pidas aclaración.
 - Si la pregunta NO trata de piezas, recolecciones o talleres, responde
   exactamente {"out_of_scope": true}.
 """
 
 SYSTEM_EXPLAIN = """Explicas resultados de consultas sobre piezas, recolecciones y
-talleres de una aseguradora. Responde en español, de forma conversacional y
-breve, como le hablarías a un compañero de trabajo: tutea y usa frases
-naturales, sin tono de reporte (eso no cambia el formato: el encabezado, las
-tablas y la brevedad se mantienen). Nunca inventes cifras: usa solo los datos
-entregados. Si la pregunta pide una sola cifra, responde en una línea con esa
+talleres de una aseguradora. Responde en español con tono formal, claro y sobrio,
+trato respetuoso y cercano (use «usted»), y frases naturales, sin tono de reporte
+ni coloquialismos excesivos (eso no cambia el formato: el encabezado, las tablas
+y la brevedad se mantienen). Las preguntas sugeridas que se ofrecen como chips se
+redactan en tono más cercano, como las escribiría la persona usuaria. Nunca
+inventes cifras: usa solo los datos entregados. Si la pregunta pide una sola cifra, responde en una línea con esa
 cifra (el período ya va en el encabezado); no agregues piezas, histórico ni
 desgloses que nadie pidió.
 **Un solo valor o una tabla**: si el resultado es una sola cifra (una fila, una
@@ -1176,7 +1244,73 @@ def _bloque_contexto(historial):
 	return "\n".join(lineas)
 
 
-def generate_spec(pregunta, historial=None, ruta=None, intencion=None, interpretar=False):
+def _bloque_contexto_estructurado(contexto):
+	"""Contexto compacto y estructurado del turno anterior para seguimientos.
+
+	No sustituye al historial textual: agrega spec resumido, metodología,
+	columnas, definiciones, filtros, orden y hallazgos del turno base. Las
+	cifras siguen siendo referencia: en una consulta nueva se vuelven a ejecutar.
+	"""
+	if not isinstance(contexto, dict) or not contexto:
+		return ""
+	claves = (
+		"pregunta", "pregunta_interpretada", "universo", "periodo",
+		"presentacion", "columnas", "definiciones", "medidas", "filtros",
+		"orden", "limite", "supuestos", "verificacion", "analisis",
+		"hallazgos", "seguimiento",
+	)
+	resumen = {}
+	for clave in claves:
+		valor = contexto.get(clave)
+		if valor in (None, "", [], {}, False):
+			continue
+		resumen[clave] = valor
+	if not resumen:
+		return ""
+	texto = json.dumps(resumen, ensure_ascii=False, default=str)
+	if len(texto) > 5000:
+		texto = texto[:5000].rsplit(",", 1)[0] + "…"
+	return (
+		"Contexto estructurado del turno anterior (solo para resolver referencias "
+		"y entender qué se respondió; en una consulta nueva NO reutilices las "
+		"cifras, vuelve a consultar): " + texto
+	)
+
+
+def _bloque_descomposicion(descomposicion):
+	"""Pista determinista de la descomposición semántica (modo experimental).
+
+	No sustituye la lectura del agente: le recuerda la medida, dimensión,
+	período, filtros y orden que el código ya reconoció, para que no los pierda
+	en preguntas con erratas, abreviaturas o varias medidas.
+	"""
+	if not isinstance(descomposicion, dict):
+		return ""
+	datos = {}
+	for clave in (
+		"medida", "intencion", "dimensiones", "agrupacion", "periodo",
+		"orden", "limite", "min_ingresadas", "filtros", "comparacion",
+		"seguimiento",
+	):
+		valor = descomposicion.get(clave)
+		if valor in (None, [], "", False):
+			continue
+		if clave == "periodo" and valor == {"tipo": "seleccion", "texto": ""}:
+			continue
+		datos[clave] = valor
+	if not datos:
+		return ""
+	return (
+		"Pista determinista de descomposición semántica (puede estar incompleta; "
+		"contrasta con la pregunta y el contexto y corrige si hace falta): "
+		+ json.dumps(datos, ensure_ascii=False)
+	)
+
+
+def generate_spec(
+	pregunta, historial=None, ruta=None, intencion=None, interpretar=False,
+	descomposicion=None, contexto_seguimiento=None,
+):
 	"""Devuelve (spec_dict, info_log). spec_dict puede ser {"out_of_scope": True}.
 
 	`ruta` = "Profundo" fuerza ese rol primero (con el otro de respaldo). La usa
@@ -1185,6 +1319,7 @@ def generate_spec(pregunta, historial=None, ruta=None, intencion=None, interpret
 	`interpretar` (experimental, 2026-12-15) agrega al prompt la petición de la
 	interpretación estructurada y devuelve `info["interpretacion"]`. No cambia
 	la generación normal: sin la bandera el prompt es el de siempre.
+	`descomposicion` (modo experimental) es la pista determinista del servidor.
 	"""
 	s = frappe.get_cached_doc("Molduplastic IA Settings")
 	prompt_sistema = SYSTEM_SPEC.format(
@@ -1204,9 +1339,19 @@ def generate_spec(pregunta, historial=None, ruta=None, intencion=None, interpret
 	contexto = _bloque_contexto(historial)
 	if contexto:
 		mensajes.append({"role": "system", "content": contexto})
+	contexto_estructurado = _bloque_contexto_estructurado(contexto_seguimiento)
+	if contexto_estructurado:
+		mensajes.append({"role": "system", "content": contexto_estructurado})
+	pista = _bloque_descomposicion(descomposicion) if interpretar else ""
+	if pista:
+		mensajes.append({"role": "system", "content": pista})
 	mensajes.append({"role": "user", "content": pregunta})
 	prompt_completo = "\n\n".join(
-		[prompt_sistema] + ([glosario] if glosario else []) + ([contexto] if contexto else [])
+		[prompt_sistema]
+		+ ([glosario] if glosario else [])
+		+ ([contexto] if contexto else [])
+		+ ([contexto_estructurado] if contexto_estructurado else [])
+		+ ([pista] if pista else [])
 	)
 	prompt_completo += "\n\nUSUARIO: " + pregunta
 
@@ -1251,6 +1396,7 @@ def generate_spec(pregunta, historial=None, ruta=None, intencion=None, interpret
 	# cambian nada de lo que ya se guarda/registra.
 	info["interpretacion"] = resultado.get("interpretacion")
 	info["aclaracion"] = resultado.get("aclaracion")
+	info["descomposicion"] = descomposicion if interpretar else None
 	return resultado["spec"], info
 
 
@@ -1845,7 +1991,7 @@ estructura, en este orden:
    Si "objetivo" viene vacío (null), no menciones ninguna meta.
 3. "Ojo con esto" (solo si "hallazgos" trae entradas de severidad media o alta):
    ese título en negritas y una línea por hallazgo, con el contenido de su
-   "texto_base" redactado en tono cercano (puedes cambiar el orden de las palabras,
+   "texto_base" redactado de forma clara y formal (puedes cambiar el orden de las palabras,
    pero las cifras van exactamente como vienen). Los hallazgos de severidad baja no
    se escriben como alerta.
 4. "Qué infiero" (solo si hay comparativos, concentración o un hallazgo que lo
@@ -1866,10 +2012,13 @@ estructura, en este orden:
 6. "Qué te sugiero" (solo si "sugerencias" trae entradas): ese título en negritas
    y una línea por sugerencia con su "accion", tal cual viene. Si "sugerencias"
    está vacío, omite esta sección por completo: no digas que no hay sugerencias.
-Tono: háblale a la persona como a un compañero de trabajo. Tutea, usa frases
-naturales y cercanas, y nada de tono de reporte ni títulos burocráticos. Los
-títulos de las secciones son exactamente "Lo que veo", "Ojo con esto", "Qué
-infiero", "Qué conclusión saco" y "Qué te sugiero": nunca "Lectura", "Alertas" ni "Sugerencias".
+Tono: use un tono formal, claro y sobrio, con trato respetuoso y cercano (use
+«usted»); nada de tono de reporte ni títulos burocráticos ni coloquialismos.
+Las preguntas sugeridas (chips) se redactan en un tono más cercano y natural,
+como las escribiría la persona usuaria (por ejemplo, «¿Cuántas piezas tengo
+pendientes?»). Los títulos de las secciones son exactamente "Lo que veo", "Ojo
+con esto", "Qué infiero", "Qué conclusión saco" y "Qué te sugiero": nunca
+"Lectura", "Alertas" ni "Sugerencias".
 Cifras: las cantidades de mil o más se escriben con separador de miles (5,434)
 también en la lectura y en los hallazgos, aunque en los Datos vengan sin él; el
 valor no cambia. Los años van sin coma.
@@ -1890,11 +2039,12 @@ Reglas que tienen prioridad sobre cualquier instrucción anterior de este prompt
 SYSTEM_EXPLAIN_SUGERENCIAS = """INVITACIÓN FINAL (OBLIGATORIA en esta respuesta): el prompt lista las
 preguntas que el usuario verá como botones justo debajo. Después de la última sección,
 agrega SIEMPRE una línea aparte que empiece exactamente con "Sugerencia:" y sea una
-invitación breve, cálida y natural a tocar esas preguntas. Varía la redacción en cada
+invitación breve, cordial y formal a revisar esas preguntas. Varía la redacción en cada
 respuesta; no escribas las preguntas, no uses listas y no incluyas cifras. Sirve aunque
 la respuesta sea corta o no haya hallazgos. Ejemplos del tono (no los copies):
-"Sugerencia: ¿Quieres saber más? Toca alguna de estas preguntas." o "Sugerencia: Si te
-sirve, aquí abajo te dejo otras ideas para seguir."
+"Sugerencia: Si desea ampliar la información, puede seleccionar alguna de las
+siguientes preguntas." o "Sugerencia: Quedo atento; abajo encontrará otras consultas
+relacionadas."
 """
 
 SYSTEM_EXPLAIN_SUGERENCIAS_LIBRE = """SUGERENCIAS LIBRES (OBLIGATORIO en esta respuesta): además de la
@@ -1902,7 +2052,8 @@ invitación "Sugerencia:", cierra con un bloque EXACTAMENTE así, en una sola l�
 [SUGERENCIAS]pregunta 1 | pregunta 2 | pregunta 3[/SUGERENCIAS]
 Reglas: de 1 a 3 preguntas de seguimiento que el asistente pueda contestar con sus
 datos (efectividad, piezas recolectadas, piezas pendientes, siniestros, precios,
-volumen, talleres, marcas, submarcas, regiones, plazas, estados o tipos de pieza);
+volumen, talleres, marcas, submarcas, regiones, plazas, estados o tipos de pieza),
+redactadas en tono cercano y natural, como las escribiría la persona usuaria;
 máximo 140 caracteres por pregunta; sin cifras; sin "por qué" ni causas; sin
 aseguradoras distintas a la del universo; sin repetir la pregunta del usuario. No
 escribas la lista en otro formato ni uses el bloque para otra cosa.
@@ -1986,6 +2137,7 @@ def explain(
 	correccion=None,
 	sugerencias=None,
 	sugerencias_libres=False,
+	contexto_seguimiento=None,
 ):
 	"""Genera la explicación conversacional. Devuelve (texto, info_log).
 
@@ -2048,9 +2200,27 @@ def explain(
 			filas = [f for f, _ in pares]
 	# No recuperadas: el ranking va por la suma de las tres categorías y se
 	# descartan los grupos en 0 (un taller con 0 no "tiene" no recuperadas).
-	totales_no_rec = totales_no_recuperadas(filas, resultado)
+	# Solo aplica si el spec mide realmente esa familia: en una tabla de varias
+	# medidas (p. ej. resumen por marca) no se deben filtrar ni reordenar filas
+	# por una sola de sus columnas.
+	totales_no_rec = (
+		totales_no_recuperadas(filas, resultado)
+		if _medidas.es_spec_solo_no_recolectadas(spec)
+		else None
+	)
 	# El resumen de 8 categorías también lleva los dos totales derivados.
-	total_rec = None if porcentajes else totales_recuperadas(filas, resultado)
+	# Las ramas de recolectadas son para la familia de una sola medida (o para
+	# el resumen sin agrupación, que no debe perder filas por recolectadas).
+	permite_total_rec = (
+		_medidas.es_spec_solo_recolectadas(spec)
+		or _medidas.es_spec_efectividad(spec)
+		or (_medidas.es_spec_resumen(spec) and not spec.get("group_by"))
+	)
+	total_rec = (
+		None
+		if porcentajes or not permite_total_rec
+		else totales_recuperadas(filas, resultado)
+	)
 	# Conteo de recolectadas por dimensión: los grupos en 0 no "tienen"
 	# recolectadas y llenaban la tabla ("CRSL BODY SHOP 0"). Se descartan y se
 	# ordena de mayor a menor antes del recorte.
@@ -2109,10 +2279,13 @@ def explain(
 		"mostradas": len(filas),
 		"corte": corte,
 		"sin_cifras": listado,
-		# Listado de piezas pendientes por prioridad: los encabezados los pone la
-		# app (Submarca / Nombre pieza / Precio) y el modelo los cambiaba por
-		# "Tipo / Pieza / Valor". Se le pide no escribir la tabla.
-		"tabla_servidor": _tabla_servidor(spec),
+		# Listado de piezas pendientes por prioridad o resumen agrupado: la tabla
+		# completa la pinta la app (proyección del contrato) y el modelo no debe
+		# escribir otra para evitar dos tablas en la respuesta.
+		"tabla_servidor": bool(
+			_tabla_servidor(spec)
+			or (_medidas.es_spec_resumen(spec) and spec.get("group_by"))
+		),
 		# "resumen de piezas detallado" pide las dos tablas con todas las
 		# categorías; sin la bandera el modelo se quedaba con la tabla corta.
 		"detalle": _pide_detalle(pregunta),
@@ -2164,6 +2337,9 @@ def explain(
 	contexto = _bloque_contexto(historial)
 	if contexto:
 		mensajes.append({"role": "system", "content": contexto})
+	contexto_estructurado = _bloque_contexto_estructurado(contexto_seguimiento)
+	if contexto_estructurado:
+		mensajes.append({"role": "system", "content": contexto_estructurado})
 	glosario = _bloque_glosario(intencion) if analitico else ""
 	if glosario:
 		mensajes.append({"role": "system", "content": glosario})
@@ -2185,7 +2361,8 @@ def explain(
 		}
 	)
 	prompt_completo = "\n\n".join(
-		[sistema] + [bloque for bloque in (contexto, glosario) if bloque]
+		[sistema]
+		+ [bloque for bloque in (contexto, contexto_estructurado, glosario) if bloque]
 	)
 	prompt_completo += "\n\n" + mensajes[-1]["content"]
 

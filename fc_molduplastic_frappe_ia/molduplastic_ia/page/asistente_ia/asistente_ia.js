@@ -44,6 +44,8 @@ frappe.pages["asistente-ia"].on_page_load = function (wrapper) {
 		periodo_desde: periodoGuardado.desde,
 		periodo_hasta: periodoGuardado.hasta,
 		periodos: [],
+		contexto_actual: null,
+		bienvenida: null,
 	};
 
 	$(`
@@ -95,6 +97,33 @@ frappe.pages["asistente-ia"].on_page_load = function (wrapper) {
 			.ia-chart { margin-top: 8px; }
 			.ia-tokens-badge { margin: 0 8px 0 0; cursor: pointer; white-space: nowrap; }
 			.ia-total-row { font-weight: 600; border-top: 2px solid var(--border-color); }
+			.ia-metodologia { margin-top: 8px; padding-top: 6px; border-top: 1px dashed var(--border-color); font-size: 12px; color: var(--text-muted); }
+			.ia-metodologia details { margin-top: 4px; }
+			.ia-metodologia details > summary { cursor: pointer; color: var(--text-muted); user-select: none; }
+			.ia-met-cuerpo { margin-top: 6px; color: var(--text-color); }
+			.ia-met-seccion { margin-bottom: 8px; }
+			.ia-met-seccion h6 { margin: 0 0 3px; font-size: 12px; font-weight: 600; }
+			.ia-met-seccion ul { margin: 0 0 0 18px; padding: 0; }
+			.ia-met-seccion table { width: 100%; border-collapse: collapse; font-size: 11px; }
+			.ia-met-seccion th, .ia-met-seccion td { border: 1px solid var(--border-color); padding: 2px 6px; text-align: left; vertical-align: top; }
+			.ia-metodologia pre { white-space: pre-wrap; word-break: break-word; max-height: 220px; overflow: auto; background: var(--bg-light-gray); padding: 6px; border-radius: 4px; color: var(--text-color); }
+			.ia-met-def { border-bottom: 1px dotted var(--text-muted); cursor: help; }
+			.ia-met-actions { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
+			.ia-traz-tabla { width: 100%; border-collapse: collapse; font-size: 11px; margin-top: 4px; }
+			.ia-traz-tabla th, .ia-traz-tabla td { border: 1px solid var(--border-color); padding: 3px 6px; text-align: left; vertical-align: top; }
+			#ia-contexto-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin: 2px 0 6px; font-size: 12px; color: var(--text-muted); }
+			.ia-ctx-chip { display: inline-flex; align-items: center; gap: 4px; padding: 2px 8px; border: 1px solid var(--border-color); border-radius: 12px; background: var(--card-bg); color: var(--text-color); font-size: 11px; }
+			.ia-ctx-x { cursor: pointer; color: var(--text-muted); font-weight: 600; padding: 0 2px; }
+			.ia-ctx-x:hover { color: var(--red-600, #c62828); }
+			#ia-bienvenida { border: 1px solid var(--border-color); border-radius: 8px; background: var(--card-bg); padding: 12px 14px; margin-bottom: 10px; }
+			#ia-bienvenida h5 { margin: 0 0 6px; font-size: 15px; }
+			#ia-bienvenida p { margin: 0 0 8px; color: var(--text-muted); font-size: 12px; }
+			#ia-bienvenida .ia-bienvenida-ejemplos { display: flex; flex-wrap: wrap; gap: 6px; }
+			.ia-acciones-ctx { margin-top: 8px; display: flex; flex-direction: column; gap: 6px; }
+			.ia-accion-grupo { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+			.ia-accion-grupo-titulo { font-size: 11px; color: var(--text-muted); min-width: 76px; }
+			.ia-tbl td.ia-drill { cursor: pointer; color: var(--primary); text-decoration: underline dotted; }
+			.ia-sugeridas-ocultar { margin-left: 8px; font-size: 11px; color: var(--text-muted); cursor: pointer; text-decoration: underline; }
 		</style>
 		<div id="ia-app">
 			<div id="ia-side">
@@ -114,6 +143,8 @@ frappe.pages["asistente-ia"].on_page_load = function (wrapper) {
 					title="Desde la fecha de creación más antigua de las piezas hasta su última actualización.">
 					<span id="ia-periodo-txt"></span>
 				</div>
+				<div id="ia-contexto-bar" style="display:none"></div>
+				<div id="ia-bienvenida" style="display:none"></div>
 				<div id="ia-msgs"></div>
 				<div id="ia-sugerencias"></div>
 				<div id="ia-periodo-row" style="display:none">
@@ -577,13 +608,339 @@ frappe.pages["asistente-ia"].on_page_load = function (wrapper) {
 		return div;
 	}
 
-	function addTabla(div, tabla, spec, coberturaTxt, idx, omitirTabla, htmlDespues) {
-		if (!tabla || !tabla.columnas) return;
+	function normalizarTexto(s) {
+		return String(s == null ? "" : s)
+			.normalize("NFD").replace(/[\u0300-\u036f]/g, "").trim().toLowerCase();
+	}
+
+	function definicionColumna(m, col) {
+		const met = m && m.metodologia;
+		const defs = met && met.definiciones;
+		if (!defs) return null;
+		if (defs[col]) return defs[col];
+		const titulo = tituloColumna(col);
+		if (defs[titulo]) return defs[titulo];
+		const buscado = normalizarTexto(col);
+		const buscadoTitulo = normalizarTexto(titulo);
+		let hallado = null;
+		Object.entries(defs).forEach(([clave, valor]) => {
+			if (hallado) return;
+			const k = normalizarTexto(clave);
+			if (k === buscado || k === buscadoTitulo) hallado = valor;
+		});
+		return hallado;
+	}
+
+	function seccionMetodologia(contenedor, titulo, constructor) {
+		const sec = $("<div>").addClass("ia-met-seccion").appendTo(contenedor);
+		$("<h6>").text(titulo).appendTo(sec);
+		constructor(sec);
+		return sec;
+	}
+
+	function agregarListaMetodologia(sec, items) {
+		const ul = $("<ul>").appendTo(sec);
+		(items || []).forEach((item) => $("<li>").text(String(item)).appendTo(ul));
+	}
+
+	function exportarCSV(i) {
+		const m = mensajes[i];
+		if (!m || !m.tabla || !m.tabla.columnas) return;
+		const escCSV = (v) => {
+			const texto = v == null ? "" : String(v);
+			return /[",\n\r]/.test(texto) ? '"' + texto.replace(/"/g, '""') + '"' : texto;
+		};
+		const lineas = [];
+		lineas.push(m.tabla.columnas.map(escCSV).join(","));
+		(m.tabla.filas || []).forEach((fila) => lineas.push((fila || []).map(escCSV).join(",")));
+		if (m.tabla.fila_total && m.tabla.fila_total.length) {
+			lineas.push((m.tabla.fila_total || []).map(escCSV).join(","));
+		}
+		const contenido = "\ufeff" + lineas.join("\r\n");
+		const blob = new Blob([contenido], { type: "text/csv;charset=utf-8;" });
+		const url = URL.createObjectURL(blob);
+		const a = document.createElement("a");
+		const met = m.metodologia;
+		const base = (met && met.titulo ? met.titulo : "respuesta_asistente_ia")
+			.replace(/[^\w\-]+/g, "_").slice(0, 60).toLowerCase();
+		a.href = url;
+		a.download = base + ".csv";
+		document.body.appendChild(a);
+		a.click();
+		document.body.removeChild(a);
+		setTimeout(() => URL.revokeObjectURL(url), 1000);
+	}
+
+	function tablaHtmlSimple(tabla) {
+		const cont = $("<div>");
+		if (!tabla || !tabla.columnas || !tabla.columnas.length) {
+			$("<div>").addClass("text-muted").text("Sin tabla.").appendTo(cont);
+			return cont;
+		}
+		const t = $("<table>").addClass("ia-traz-tabla").appendTo(cont);
+		const trh = $("<tr>").appendTo($("<thead>").appendTo(t));
+		tabla.columnas.forEach((c) => $("<th>").text(tituloColumna(c)).appendTo(trh));
+		const tb = $("<tbody>").appendTo(t);
+		(tabla.filas || []).forEach((fila) => {
+			const tr = $("<tr>").appendTo(tb);
+			(fila || []).forEach((v) => $("<td>").text(esc(v)).appendTo(tr));
+		});
+		if (tabla.fila_total && tabla.fila_total.length) {
+			const tr = $("<tr>").addClass("ia-total-row").appendTo(tb);
+			tabla.fila_total.forEach((v) => $("<td>").text(esc(v)).appendTo(tr));
+		}
+		return cont;
+	}
+
+	function verTrazabilidad(i) {
+		const m = mensajes[i];
+		if (!m || !m.mensaje_id || !state.conv) {
+			frappe.msgprint("Esta respuesta no tiene trazabilidad guardada.");
+			return;
+		}
+		frappe.call(API + ".trazabilidad_mensaje", {
+			conversacion: state.conv,
+			mensaje_id: m.mensaje_id,
+		}).then((r) => {
+			const d = (r && r.message) || {};
+			if (!d.ok) {
+				frappe.msgprint(d.mensaje || "No se pudo obtener la trazabilidad.");
+				return;
+			}
+			const dialog = new frappe.ui.Dialog({
+				title: "Trazabilidad de la respuesta",
+				size: "large",
+				fields: [{ fieldtype: "HTML", fieldname: "contenido" }],
+			});
+			const cont = dialog.fields_dict.contenido.$wrapper.empty();
+			const met = d.metodologia || {};
+			seccionMetodologia(cont, "Datos del turno", (sec) => {
+				const items = [
+					"Pregunta: " + (d.pregunta || ""),
+					"Mensaje ID: " + (d.mensaje_id || ""),
+					"Consulta ID: " + (d.consulta_id || "—"),
+					"Fecha: " + (d.fecha_hora || ""),
+					"Universo: " + (d.universo || ""),
+					"Versión metodología: " + (d.version_metodologia || met.version || ""),
+					"Modo: " + ((met.verificacion && met.verificacion.modo) || met.modo_respuesta || ""),
+					"Verificación: " + ((met.verificacion && met.verificacion.estado) || ""),
+				];
+				agregarListaMetodologia(sec, items);
+			});
+			if (met.consulta) {
+				seccionMetodologia(cont, "Consulta estructurada", (sec) => {
+					$("<pre>").text(JSON.stringify(met.consulta, null, 2)).appendTo(sec);
+				});
+			}
+			if ((d.logs || []).length) {
+				seccionMetodologia(cont, "Bitácora del turno", (sec) => {
+					const t = $("<table>").addClass("ia-traz-tabla").appendTo(sec);
+					const cols = d.admin
+						? ["operacion", "estado", "verificacion", "proveedor", "modelo", "tokens_entrada", "tokens_salida", "latencia_ms", "latencia_total_ms", "error"]
+						: ["operacion", "estado", "verificacion", "latencia_ms"];
+					const trh = $("<tr>").appendTo($("<thead>").appendTo(t));
+					cols.forEach((c) => $("<th>").text(c).appendTo(trh));
+					const tb = $("<tbody>").appendTo(t);
+					d.logs.forEach((row) => {
+						const tr = $("<tr>").appendTo(tb);
+						cols.forEach((c) => {
+							let val = row[c];
+							if (typeof val === "boolean") val = val ? "Sí" : "No";
+							$("<td>").text(val == null ? "" : String(val)).appendTo(tr);
+						});
+					});
+				});
+			}
+			if (d.admin && d.sql_preview && d.sql_preview.length) {
+				seccionMetodologia(cont, "SQL de auditoría (admin)", (sec) => {
+					d.sql_preview.forEach((q) => {
+						$("<div>").addClass("small").text(q.etiqueta || "Consulta").appendTo(sec);
+						$("<pre>").text(q.sql || "").appendTo(sec);
+						if (q.parametros && q.parametros.length) {
+							$("<pre>").text("Parámetros: " + JSON.stringify(q.parametros)).appendTo(sec);
+						}
+					});
+				});
+			}
+			dialog.show();
+		});
+	}
+
+	function recalcularRespuesta(i) {
+		const m = mensajes[i];
+		if (!m || !m.mensaje_id || !state.conv) {
+			frappe.msgprint("Esta respuesta no se puede recalcular.");
+			return;
+		}
+		frappe.call(API + ".recalcular_mensaje", {
+			conversacion: state.conv,
+			mensaje_id: m.mensaje_id,
+		}).then((r) => {
+			const d = (r && r.message) || {};
+			if (!d.ok) {
+				frappe.msgprint(d.mensaje || "No se pudo recalcular la respuesta.");
+				return;
+			}
+			const dialog = new frappe.ui.Dialog({
+				title: "Recalcular respuesta",
+				size: "large",
+				fields: [{ fieldtype: "HTML", fieldname: "contenido" }],
+			});
+			const cont = dialog.fields_dict.contenido.$wrapper.empty();
+			const etiqueta = d.coincide ? "Coincide con la respuesta original" : "Los datos cambiaron";
+			$("<div>").addClass(d.coincide ? "alert alert-success" : "alert alert-warning")
+				.text(d.mensaje || etiqueta).appendTo(cont);
+			seccionMetodologia(cont, "Respuesta original (snapshot)", (sec) => {
+				sec.append(tablaHtmlSimple(d.original));
+			});
+			seccionMetodologia(cont, "Re-ejecución actual", (sec) => {
+				sec.append(tablaHtmlSimple(d.actual));
+			});
+			dialog.show();
+		});
+	}
+
+	function addBloqueMetodologia(div, m) {
+		// La misma ficha "Cómo se calculó" se muestra a todos los usuarios
+		// (decisión del dueño, 2026-12-17): administrador y usuarios de
+		// aseguradora ven la misma metodología.
+		const met = m && m.metodologia;
+		if (!met) return;
+		const bloque = $("<div>").addClass("ia-metodologia").appendTo(div);
+		// Los chips de trazabilidad (orden, filas, período, universo, frescura,
+		// verificación y filtros) se retiraron de la app (dueño, 2026-12-17):
+		// la información sigue disponible dentro de "Cómo se calculó".
+		const details = $("<details>").appendTo(bloque);
+		$("<summary>").text("Cómo se calculó").appendTo(details);
+		const cuerpo = $("<div>").addClass("ia-met-cuerpo").appendTo(details);
+
+		seccionMetodologia(cuerpo, "Pregunta e interpretación", (sec) => {
+			agregarListaMetodologia(sec, [
+				"Pregunta original: " + (met.pregunta_original || ""),
+				(met.pregunta_interpretada ? "Pregunta interpretada: " + met.pregunta_interpretada : "Pregunta interpretada: igual a la original"),
+				"Intención: " + (met.intencion || ""),
+				"Modo de respuesta: " + (met.modo_respuesta || ""),
+				"Presentación: " + (met.presentacion || ""),
+			]);
+		});
+		seccionMetodologia(cuerpo, "Período, universo y frescura", (sec) => {
+			const items = [
+				"Período: " + ((met.periodo && met.periodo.texto) || "—"),
+				"Universo: " + (met.universo || "—"),
+			];
+			if (met.periodo && (met.periodo.desde || met.periodo.hasta)) {
+				items.push(`Rango exacto: ${met.periodo.desde || ""} a ${met.periodo.hasta || ""}`);
+			}
+			if (met.frescura) {
+				if (met.frescura.desde_texto || met.frescura.hasta_texto) {
+					items.push(`Información disponible: del ${met.frescura.desde_texto || ""} al ${met.frescura.hasta_texto || ""}`);
+				}
+				if (met.frescura.ultima_sincronizacion) {
+					items.push("Última sincronización: " + met.frescura.ultima_sincronizacion);
+				}
+			}
+			agregarListaMetodologia(sec, items);
+		});
+		const defs = met.definiciones || {};
+		if (Object.keys(defs).length) {
+			seccionMetodologia(cuerpo, "Definiciones de columnas", (sec) => {
+				const t = $("<table>").appendTo(sec);
+				const trh = $("<tr>").appendTo($("<thead>").appendTo(t));
+				$("<th>").text("Columna").appendTo(trh);
+				$("<th>").text("Definición").appendTo(trh);
+				const tb = $("<tbody>").appendTo(t);
+				Object.entries(defs).forEach(([col, info]) => {
+					const tr = $("<tr>").appendTo(tb);
+					$("<td>").text(col).appendTo(tr);
+					$("<td>").text((info && info.definicion) || "").appendTo(tr);
+				});
+			});
+		}
+		if (met.filtros && met.filtros.length) {
+			seccionMetodologia(cuerpo, "Filtros aplicados", (sec) => {
+				agregarListaMetodologia(sec, met.filtros.map((f) => f.texto));
+			});
+		}
+		if (met.orden && (met.orden.texto || met.limite)) {
+			seccionMetodologia(cuerpo, "Orden y límite", (sec) => {
+				agregarListaMetodologia(sec, [
+					"Orden: " + ((met.orden && met.orden.texto) || "sin orden explícito"),
+					"Límite: " + (met.limite == null ? "sin límite" : met.limite),
+					"Filas mostradas: " + (met.mostradas == null ? "—" : met.mostradas)
+						+ (met.total_filas && met.total_filas > met.mostradas ? " de " + met.total_filas : ""),
+				]);
+			});
+		}
+		if (met.supuestos && met.supuestos.length) {
+			seccionMetodologia(cuerpo, "Supuestos y notas", (sec) => {
+				agregarListaMetodologia(sec, met.supuestos);
+			});
+		}
+		if (met.proyeccion) {
+			seccionMetodologia(cuerpo, "Proyección de salida", (sec) => {
+				const p = met.proyeccion || {};
+				const items = [];
+				if (p.canonica) items.push("Proyección canónica automática del resumen.");
+				items.push("Columnas pedidas: " + ((p.pedida || []).join(", ") || "no explícitas"));
+				items.push("Columnas expandidas: " + ((p.expandida || []).join(", ") || "—"));
+				items.push("Columnas producidas: " + ((p.producida || []).join(", ") || "—"));
+				if (p.validacion) {
+					items.push("Validación de salida: " + (p.validacion.cumple ? "cumple" : "no cumple"));
+				}
+				agregarListaMetodologia(sec, items);
+			});
+		}
+		if (met.cobertura && met.cobertura.texto) {
+			seccionMetodologia(cuerpo, "Cobertura de datos", (sec) => {
+				$("<div>").text(met.cobertura.texto).appendTo(sec);
+			});
+		}
+		if (met.consulta) {
+			seccionMetodologia(cuerpo, "Consulta estructurada", (sec) => {
+				$("<pre>").text(JSON.stringify(met.consulta, null, 2)).appendTo(sec);
+			});
+		}
+		const acciones = $("<div>").addClass("ia-met-actions").appendTo(cuerpo);
+		if (m.mensaje_id && state.conv) {
+			$("<button>").addClass("btn btn-default btn-xs").text("Ver trazabilidad")
+				.on("click", () => verTrazabilidad(mensajes.indexOf(m))).appendTo(acciones);
+			// Recalcular re-ejecuta la consulta guardada con el mismo usuario y
+			// alcance; está disponible para el dueño de la conversación.
+			$("<button>").addClass("btn btn-default btn-xs").text("Recalcular")
+				.on("click", () => recalcularRespuesta(mensajes.indexOf(m))).appendTo(acciones);
+		}
+		if (met.version) {
+			$("<span>").addClass("text-muted small").css("align-self", "center")
+				.text("Metodología v" + met.version).appendTo(acciones);
+		}
+	}
+
+	function addTabla(div, tabla, spec, coberturaTxt, idx, omitirTabla, htmlDespues, mensaje) {
+		if (!tabla || !tabla.columnas) return false;
 		if (!omitirTabla) {
+			const specs = (mensaje && mensaje.spec) || spec || {};
+			const dimFields = Array.isArray(specs.group_by) ? specs.group_by : [];
+			const dimCols = {};
+			tabla.columnas.forEach((c, i) => {
+				const tcol = normalizarTexto(tituloColumna(c));
+				dimFields.forEach((f) => {
+					if (
+						normalizarTexto(tituloColumna(f)) === tcol ||
+						normalizarTexto(f) === tcol
+					) {
+						dimCols[i] = f;
+					}
+				});
+			});
 			const t = $("<table>").addClass("ia-tbl");
 			const thead = $("<thead>").appendTo(t);
 			const trh = $("<tr>").appendTo(thead);
-			tabla.columnas.forEach((c) => $("<th>").text(tituloColumna(c)).appendTo(trh));
+			tabla.columnas.forEach((c) => {
+				const th = $("<th>").text(tituloColumna(c));
+				const def = definicionColumna(mensaje, c);
+				if (def && def.definicion) th.addClass("ia-met-def").attr("title", def.definicion);
+				th.appendTo(trh);
+			});
 			const tb = $("<tbody>").appendTo(t);
 			// Sin fila de total calculada por el chat: el servidor manda
 			// `fila_total` aparte (dueño, 2026-12-07) y aquí solo se pinta. Las
@@ -591,7 +948,29 @@ frappe.pages["asistente-ia"].on_page_load = function (wrapper) {
 			const todas = tabla.filas || [];
 			todas.slice(0, 50).forEach((f) => {
 				const tr = $("<tr>").appendTo(tb);
-				f.forEach((v) => $("<td>").text(esc(v)).appendTo(tr));
+				f.forEach((v, i) => {
+					const td = $("<td>").text(esc(v)).appendTo(tr);
+					const campo = dimCols[i];
+					const valor = String(v == null ? "" : v).trim();
+					// Drill-down: clic en una dimensión para filtrar por ese valor.
+					// La acción conserva el período y el universo activos.
+					if (
+						campo && valor &&
+						!/^(?:—|sin\s|n\/a|null|-)$/i.test(valor)
+					) {
+						td.addClass("ia-drill").attr(
+							"title",
+							"Clic para filtrar por " + tituloColumna(campo) + ": " + valor
+						).on("click", () => {
+							if (state.cargando) return;
+							enviarPregunta(
+								"Filtrar " + tituloColumna(campo) + ": " + valor,
+								{},
+								{ accion_contextual: { tipo: "filtrar", campo, valor } }
+							);
+						});
+					}
+				});
 			});
 			const total = tabla.fila_total;
 			if (total && total.length) {
@@ -608,6 +987,7 @@ frappe.pages["asistente-ia"].on_page_load = function (wrapper) {
 			// Lectura analítica después de los datos (dueño, 2026-11-22).
 			$(htmlDespues).appendTo(div);
 		}
+		if (mensaje) addBloqueMetodologia(div, mensaje);
 		const acts = $("<div>").addClass("ia-actions").appendTo(div);
 		// Toda tabla con datos se puede graficar: el tipo y los ejes se preguntan
 		// en el diálogo (antes solo aparecía si el modelo pedía render_chart).
@@ -615,9 +995,140 @@ frappe.pages["asistente-ia"].on_page_load = function (wrapper) {
 			$("<button>").addClass("btn btn-default btn-xs").text("Graficar")
 				.on("click", () => preguntarGrafica(idx)).appendTo(acts);
 		}
+		$("<button>").addClass("btn btn-default btn-xs").text("Exportar CSV")
+			.on("click", () => exportarCSV(idx)).appendTo(acts);
+		$("<button>").addClass("btn btn-default btn-xs").text("Copiar tabla")
+			.on("click", () => {
+				const lineas = [];
+				lineas.push((tabla.columnas || []).map((c) => tituloColumna(c)).join("\t"));
+				(tabla.filas || []).forEach((f) => lineas.push((f || []).map((v) => String(v == null ? "" : v)).join("\t")));
+				if (tabla.fila_total && tabla.fila_total.length) {
+					lineas.push((tabla.fila_total || []).map((v) => String(v == null ? "" : v)).join("\t"));
+				}
+				const texto = lineas.join("\n");
+				if (navigator.clipboard && navigator.clipboard.writeText) {
+					navigator.clipboard.writeText(texto).then(
+						() => frappe.show_alert({ message: "Tabla copiada.", indicator: "green" }),
+						() => frappe.msgprint("No se pudo copiar al portapapeles.")
+					);
+				} else {
+					frappe.msgprint("El navegador no permite copiar automáticamente.");
+				}
+			}).appendTo(acts);
 		$("<button>").addClass("btn btn-default btn-xs").text("Guardar reporte")
 			.on("click", () => guardarReporte(idx)).appendTo(acts);
 		$("<div>").attr("id", "chart-" + idx).appendTo(div);
+		return true;
+	}
+
+	function guardarContextoDesde(m) {
+		const met = m && m.metodologia;
+		if (!met) return;
+		state.contexto_actual = {
+			periodo: (met.periodo && met.periodo.texto) || "",
+			universo: met.universo || (state.universo_nombre || ""),
+			filtros: Array.isArray(met.filtros) ? met.filtros : [],
+		};
+		pintarContexto();
+	}
+
+	function pintarContexto() {
+		const $bar = page.body.find("#ia-contexto-bar");
+		$bar.empty();
+		if (state.vista !== "chat" || !state.contexto_actual) {
+			$bar.hide();
+			return;
+		}
+		const ctx = state.contexto_actual;
+		const add = (texto, title) => {
+			if (!texto) return null;
+			return $("<span>").addClass("ia-ctx-chip").text(texto)
+				.attr("title", title || "").appendTo($bar);
+		};
+		if (ctx.periodo) add("Período: " + ctx.periodo, "Período de la última respuesta");
+		if (ctx.universo) add("Universo: " + ctx.universo);
+		(ctx.filtros || []).forEach((f) => {
+			const txt = typeof f === "string" ? f : (f.texto || "");
+			if (!txt) return;
+			const $chip = $("<span>").addClass("ia-ctx-chip").appendTo($bar);
+			$("<span>").text(txt).appendTo($chip);
+			$("<span>").addClass("ia-ctx-x").text("×")
+				.attr("title", "Quitar este filtro")
+				.on("click", () => {
+					if (state.cargando) return;
+					enviarPregunta("Quita el filtro: " + txt);
+				})
+				.appendTo($chip);
+		});
+		$bar.toggle($bar.children().length > 0);
+	}
+
+	function pintarAcciones(div, m) {
+		const acciones = m && m.acciones_contextuales;
+		if (!Array.isArray(acciones) || !acciones.length) return;
+		const $bloque = $("<div>").addClass("ia-acciones-ctx").appendTo(div);
+		const grupos = [];
+		acciones.forEach((a) => {
+			if (!a) return;
+			const nombre = a.grupo || "Acciones";
+			let g = grupos.find((x) => x.nombre === nombre);
+			if (!g) {
+				g = { nombre, items: [] };
+				grupos.push(g);
+			}
+			g.items.push(a);
+		});
+		grupos.forEach((g) => {
+			const $g = $("<div>").addClass("ia-accion-grupo").appendTo($bloque);
+			$("<span>").addClass("ia-accion-grupo-titulo").text(g.nombre).appendTo($g);
+			g.items.forEach((a) => {
+				$("<button>").attr("type", "button")
+					.addClass("btn btn-default btn-xs ia-accion-chip")
+					.text(a.etiqueta || a.pregunta || "")
+					.on("click", () => {
+						if (state.cargando) return;
+						if (a.accion) {
+							enviarPregunta(
+								a.pregunta || a.etiqueta, {},
+								{ accion_contextual: a.accion }
+							);
+						} else {
+							enviarPregunta(a.pregunta || a.etiqueta);
+						}
+					})
+					.appendTo($g);
+			});
+		});
+	}
+
+	function pintarBienvenida() {
+		const $b = page.body.find("#ia-bienvenida");
+		const mostrar = esChatNuevo() && state.bienvenida;
+		$b.empty();
+		if (!mostrar) {
+			$b.hide();
+			return;
+		}
+		const d = state.bienvenida;
+		$("<h5>").text(d.titulo || "Asistente IA").appendTo($b);
+		$("<p>").text(d.texto || "").appendTo($b);
+		const $e = $("<div>").addClass("ia-bienvenida-ejemplos").appendTo($b);
+		(d.ejemplos || []).forEach((t) => {
+			$("<button>").attr("type", "button").addClass("ia-chip").text(t)
+				.on("click", () => {
+					if (state.cargando) return;
+					enviarPregunta(t);
+				})
+				.appendTo($e);
+		});
+		$b.show();
+	}
+
+	function cargarBienvenida() {
+		frappe.call(API + ".ayuda_inicio").then((r) => {
+			state.bienvenida = r && r.message;
+			pintarBienvenida();
+		}).catch(() => {});
 	}
 
 	const mensajes = []; // {rol, contenido, tabla, spec, coberturaTxt, grafico}
@@ -760,19 +1271,28 @@ frappe.pages["asistente-ia"].on_page_load = function (wrapper) {
 			? separarAnalisis(m.contenido)
 			: { antes: m.contenido, despues: "" };
 		const div = addMsg("asistente", partes.antes);
+		// El chip "Seguimiento de «…» · Hereda… · Cambia…" se quitó de la
+		// interfaz (dueño, 2026-12-17). El seguimiento sigue funcionando y se
+		// guarda en el contexto/metodología; solo no se pinta encima.
 		const yaExplicada = /cobertura/i.test(partes.antes || "");
 		if (m.coberturaTxt && !yaExplicada) {
 			$("<div>").addClass("ia-cob").text(m.coberturaTxt).appendTo(div);
 		}
-		addTabla(
-			div,
-			m.tabla,
-			m.spec,
-			m.coberturaTxt,
-			mensajes.length - 1,
-			omitirTabla,
-			partes.despues ? "<div class=\"ia-pre ia-md\">" + htmlMarkdown(partes.despues) + "</div>" : ""
-		);
+		const tablaPasada = (m.tabla && m.tabla.columnas)
+			? addTabla(
+				div,
+				m.tabla,
+				m.spec,
+				m.coberturaTxt,
+				mensajes.length - 1,
+				omitirTabla,
+				partes.despues ? "<div class=\"ia-pre ia-md\">" + htmlMarkdown(partes.despues) + "</div>" : "",
+				m
+			)
+			: false;
+		if (!tablaPasada) addBloqueMetodologia(div, m);
+		if (state.vista === "chat" && m.metodologia) guardarContextoDesde(m);
+		pintarAcciones(div, m);
 		// Preguntas de seguimiento del análisis: una pregunta normal al servidor.
 		if ((m.sugeridas || []).length) {
 			const $bloque = $("<div>").addClass("ia-sugeridas").appendTo(div);
@@ -792,6 +1312,8 @@ frappe.pages["asistente-ia"].on_page_load = function (wrapper) {
 					}))
 					.appendTo($sug);
 			});
+			$("<span>").addClass("ia-sugeridas-ocultar").text("Ocultar sugerencias")
+				.on("click", () => $bloque.hide()).appendTo($bloque);
 		}
 		addCalificar(div, m);
 	}
@@ -979,6 +1501,7 @@ frappe.pages["asistente-ia"].on_page_load = function (wrapper) {
 		page.body.find("#ia-input-row").toggle(v === "chat");
 		page.body.find("#ia-periodo-row").toggle(v === "chat" && state.periodos.length > 0);
 		pintarPeriodo(state.periodo);
+		pintarContexto();
 		actualizarSugerencias();
 		if (v === "chat") cargarHistorial();
 		else cargarReportes();
@@ -990,6 +1513,7 @@ frappe.pages["asistente-ia"].on_page_load = function (wrapper) {
 	}
 
 	function actualizarSugerencias() {
+		pintarBienvenida();
 		page.body.find("#ia-sugerencias").toggle(esChatNuevo());
 	}
 
@@ -1052,6 +1576,8 @@ frappe.pages["asistente-ia"].on_page_load = function (wrapper) {
 			state.conv = d.name;
 			setUniverso(d.universo || null, d.universo_nombre || (d.universo === "TODAS" ? "Todas las aseguradoras" : null));
 			state.vista = "chat";
+			state.contexto_actual = null;
+			pintarContexto();
 			$msgs.empty();
 			mensajes.length = 0;
 			(d.mensajes || []).forEach((m) => {
@@ -1067,13 +1593,31 @@ frappe.pages["asistente-ia"].on_page_load = function (wrapper) {
 						comentario: m.comentario || "",
 						sugerencias_id: m.sugerencias_id || "",
 						sugerencias_modo: m.sugerencias_modo || "",
+						consulta_id: m.consulta_id || "",
 						// Alcance con el que se consultó el turno (lo usa el reporte).
 						alcance_turno: m.alcance_id !== undefined ? m.alcance_id : null,
 					};
 					try {
 						if (m.datos_json) {
 							const _cob = m.cobertura_json ? JSON.parse(m.cobertura_json) : null;
-							msg.tabla = JSON.parse(m.datos_json);
+							const _datos = JSON.parse(m.datos_json);
+							if (_datos && _datos.columnas) {
+								msg.tabla = {
+									columnas: _datos.columnas,
+									filas: _datos.filas,
+									fila_total: _datos.fila_total || null,
+								};
+							}
+							if (_datos && _datos.metodologia) {
+								msg.metodologia = _datos.metodologia;
+								msg.seguimiento = _datos.metodologia.seguimiento || null;
+							}
+							if (_datos && !msg.seguimiento && _datos.contexto && _datos.contexto.seguimiento) {
+								msg.seguimiento = _datos.contexto.seguimiento;
+							}
+							if (_datos && _datos.contexto && Array.isArray(_datos.contexto.acciones_contextuales)) {
+								msg.acciones_contextuales = _datos.contexto.acciones_contextuales;
+							}
 							msg.spec = m.spec_json ? JSON.parse(m.spec_json) : null;
 							msg.cobertura = _cob;
 							msg.coberturaTxt = _cob ? textoCobertura(_cob) : "";
@@ -1092,6 +1636,12 @@ frappe.pages["asistente-ia"].on_page_load = function (wrapper) {
 				}
 			});
 			setVista("chat");
+			const ultimo = [...mensajes].reverse().find((x) => x.metodologia);
+			if (ultimo) guardarContextoDesde(ultimo);
+			else {
+				state.contexto_actual = null;
+				pintarContexto();
+			}
 		});
 	}
 
@@ -1168,6 +1718,9 @@ frappe.pages["asistente-ia"].on_page_load = function (wrapper) {
 			sugerencia_id: sugerencia.sugerencia_id || null,
 			sugerencia_indice: sugerencia.sugerencia_indice || null,
 			sugerencia_modo: sugerencia.sugerencia_modo || null,
+			// Drill-down: el servidor aplica la acción sobre el turno anterior
+			// sin tocar el período ni el universo del selector.
+			accion_contextual: opts.accion_contextual || null,
 		}).then((r) => {
 			clearInterval(timer);
 			loader.remove();
@@ -1194,7 +1747,11 @@ frappe.pages["asistente-ia"].on_page_load = function (wrapper) {
 				rol: "asistente",
 				contenido: m.mensaje || m.respuesta,
 				mensaje_id: m.mensaje_id || "",
+				consulta_id: m.consulta_id || "",
+				metodologia: m.metodologia || null,
+				seguimiento: m.seguimiento || (m.metodologia && m.metodologia.seguimiento) || null,
 				sugeridas: m.preguntas_sugeridas || [],
+				acciones_contextuales: m.acciones_contextuales || [],
 				texto_sugerencias: m.texto_sugerencias || "",
 				// Trazabilidad del set ofrecido: el chip lo devuelve al preguntar.
 				sugerencias_id: m.sugerencias_id || "",
@@ -1302,6 +1859,7 @@ frappe.pages["asistente-ia"].on_page_load = function (wrapper) {
 				columnas: m.tabla.columnas,
 				filas: m.tabla.filas,
 				fila_total: m.tabla.fila_total || null,
+				metodologia: m.metodologia || null,
 			},
 			grafico: carga,
 			cobertura: m.cobertura || null,
@@ -1373,6 +1931,10 @@ frappe.pages["asistente-ia"].on_page_load = function (wrapper) {
 				msg.coberturaTxt = typeof d.cobertura === "string" ? d.cobertura : textoCobertura(d.cobertura);
 			}
 			if (d.spec) msg.spec = d.spec;
+			if (d.metodologia) {
+				msg.metodologia = d.metodologia;
+				msg.seguimiento = d.metodologia.seguimiento || null;
+			}
 			if (d.grafico) {
 				msg.grafico = d.grafico;
 				// Viene de un reporte guardado: no hace falta volver a guardarlo.
@@ -1397,8 +1959,10 @@ frappe.pages["asistente-ia"].on_page_load = function (wrapper) {
 		state.pendiente = null;
 		state.pendiente_mostrada = false;
 		state.universo_pedido = false;
+		state.contexto_actual = null;
 		$msgs.empty();
 		mensajes.length = 0;
+		pintarContexto();
 		setVista("chat");
 	});
 	page.body.find("#ia-universo-cambiar").on("click", () => {
@@ -1437,6 +2001,7 @@ frappe.pages["asistente-ia"].on_page_load = function (wrapper) {
 
 	setVista("chat");
 	cargarSugerencias();
+	cargarBienvenida();
 	cargarPeriodo();
 	cargarPeriodos();
 	cargarTokens();

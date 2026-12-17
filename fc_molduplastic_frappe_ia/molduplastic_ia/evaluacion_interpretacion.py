@@ -256,6 +256,8 @@ def _fila_csv(item, res, logs):
 		"filtros_json": json.dumps(interp.get("filtros") or [], ensure_ascii=False),
 		"periodo_json": json.dumps(interp.get("periodo") or {}, ensure_ascii=False),
 		"comparacion_json": json.dumps(interp.get("comparacion") or {}, ensure_ascii=False),
+		"alternativas_json": json.dumps(interp.get("alternativas") or [], ensure_ascii=False),
+		"supuestos_json": json.dumps(interp.get("supuestos") or [], ensure_ascii=False),
 		"spec_json": json.dumps(spec, ensure_ascii=False),
 		"aclaracion": "sí" if res.get("sugerencias_modo") == "Aclaración" else "no",
 		"sin_consulta": bool(res.get("sin_consulta")),

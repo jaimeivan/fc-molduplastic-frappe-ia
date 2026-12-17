@@ -1385,3 +1385,763 @@ bandera el flujo actual no cambia.
   `test_llm` (114), `test_api.TestAsk` (13),
   `test_api.TestHistorialParaLLM` (7), `test_api.TestEndpointsWhitelisted`
   (4) y `test_aclaracion` (12).
+
+## Descomposición semántica determinista (2026-12-15)
+
+Para mejorar la comprensión sin depender solo del agente, se agregó
+`molduplastic_ia/descomposicion.py` (puro: sin DB ni LLM). Descompone la
+pregunta normalizada por vocabulario en `medida`, `intencion`, `dimensiones`,
+`agrupacion` (cláusulas "por …", también "por cada" y "por marca y por estado"),
+`periodo` (tipo y texto), `orden` (asc/desc), `limite` (top N), `min_ingresadas`,
+`comparacion` y `seguimiento`. Entiende "i" suelta como "y", umbrales sin
+confundirlos con ranking ("al menos 500", "50 o más") y las erratas nuevas del
+vocabulario (`desgloce`, `kntas`, `pizas`, `sep`/`sept`, `eficiencia` →
+`efectividad`, `2026-12-15`).
+
+En el modo experimental (`interpretacion_agente=1`):
+
+- `api._descomposicion_semantica(pregunta_det)` agrega los **filtros de
+  catálogo** detectados con los mismos detectores del flujo normal (`marca`,
+  `submarca`, `taller`, `plaza`, `estado`, `región`, `parte`, `tipo_carga`,
+  `modelo`, `país`, `estatus`, `siniestro`).
+- `llm_factory.generate_spec(..., descomposicion=...)` manda la pista como
+  mensaje system (`_bloque_descomposicion`) solo si `interpretar=True`; sin la
+  bandera el prompt no cambia.
+- `api._enriquecer_interpretacion` completa los campos vacíos o en `"otra"` del
+  agente (medida, intención, agrupación, período, orden, límite, mínimo,
+  filtros) sin pisar lo que el agente sí entendió.
+- La interpretación ahora acepta `filtros` con `valores` (lista) y `operador`
+  (`incluir`/`excluir`), se aplana a una entrada por valor; `api._aplicar_filtros_interpretacion`
+  combina varios valores del mismo concepto en `in` / `in_like` (submarcas), y
+  las exclusiones usan `!=`, `not_like` (submarca) o `not_in`. `orden`, `limite`
+  y `min_ingresadas` del agente se aplican al spec final (orden/límite no tocan
+  la efectividad, cuyo orden lo decide `_completar_efectividad`).
+- Gramática extendida con los operadores `not_in` y `not_like` en
+  `validate_spec`, `query_executor` y `SYSTEM_SPEC`.
+- `SYSTEM_SPEC_INTERPRETE` pide la descomposición paso a paso y documenta
+  varios valores, agrupación vs filtro, orden/límite/mínimo y exclusiones.
+
+Tests: `test_interpretacion_agente` (33: descomposición pura, enriquecimiento,
+filtros múltiples/exclusiones, orden/límite/mínimo, pista enviada al agente,
+y los 21 de flujo), `test_vocabulario` (23: erratas/abreviaturas/eficiencia),
+`test_validate_spec` (86: `not_in`/`not_like`), y se corrieron
+`test_vocabulario_aprendido` (13), `test_valores_multiples` (18) y `test_llm`
+(114), todos OK.
+
+## Esquema híbrido: determinista primero, agente como capa acotada (2026-12-15)
+
+`api._requiere_capa_semantica(pregunta_det, intencion)` decide cuándo una
+pregunta que va al modelo usa la interpretación estructurada: solo si
+`intencion == "general"` (ninguna familia determinista la reconoció). Las
+familias con regla propia siguen sin costo extra y sin interpretación; las
+preguntas `general` ahora llaman a `generate_spec(..., interpretar=True,
+descomposicion=...)` para todos los usuarios autenticados (no solo
+administradores; el modo experimental con `interpretacion_agente=1` sigue
+siendo aparte y omite las rutas deterministas).
+
+Después de los completers deterministas corre
+`api._aplicar_supervision_interpretacion` (desde `_preparar_spec(...,
+supervision=...)`, **antes** de `_aplicar_periodo`):
+
+- bloquea valores de catálogo inventados con el token `VALOR_INEXISTENTE` sin
+  consultar;
+- agrega filtros que el spec no trajera (`solo_faltantes=True`): los filtros de
+  los completers deterministas tienen prioridad y no se pisan;
+- fija la medida canónica si el agente la reconoció (efectividad, recolectadas,
+  no recolectadas, piezas/ingresadas, siniestros, pendientes, no localizadas,
+  precios y precio promedio; los listados con `fields` no se tocan);
+- usa `agrupacion`, `orden`, `limite` y `min_ingresadas` de la interpretación
+  (el orden no se aplica a efectividad; ahí lo decide `_completar_efectividad`);
+- si cambia la forma de las agregaciones descarta `render_chart` y sanea
+  `order_by`.
+
+La aclaración que devuelve el agente en el modo híbrido (`aclaracion`) no
+consulta la base y guarda los chips como en el modo experimental. El reintento
+con Profundo conserva la interpretación y usa la supervisión en vez de omitir
+los completers. En el resumen de la respuesta y en `IA Mensaje.datos_json` la
+interpretación queda disponible cuando se usó. Tests:
+`test_interpretacion_agente.TestEsquemaHibrido` (6: pregunta general con
+interpretación, familia conocida sin capa no determinista, aclaración sin
+consulta, supervisión que respeta filtros deterministas, efectividad canónica y
+bloqueo de valor inventado); total del módulo: 39.
+
+## Fase 1 del contrato de alternativas (2026-12-16)
+
+`interpretacion.py` ahora normaliza, junto con la lectura principal:
+
+- `alternativas` (máximo `MAX_ALTERNATIVAS = 4`): lecturas candidatas completas
+  con `etiqueta`, `motivo`, `pregunta_interpretada`, `intencion`, `medida`,
+  `dimensiones`, `filtros`, `periodo`, `agrupacion`, `comparacion`, `orden`,
+  `limite` y `min_ingresadas`. Se validan con las mismas reglas que la principal
+  (conceptos, catálogo de medidas, operadores, lista de filtros, período), se
+  descartan las que carecen de componente semántico (`_lectura_util`), las
+  repetidas de la principal o entre sí (`_firma_lectura`) y las que traen texto
+  prohibido en `pregunta_interpretada`.
+- `supuestos` (máximo `MAX_SUPUESTOS = 6`): frases cortas de lo que el agente
+  asumió; acepta lista o texto, limpia, deduplica y descarta texto prohibido.
+- `resumen(datos)` añade `alternativas=N` y `supuestos=N`.
+- `evaluacion_interpretacion._fila_csv` guarda `alternativas_json` y
+  `supuestos_json`.
+
+`llm_factory.SYSTEM_SPEC_INTERPRETE` incluye `supuestos` y `alternativas` en el
+JSON de `interpretacion` y las reglas para usarlos: alternativas solo cuando
+cambian medida/dimensión/agrupación/filtro/período (2-4 lecturas completas, sin
+repetir la principal ni inventar lecturas en preguntas inequívocas);
+`supuestos` solo lo realmente asumido; `aclaracion` solo cuando dos lecturas
+cambian de verdad la cifra/tabla/agrupación y no hay evidencia para elegir.
+
+Tests: `test_interpretacion_agente` (43: 3 de normalización de alternativas y
+supuestos + 1 del prompt; los demás de flujo e híbrido siguen OK) y `test_llm`
+(114) OK. La selección/ranking de alternativas (`_elegir_interpretacion`) queda
+para la Fase 3; el contrato ya viaja en `info["interpretacion"]` y se guarda en
+`IA Mensaje.datos_json` cuando se usa la capa semántica.
+
+## Fase 2: evidencia, ambigüedad y candidatos deterministas (2026-12-16)
+
+`descomposicion.py` ahora devuelve además:
+
+- `evidencia`: lista de `{componente, valor, regla}` con lo que reconoció el
+  código y el patrón que lo disparó (medida, intención, dimensiones, agrupación,
+  período, orden, límite, mínimo, comparación, seguimiento).
+- `ambiguedades`: lista de `{tipo, mencion, mensaje, opciones}` con lecturas
+  posibles deterministas. Una opción tiene `etiqueta`, `motivo` y una `lectura`
+  parcial que se puede mezclar sobre la lectura principal.
+  - **medida**: `entrega`/`entregas` (efectividad vs piezas recolectadas; `_medida`
+    queda en `otra` para no fingir una lectura), `cambiaron/cambios`
+    (ingresadas vs recolectadas), `movimiento(s)`, `trabajo(s)`.
+  - **dimensión**: `vehículos/autos/carros` sin marca/submarca/modelo explícita
+    (submarca/marca/año modelo; agrega `agrupacion` si hay comparativo de
+    ranking); `por la/el plaza|taller|cdr|estado|region|marca|submarca <valor>`
+    (agrupar vs filtrar con ese valor).
+  - **período**: `del mes` solo (mes actual vs mes pasado vs selector) y
+    `último mes` sin “con datos” (último mes con datos vs mes calendario anterior
+    vs últimos 30 días). `último mes con datos` no se marca ambiguo.
+  - **seguimiento**: frases de `_RE_SEGUIMIENTO` (usar el turno anterior vs
+    tratarla como pregunta independiente).
+- `resumen()` añade `ambigüedades=N` y `evidencia=N`.
+
+`api._descomposicion_semantica` suma a la evidencia un componente `filtros`
+cuando detecta valores de catálogo y añade a `ambiguedades` la ambigüedad de
+catálogo de `_aclaracion_necesaria` (`tipo: "entidad"`, con sus opciones).
+
+`api._candidatos_deterministas(pregunta)` (máx. 8) propone lecturas sin consultar
+Pieza ni ejecutar SQL:
+
+- prioridad 100: spec de una familia en código (`_spec_sincronizacion`,
+  `_spec_recolecciones_del_periodo` o `_spec_sin_modelo`), validado con
+  `validar_spec` (`valido`/`errores`);
+- prioridad 80: lectura base de `_descomposicion_semantica`;
+- prioridad 70: una lectura por cada opción concreta de `ambiguedades`,
+  mezclando su `lectura` parcial sobre la base (periodo, filtros, dimensiones,
+  agrupación, medida, etc.).
+Cada candidato tiene `origen`, `regla`, `motivo`, `prioridad`, `etiqueta`,
+`spec`, `interpretacion`, `valido`, `errores` y, si viene de ambigüedad,
+`ambiguedad`; se deduplican por firma de interpretación y se ordenan por
+prioridad. La elección/ranking y la aclaración siguen pendientes de la Fase 3.
+
+Tests: `tests/test_fase2_alternativas.py` (14: evidencia, ambigüedades de
+medida/dimensión/período/seguimiento, candidatos de familia con spec validado
+sin ejecutar, candidatos de `entrega`/vehículos/período, ambigüedad de catálogo
+y evidencia de filtros), todos OK.
+
+## Fase 3: selector/ranking de candidatos e integración híbrida (2026-12-16)
+
+`api._elegir_interpretacion(candidatos, evidencia, descomposicion=None, pregunta="")`
+es el selector de la capa no determinista:
+
+- Descarta candidatos `valido=False` o sin interpretación.
+- Puntúa cada candidato (`_puntaje_candidato`): prioridad de fuente, forma
+  (`spec en código` validado para deterministas), completitud (medida concreta,
+  agrupación, filtros, período, dimensiones, orden, límite, mínimo,
+  comparación) y coincidencia con la evidencia determinista; los campos que la
+  descomposición dejó abiertos en `ambiguedades` no penalizan ni premian.
+- Agrupa por firma material (`_firma_material_lectura`: medida, intención,
+  dimensiones, filtros, período, agrupación, comparación, orden, límite,
+  mínimo).
+- Una sola lectura → `accion="ejecutar"`.
+- Ambigüedad material (medida/dimensión/período) con varias lecturas o empate
+  de puntaje entre lecturas distintas → `accion="aclarar"` con 2 a 4 chips
+  (`_aclaracion_de_candidatos`); cada chip usa la `pregunta` resuelta de la
+  alternativa si existe o `Etiqueta: <pregunta original>`. Si la aclaración no
+  puede armar 2 opciones distintas, ejecuta la mejor.
+- Sin candidatos válidos → `accion="sin_candidatos"` (el llamador sigue el
+  flujo normal).
+- Devuelve `elegido`, `aclaracion`, `motivo`, `candidatos` evaluados (con
+  `puntaje`) y `descartados`.
+
+Candidatos del agente (`_candidatos_del_agente`): la lectura principal y cada
+`alternativas` normalizada (`_lectura_de_alternativa_agente`), origen `agente`,
+prioridad 90. `_seleccionar_hibrida` junta los deterministas de
+`_candidatos_deterministas` con los del agente y llama al selector.
+
+Integración en `ask` (modo híbrido, `interpretar_agente` y el agente devolvió
+interpretación utilizable):
+
+- si el selector pide aclaración, responde con chips (`_responder_con_aclaracion`,
+  mismo formato que la aclaración del agente/catálogo) sin consultar la base;
+- si la persona ya viene de un chip (`sugerencia_modo == "Aclaración"`) y el
+  selector pediría aclarar de nuevo, no se repite: se ejecuta la lectura del
+  agente de la nueva pregunta;
+- se elige el candidato, `_spec_base_elegido` prepara la base (spec propio,
+  spec del agente para la principal, o esqueleto Pieza limpio para una
+  alternativa/lectura determinista agregada) y `_preparar_spec(..., supervision=interpretacion)`
+  corre los completers deterministas y la supervisión con la lectura elegida;
+- la interpretación guardada en `info`, la respuesta y `IA Mensaje.datos_json`
+  lleva `seleccion` con acción, motivo, elegido y alternativas descartadas
+  resumidas (`_resumen_seleccion`);
+- el reintento con Profundo vuelve a pasar por el selector usando la
+  interpretación y la descomposición/evidencia (si el selector pide aclaración,
+  el reintento no ejecuta y se conserva el error original).
+- Si el agente no devuelve interpretación utilizable, el modo híbrido no
+  decide a ciegas: sigue el flujo normal del spec del modelo con completers.
+- En el modo experimental (`interpretacion_agente=1`) no se usa el selector: se
+  conserva el camino directo con `_preparar_spec_interpretado`.
+
+Tests: `tests/test_fase3_alternativas.py` (9: entregas piden aclaración con
+opciones, vehículos con 3 dimensiones, lectura única ejecuta, evidencia
+determinista desempata, empate de lecturas distintas pide aclaración, sin
+candidatos, pregunta ambigua en `ask` pide chips sin consultar, chip de
+aclaración no vuelve a preguntar y ejecuta, y la decisión queda guardada en
+`interpretacion.seleccion`), `test_fase2_alternativas` (14) y `test_ruta` (9)
+OK.
+
+## Contrato semántico universal: obligaciones, constructor genérico y puerta antes de ejecutar (2026-12-16)
+
+Para que ninguna familia/completer/interpretación pierda una dimensión, medida,
+filtro, período, orden, límite o presentación explícita (caso “resumen por
+marca” y cualquier combinación), se implementaron los pasos 1-7:
+
+1. **`molduplastic_ia/contrato.py`** (puro, sin Frappe):
+   - `construir_marco(descomposicion, interpretacion, presentacion, columnas)`
+     une descomposición determinista + lectura elegida y arma el marco de
+     ranuras (`presentacion`, `medidas`, `medidas_explicitas`,
+     `medidas_resumen`, `dimensiones`, `agrupacion`, `filtros`, `periodo`,
+     `orden`, `limite`, `min_ingresadas`, `comparacion`, `columnas`,
+     `abiertos`, `ambiguedades`). Si la presentación es `resumen` o
+     `resumen_agrupado` sin medida explícita, incluye el paquete de medidas por
+     defecto (`ingresadas`, `recolectadas`, `no_recolectadas`, `pendientes`).
+   - `obligaciones(marco)` genera la lista explícita (medida, agrupación,
+     filtro, período, orden, límite, mínimo, columna, comparación,
+     presentación) con `id`, `tipo`, `valor`, `origen`, `descripcion`.
+   - `validar_lectura(interpretacion, obligaciones)` puntúa candidatos
+     (cobertura de lectura); `validar_spec(spec, obligaciones, interpretacion)`
+     valida el Query Spec real (alias de medidas canónicas, `group_by`,
+     filtros incluyendo `like`/`in`/estado CDMX, `between` de período,
+     `order_by`, `limit`, `min_ingresadas`, columnas, presentación listado/
+     resumen_agrupado). Devuelve `cubiertas`, `faltantes`, `violaciones`,
+     `total`, `cobertura` (0-100), `puntaje` y `cumple`.
+   - `campos_abiertos(descomposicion)` no convierte una ambigüedad en
+     obligación: el campo abierto (medida/dimensión/período) se resuelve con la
+     lectura elegida.
+
+2. **Observación (Fase 2)**: `api._verificar_contrato_spec` llama siempre a
+   `_registrar_observacion_contrato`, que acumula en caché
+   `molduplastic_ia:contrato:stats` (`total`, `cumple`, `incumple`,
+   `reparados`, contadores de `faltantes`/`violaciones`); se lee con
+   `api._estadisticas_contrato()`.
+
+3. **Constructor genérico**: `api._aggs_genericas_de_medida` define cada medida
+   canónica (piezas/ingresadas, recolectadas A1+A2+B, no recolectadas,
+   pendientes, no localizadas, siniestros únicos, efectividad, precio total y
+   promedio, resumen); `api._construir_spec_generico(marco, desde, hasta,
+   pregunta)` compone medidas × dimensiones (`DIMENSION_A_CAMPO`), filtros
+   (`_aplicar_filtros_interpretacion`), período, orden, límite y mínimo; para
+   `listado` arma `fields` base + columnas pedidas. `api._candidato_generico_contrato`
+   envuelve el spec como candidato (`regla="constructor genérico de contrato"`,
+   prioridad 75).
+
+4. **Puerta obligatoria antes de ejecutar/reintentar**:
+   `api._verificar_contrato_spec(spec, pregunta, descomposicion,
+   interpretacion, pregunta_det)` (con `CONTRATO_BLOQUEANTE = True`) valida;
+   si falta algo intenta reparación aditiva (`_reparar_spec_para_contrato`:
+   filtros, group_by, período, orden, límite, mínimo, columnas) y si no cumple
+   probar el candidato genérico; si tampoco cumple lanza `SpecInvalida`
+   (no se ejecuta una consulta que perdió lo pedido). Se llama dentro del `try`
+   de `ask` antes de `ejecutar` y en `_reintentar_spec_invalida`; los specs
+   `out_of_scope`/`respuesta_directa` se saltan. `resumen por marca` ahora
+   repara el `group_by` a `marca` y se ejecuta agrupado.
+
+5. **Selector con cobertura de contrato**: `api._elegir_interpretacion` evalúa
+   para cada candidato `contrato.construir_marco(descomposicion, su
+   interpretación, presentacion, columnas)` + `validar_lectura`; guarda
+   `candidato["contrato"]` (cobertura, cumple, faltantes, violaciones) y ajusta
+   su `puntaje` (`+cobertura//10 -12*faltantes -18*violaciones`). Un candidato
+   que deja fuera una dimensión/medida/pregunta explícita pierde frente al que
+   la cubre; el resumen guardado incluye el `contrato` del elegido.
+
+6. **Familias que ceden al candidato genérico**: los completers siguen siendo
+   la primera opción, pero si el spec de la familia no cumple el contrato la
+   puerta lo repara o lo reemplaza por el candidato del constructor genérico
+   (medida × dimensión × filtros × período); no se permite que una familia
+   ejecute un spec incompleto.
+
+7. **Pruebas y trazabilidad**: `api._contrato_trazabilidad` guarda en
+   `interpretacion_actual["contrato"]` y en la respuesta la presentación,
+   obligaciones, cobertura, cumple, faltantes, violaciones y si hubo
+   reparación; también queda en `IA Mensaje.datos_json` junto a la
+   interpretación. Tests: `tests/test_contrato.py` (8: marco de resumen por
+   marca, validación de spec/lectura, constructor genérico con dos medidas +
+   dimensión + filtro, puerta que repara resumen por marca, selector que
+   prefiere la agrupación, `ask` de resumen por marca que ejecuta con
+   `group_by` y `contrato.cumple`). Se corrigió además
+   `_filtros_para_descomposicion` para respetar la dimensión explícita de los
+   chips `Plaza CDMX:` / `Estado …` (no meter plaza y estado a la vez).
+
+## Proyección explícita de salida y catálogo de medidas (2026-12-16)
+
+Cierra el caso `El resumen de la recolección por marca (ingresadas,
+recolectadas, no recolectadas, pendientes, inconsistentes y rezagadas)` y
+generaliza la proyección de columnas para cualquier pregunta:
+
+1. **`molduplastic_ia/medidas.py`** (puro): catálogo único de medidas con
+   etiqueta, tipo (`atomica` / `paraguas`), alias, requisitos de alias SQL,
+   alias de salida, operación de salida (`alias`, `suma_alias`, `ratio`) y
+   definición. `inconsistentes` y `rezagadas` son **paraguas** con componentes:
+   - `inconsistentes` = `inconsistentes_recolectadas` + `inconsistentes_no_recolectadas` (resolución por defecto `suma`).
+   - `rezagadas` = `rezagadas_recolectadas` + `rezagadas_no_recolectadas`.
+   - `recolectadas` = `recolectadas` + `recolectadas_inconsistentes` para la salida.
+   `extraer_proyeccion(texto)` lee listas entre paréntesis `(a, b, c y d)`,
+   conserva la etiqueta original, la expresión canónica y el orden; si algún
+   elemento no es una medida conocida no activa proyección.
+   `valor_en_fila(entrada, valores)` calcula columnas compuestas/paraguas y
+   ratios; `supuestos_de_proyeccion` documenta la suma de paraguas.
+
+2. **Descomposición**: `descomposicion.descomponer` devuelve `proyeccion` (lista
+   ordenada) y si hay dos o más medidas explícitas deja `medida="otra"` (la
+   proyección sustituye a la medida única). `_pide_valor_inexistente` quita el
+   paréntesis de proyección antes de buscar valores de catálogo para no leer
+   `marca (ingresadas` como una marca inexistente.
+
+3. **Contrato**: `contrato.construir_marco` incluye `proyeccion`,
+   `supuestos_proyeccion`, `medidas_explicitas` de la proyección y no agrega el
+   paquete por defecto del resumen cuando hay proyección explícita.
+   `obligaciones` genera una obligación `proyeccion:<expresion>` por columna
+   (sin duplicar `medida:` para esas expresiones). `validar_spec` comprueba que
+   el spec tenga los alias SQL que cada expresión/paraguas necesita;
+   `validar_salida_proyeccion(proyeccion, columnas)` valida la tabla pintada
+   (etiquetas presentes y en orden).
+
+4. **Constructor genérico**: `_construir_spec_generico` soporta `<medida>`
+   incluidos los paraguas: `_aggs_genericas_de_medida` expande
+   `inconsistentes`/`rezagadas` a sus componentes y agrega las agregaciones
+   atómicas (`inconsistentes_recolectadas`, `inconsistentes_no_recolectadas`,
+   `rezagadas_recolectadas`, `rezagadas_no_recolectadas`). Las medidas de la
+   proyección se combinan con agrupación, filtros, período, orden, límite y
+   mínimo.
+
+5. **Presentación**: cuando el marco tiene proyección explícita y no hay
+   comparación `A contra B`, `api._proyectar_resultado(resultado, spec,
+   proyeccion)` transforma el resultado crudo a las columnas pedidas: conserva
+   las columnas de agrupación y agrega, en orden, una columna por etiqueta de
+   la proyección calculada con `medidas.valor_en_fila` (sumas de paraguas,
+   `Recolectadas = A1 + A2`, ratios). La tabla corta de resumen se desactiva
+   (`_es_resumen_corto` no se aplica) y el resultado de la proyección se manda
+   al modelo y a `_tabla_para_chat`; `titulo` y `fila_total` siguen saliendo
+   del spec/tabla. `res.contrato` incluye `proyeccion` y `salida_proyeccion`
+   (validación de etiquetas/orden).
+
+6. **Pruebas**: `tests/test_contrato.py` (13: las 8 anteriores + extracción de
+   proyección con etiquetas/paraguas, marco separando proyección de medidas,
+   spec con alias de proyección, `_proyectar_resultado` calculando paraguas,
+   y `ask` de la pregunta de resumen por marca con las 6 columnas pedidas,
+   valores sumados y `salida_proyeccion.cumple`), todas OK.
+
+### Descomposición de submedidas (2026-12-16)
+
+Los términos paraguas detectados en la proyección se **descomponen en sus
+submedidas** en la salida, en vez de colapsarse en una sola columna sumada:
+
+- `medidas._entrada_proyeccion` marca cada paraguas con `salida="submedidas"` y
+  `submedidas` (entradas atómicas con etiqueta del catálogo).
+- `medidas.expandir_proyeccion(proyeccion)` devuelve las columnas de salida:
+  `inconsistentes` → `Inconsistentes recolectadas` + `Inconsistentes no recolectadas`;
+  `rezagadas` → `Rezagadas recolectadas` + `Rezagadas no recolectadas`.
+- `medidas.extraer_proyeccion` también detecta menciones explícitas de paraguas
+  o submedidas **sin paréntesis** (p. ej. "inconsistentes y rezagadas por
+  marca"); `descomposicion.descomponer` expone `submedidas` ya expandidas.
+- `api._proyectar_resultado` y `contrato.validar_salida_proyeccion` usan la
+  proyección expandida; la trazabilidad en `res.contrato` incluye
+  `proyeccion` (pedida), `proyeccion_expandida`, `submedidas` y
+  `supuestos_proyeccion` (texto de la descomposición por suma).
+- Las agregaciones genéricas de submedidas añaden `recolectable = 1` para
+  alinearse con `_aggs_resumen`.
+- Pruebas: `TestProyeccionExplicita` (15 en total), con descomposición de
+  paraguas en la tabla, detección sin paréntesis y submedidas explícitas en
+  la lista; `test_fase2_alternativas` sigue OK (14).
+
+### Tabla guiada por el contrato y familias de una sola medida (2026-12-16)
+
+Corrige el caso “resumen por marca”, donde la tabla se quedaba en
+`Marca | No recolectadas` aunque el spec traía las 10 agregaciones del resumen.
+
+- **Proyección canónica del resumen agrupado**: `contrato.construir_marco`
+  genera `proyeccion` (marcada con `proyeccion_canonica=True` y entradas
+  `canonica=True`) para `resumen_agrupado` aunque la pregunta no traiga lista
+  entre paréntesis: `Ingresadas`, `Recolectadas`, `No recolectadas`,
+  `Pendientes`. Las obligaciones siguen siendo `medida:*` (no se duplican con
+  `proyeccion:*`). `resumen` sin agrupación conserva su tabla vertical corta.
+- **La tabla ya no se decide solo por alias presentes**:
+  `medidas.es_spec_solo_recolectadas(spec)` y
+  `medidas.es_spec_solo_no_recolectadas(spec)` exigen que las agregaciones del
+  spec sean únicamente las de esa familia. `_tabla_para_chat_base` solo usa
+  `no_recuperadas_por_fila` / `recolectadas_por_fila` cuando se cumple la
+  familia; una tabla multi-medida no se reduce a dos columnas.
+- **`medidas.es_spec_efectividad(spec)`** también exige que los alias sean los
+  de la fórmula (máximo 4); antes un resumen con `total` + `recolectadas` se
+  tomaba como efectividad y `_tabla_para_chat` devolvía `columnas: None`.
+  `api._es_spec_efectividad` delega en esa función.
+- **`llm_factory.explain`** solo filtra/reordena filas por recolectadas o no
+  recolectadas cuando el spec es de esa familia (o resumen sin agrupación), y
+  solo colapsa columnas de recolectadas en esos casos. Un resumen agrupado
+  conserva todas las filas (incluidas marcas con 0 recolectadas).
+- **Trazabilidad**: `res.contrato` agrega `proyeccion_canonica` y
+  `salida_proyeccion` también en la proyección implícita.
+- Pruebas: `tests/test_contrato.py` (16), con `ask("resumen por marca")`
+  devolviendo `Marca | Ingresadas | Recolectadas | No recolectadas | Pendientes`,
+  filas con 0 recolectadas conservadas y un test directo de que una tabla
+  multi-medida con alias de no recolectadas no se reduce a dos columnas.
+
+**Sin tabla duplicada en respuestas proyectadas (2026-12-16).** En las
+respuestas con `proyeccion_contrato` (resumen agrupado o lista explícita) la
+tabla la pinta el servidor: `explain()` marca `tabla_servidor=true` (también
+para `resumen_agrupado`) y `ask()` quita las tablas Markdown del texto del
+modelo con `_sin_tablas_markdown`, igual que en efectividad. Antes el modelo
+escribía su propia tabla (a veces recortada) y el chat además pintaba la del
+servidor: se veían dos tablas. Prueba en
+`test_ask_resumen_por_marca_pasa_por_explain_sin_error` (17 en total).
+
+**Top 10 del resumen agrupado (2026-12-16).** “resumen por marca” ahora es un
+top 10 por `total` (Ingresadas) descendente: `_verificar_contrato_spec` fija
+`limit=10` (o el N explícito de la pregunta) y `order_by [{"field":"total",
+"dir":"desc"}]` si el spec no traía orden. `query_executor._limite_sql` ya no
+amplía a `max_limit` los resúmenes (`medidas.es_spec_resumen`); como el
+resumen se ejecuta en dos bases, `_proyectar_resultado` recorta las filas al
+`limit` del spec para no colar los grupos extra (con ceros) que agrega la
+unión. Título: “Resumen de piezas por Marca (Top 10)”. Prueba:
+`test_proyeccion_respeta_el_limite_del_top` (18 en total).
+
+**Límite, orden y unión de dos bases de forma universal (2026-12-16).**
+- `query_executor._limite_sql` ya no decide por el simple alias `recolectadas`:
+  amplía solo para efectividad (`es_spec_efectividad`), la unión de recolectadas
+  (`es_spec_solo_recolectadas`), las tres de no recolectadas, o un ranking de
+  UNA medida con `filtros`. Las tablas multi-medida y los resúmenes respetan
+  `spec["limit"]`.
+- `_ejecutar_dos_bases` recorta la unión al `limit` del spec cuando el SQL no
+  se amplió para ordenar en Python; así los grupos extra (con ceros) que trae
+  la base de recolección no se cuelan en ninguna tabla.
+- `_verificar_contrato_spec` ordena por la primera medida de la proyección
+  (para cualquier proyección agrupada, no solo resumen); si no hay proyección
+  y hay varias medidas, ordena por la primera medida del spec.
+- `_tabla_para_chat_base` recorta cualquier tabla agrupada al `limit` del spec
+  en la rama cruda, aunque el ejecutor haya ampliado el límite.
+- Pruebas: `test_limite_sql_no_amplia_tablas_multimedida`,
+  `test_tabla_cruda_multimedida_respeta_limit`, más `test_contrato` (20) y
+  `test_sin_las_tres_no_amplia` de `test_validate_spec`.
+
+## Transparencia metodológica (2026-12-16)
+
+Cada respuesta guarda y devuelve una ficha `metodologia` (también dentro de
+`IA Mensaje.datos_json` y del snapshot de `IA Reporte`):
+
+- `medidas.VERSION_METODOLOGIA` (`2026-12-16.1`) y `api.metodologia_catalogo()`.
+- `api._metodologia_respuesta` arma: pregunta original/interpretada, intención,
+  modo, presentación, período (texto y rango exacto), universo, agrupación,
+  medidas, **definiciones por columna** (de `medidas.py`), filtros legibles,
+  orden, límite/top, proyección pedida/expandida/producida y validación,
+  supuestos (incluye el origen del período, el orden/top y el ajuste al año),
+  consulta estructurada (`_consulta_publica`), cobertura, frescura del rango de
+  datos y última sincronización, verificación, contrato y trazabilidad
+  (`consulta_id`/`mensaje_id`).
+- Endpoints admin/usuario:
+  - `api.trazabilidad_mensaje(conversacion, mensaje_id)`: devuelve la ficha,
+    cobertura, logs de `IA API Log` (básicos para el dueño, completos para
+    admin) y, solo para admin, `sql_preview` con SQL y parámetros enmascarados
+    (`query_executor.vista_previa_sql`, sin ejecutar SQL).
+  - `api.recalcular_mensaje(conversacion, mensaje_id)`: re-ejecuta el spec
+    guardado con el usuario/alcance del turno, reaplica la proyección y
+    compara el snapshot original contra el actual (`coincide`, mismas
+    columnas/filas).
+  - `api.metodologia_catalogo()`: catálogo de medidas y versión.
+- Chat (`asistente_ia.js`): tooltips de definición en los encabezados,
+  desplegable **Cómo se calculó** (secciones y consulta estructurada), botones
+  **Ver trazabilidad**, **Recalcular** y **Exportar CSV** (CSV con fila de
+  metadatos), y ficha también al reabrir reportes guardados. **Los chips de
+  trazabilidad (orden/top, mostradas, período, universo, frescura, verificación
+  y filtros) se quitaron de la app el 2026-12-17** a pedido del dueño; la
+  información sigue dentro de "Cómo se calculó". `node --check` validado; para
+  verlo en el navegador subir `tabPage.modified` de `asistente-ia` y
+  `bench clear-cache`.
+- Tests: `tests/test_metodologia.py` (6: ficha, trazabilidad/logs/SQL preview,
+  recálculo, reporte con metodología, catálogo, vista previa SQL sin ejecutar).
+  `bench --site ... run-tests --module ...test_metodologia` OK; `test_contrato`
+  (20) sigue OK.
+
+## Seguimiento estructurado de turnos (2026-12-16)
+
+Se implementaron los pasos 1-6 del plan de seguimiento:
+
+1. **Contexto estructurado guardado por respuesta**: `_contexto_turno` arma
+   `contexto` (pregunta, spec, proyección, período, universo/alcance,
+   columnas, muestra, definiciones, filtros, orden, límite, supuestos,
+   verificación, análisis, hallazgos y `metodologia_base`) y se guarda en
+   `IA Mensaje.datos_json` (`contexto` y `seguimiento`), junto a la
+   metodología. `_contexto_ultimo_turno` lo recupera (con reconstrucción
+   mínima desde `spec_json`/`metodologia` para mensajes viejos).
+2. **Clasificación** `_clasificar_seguimiento(pregunta, contexto)`:
+   `explicativo`, `datos`, `aclaracion` o `nueva`, con `base_mensaje_id`,
+   `base_consulta_id`, `base_pregunta`, `heredado` y `cambiado`.
+3. **Seguimiento de datos** (`_spec_seguimiento_datos`): parte del spec del
+   turno anterior, hereda período/alcance si el seguimiento no trae período o
+   aseguradora explícitos, aplica el nuevo período con `_spec_con_rango`, deja
+   que los completers cambien dimensión/medida/filtros y conserva la
+   proyección anterior cuando la medida no cambió. El período heredado se fija
+   como `personalizado` con el rango del contexto. En admin, si no menciona
+   aseguradora, hereda `alcance_id` del turno base.
+4. **Seguimiento explicativo**: `_texto_explicacion_seguimiento` responde sin
+   ejecutar SQL ni llamar al modelo usando metodología/snapshot/definiciones/
+   comparativos/hallazgos; `_metodologia_seguimiento_explicativo` guarda la
+   ficha y copia el contexto base para que el siguiente seguimiento conserve
+   la referencia. “Cómo se calculó”, “más simple”, “¿por qué?” y “¿qué
+   significa?” tienen textos específicos y no inventan causas si falta
+   análisis.
+5. **Contexto en el chat**: chip `ia-seguimiento-chip` en
+   `asistente_ia.js` con “Seguimiento de «pregunta base» · Hereda… · Cambia…”,
+   visible para todos; el contexto también viaja al modelo como bloque
+   `_bloque_contexto_estructurado` en `generate_spec` y `explain` (no para
+   reutilizar cifras). Historial y reportes rehidratan `seguimiento`.
+6. **Pruebas**: `tests/test_seguimiento.py` (8: clasificación explicativo/
+   datos/aclaración/nueva, bloque de contexto para el modelo, guardado del
+   contexto estructurado, seguimiento explicativo sin SQL/modelo, seguimiento
+   de datos que hereda período y cambia dimensión conservando columnas).
+   `test_contrato` (20) y `test_metodologia` (6) siguen OK.
+
+## Categoría + valor: conteo y monto sobre la misma población (2026-12-17)
+
+Corrige “pendientes y cuanto valen”, que devolvía solo el conteo porque no
+había una regla determinista que pidiera `sum(preciovale)`:
+
+- `_perfil_medida_valor` reconoce categoría (`pendientes`, `no recolectadas`,
+  `no localizadas`, `recolectadas`, `ingresadas`, `siniestros`) + señal de
+  valor (`cuanto valen`, `valen`, `valor`, `monto`, `importe`, `precio`, `suma`,
+  `en pesos`). Incluye conteo si hay marca de conteo o una unión (`y`/`e`/coma);
+  “cuanto valen las piezas pendientes” puede ser solo valor.
+- `_completar_medida_con_valor` (al final de `_preparar_spec`, antes de
+  `_completar_columnas`, y otra vez después de la supervisión del agente, que
+  antes reemplazaba el spec por una sola medida) arma `count(*)` y/o
+  `sum(preciovale)` con **los mismos filtros** de la categoría:
+  - pendientes: `id_estatus is null`, `fecha_hora_recoleccion is null`, `recolectable = 1`, período;
+  - no recolectadas: estatus 200–206, recolección >= carga, período;
+  - no localizadas: estatus 206;
+  - recolectadas (sin rezagadas): estatus 100 y recolección <= fin del período;
+  - ingresadas/piezas: período + recolectable.
+  Los filtros de valor de la pregunta (marca, taller, plaza, etc.) se
+  conservan en `filters` global y aplican a ambas medidas. El alias del monto
+  es `valor` (se formatea como `$`).
+- `medidas.py` agrega `valen`, `cuanto valen`, `cuanto cuesta(n)`, `monto`,
+  `importe` y `suma` como alias de `precio_total`; `SYSTEM_SPEC` documenta la
+  regla de ambas medidas para que el modelo tampoco omita una.
+- Pruebas: `tests/test_medida_con_valor.py` (10: detección, valor solo,
+  filtros de valor, spec de pendientes/no recolectadas/recolectadas, `ask` con
+  `Pendientes | Valor`, catálogo y exclusiones de promedio/resumen).
+
+## Recoleccion/Taller en la capa híbrida y contrato: sin campos de Pieza (2026-12-17)
+
+Corrige “Cuántas recolecciones pendientes hay por región”, que respondía
+`Filtro sobre campo no permitido: fecha_hora_carga` (y en el reintento
+`Filtro de agregación sobre campo no permitido: recolectable`). El modelo
+devolvía un spec válido de `Recoleccion`; la app lo rompía después:
+
+- `_aplicar_supervision_interpretacion` y `_preparar_spec_interpretado`
+  reemplazaban la medida por la definición canónica de **Pieza** (`pendientes` =
+  `recolectable`, `id_estatus is empty`, `fecha_hora_recoleccion is empty`)
+  aunque el spec fuera de `Recoleccion`/`Taller`. Ahora las sustituciones
+  canónicas de medida solo aplican cuando `doctype == "Pieza"`; en los otros
+  doctypes se conserva la medida del modelo.
+- `contrato.py` tiene `CONCEPTO_A_CAMPO_POR_DOCTYPE` y
+  `campo_de_concepto(concepto, doctype)`: en `Recoleccion` `region → region`,
+  `plaza → plaza`, `estado → estado`, `taller → id_taller`; en `Taller`
+  `taller → nombre`, `estado → estado`, `region → region_molduplastic`.
+  `construir_marco(..., doctype=...)` guarda el doctype y `obligaciones()` no
+  exige dimensiones/filtros/columnas de Pieza en otros doctypes. `validar_spec`
+  resuelve la agrupación y las columnas con el campo del doctype del spec.
+- `api.py`: `DIMENSION_POR_DOCTYPE`/`FILTRO_POR_DOCTYPE` y
+  `_campo_de_dimension`/`_campo_de_filtro`; `_aplicar_filtros_interpretacion`
+  solo aplica campos existentes en la whitelist del doctype.
+  `_reparar_spec_para_contrato` usa `CAMPO_FECHA_DOCTYPE` (`Pieza →
+  fecha_hora_carga`, `Recoleccion → fecha_inicio`, `Taller` nada), no agrega
+  `min_ingresadas` fuera de Pieza y descarta campos que no existen en el
+  doctype. `_spec_pasa_whitelist` valida el candidato reparado con
+  `validar_spec` real antes de aceptarlo; la puerta descarta la reparación si
+  rompe la whitelist y no corre el constructor genérico (siempre Pieza) para
+  `Recoleccion`/`Taller`.
+- No se agregó una familia determinista nueva para “recolecciones pendientes”:
+  la corrección aplica a cualquier pregunta que pase por el modelo con
+  `Recoleccion` o `Taller` (medidas, filtros, agrupaciones, período,
+  reparación y reintento).
+- Pruebas: `tests/test_recoleccion_doctypes.py` (11: supervisión/híbrido con el
+  spec exacto de la bitácora, interpretación experimental con `fecha_inicio`,
+  contrato con `region` de Recoleccion, filtros de interpretación válidos,
+  reparación de período por doctype, rechazo de campos de Pieza, whitelist,
+  constructor genérico limitado a Pieza, Taller sin filtros de Pieza y `ask` de
+  la pregunta sin fallo). También OK: `test_interpretacion_agente` (43),
+  `test_contrato` (20), `test_fase2_alternativas` (14),
+  `test_fase3_alternativas` (9) y `test_ruta` (9). `bench restart` ejecutado.
+
+## Top solicitado vs tope de presentación (2026-12-17)
+
+“¿Cuántas recolecciones pendientes hay por región?” mostraba “Mostrando el Top
+50, ordenado por Pendientes de mayor a menor.” aunque no es un Top 50: el
+`limit: 50` era el tope de presentación de la tabla agrupada.
+
+- `api._top_real(pregunta, spec, interpretacion, marco)` decide el N real:
+  - explicit N en la pregunta (`_top_de_la_pregunta`) si coincide con el `limit`;
+  - `resumen_agrupado` canónico (Top 10) y familias de ranking/top reconocidas
+    (`_es_ranking_*`, `_es_listado_mas_caras`, `_es_submarcas_ingresadas`,
+    `_es_listado_prioridad`, `_pide_recolectan_mas`, `_es_top_recoleccion`,
+    `_pide_*` de rankings, `_pide_solo_precios`/`_pide_promedio`/`_pide_resumen`
+    con límite <= 20);
+  - listados que su propio título anuncia Top N (`_pide_listado_ingreso`,
+    `_pide_listado_no_recolectadas`, `_pide_top_precio_de_taller`,
+    `_pide_prioridad_pendientes`, `_pide_piezas_caras`), incluso con N=50.
+  Un `limit: 50` de una tabla por dimensión (p. ej. Recoleccion por región) ya
+  no es Top 50.
+- `_metodologia_respuesta` ya no arma `top_texto` con `spec.limit`: usa
+  `_top_real`; `_titulo_respuesta(spec, pregunta, ...)` comparte el mismo
+  criterio (las llamadas que solo pasan `spec` conservan el comportamiento
+  anterior para compatibilidad).
+- `_frase_orden_metodologia`:
+  - con top y orden: “Mostrando el Top N, ordenado por …”;
+  - sin top con orden: “Ordenado por …” (sin “Mostrando el Top”);
+  - sin top y truncado (`total_filas > mostradas`): “Mostrando N de M grupos,
+    ordenado por …”;
+  - sin top, sin orden y sin truncar: no agrega frase.
+  `_insertar_mencion_orden` conserva la frase si ya estaba.
+- Pruebas: `tests/test_top_presentacion.py` (11: tabla agrupada con límite 50
+  sin top, top explícito, ranking sin N, resumen agrupado, listado de ingreso
+  Top 50, frases de orden/top/truncado y `ask` de recolecciones pendientes sin
+  “Top 50” con `top_texto` vacío). `test_metodologia` (6), `test_recoleccion_doctypes`
+  (11), `test_api` (`TestTituloConTop`, `TestPiezasVsPrecios`,
+  `TestListadoDeIngreso`, `TestListadoNoRecolectadas`, `TestRespuestaDePrioridad`)
+  OK. `bench restart` ejecutado.
+
+## Conversación fluida: fases 1-5 (2026-12-17)
+
+Decisiones del dueño: el **Administrador** es dueño de los textos de ayuda;
+usuarios de aseguradora y administrador ven **la misma metodología**; tono de
+respuesta **formal pero con trato cercano** y preguntas sugeridas en tono más
+cercano; las acciones de **drill-down no modifican período ni universo**.
+
+### Fase 1 — Ayuda textual y tono
+- `molduplastic_ia/ayuda.py`: detectores de `saludo`, `agradecimiento`,
+  `despedida`, `capacidades`, `definicion`, `metodologia`, `ayuda_app` y
+  `alcance`; respuestas desde `Molduplastic IA Settings > Ayuda` (`IA Ayuda`,
+  child table editable solo por System Manager) con respaldo en
+  `AYUDA_DEFECTO`. Las definiciones usan `IA Ayuda` y, si faltan, `IA Glosario`
+  validado. `metodologia_efectividad` agrega el objetivo configurado.
+- `api.ask`: las nuevas intenciones se contestan antes del modelo y sin
+  consultar la base (`_responder_ayuda`); se registran como `Respuesta directa`
+  con `intencion` = tipo de ayuda. Endpoint `api.ayuda_inicio()` para el estado
+  vacío. `intencion.py/_reglas_de_intencion` incluye las 8 intenciones.
+- Prompts: `SYSTEM_EXPLAIN`/`SYSTEM_EXPLAIN_ANALITICO` piden tono formal
+  sobrio con «usted» y trato cercano; las preguntas sugeridas/chips se
+  redactan en tono más cercano. Pruebas de `test_analisis` actualizadas.
+- Parche `sembrar_ayuda_ia` (idempotente) carga 25 entradas iniciales.
+- JS: bienvenida en el chat vacío (`ayuda_inicio`), botón “¿Qué puedo hacer?”,
+  `addBloqueMetodologia` visible para todos (misma ficha), estilos nuevos.
+
+### Fase 2 — Contexto visible y reparación
+- Barra de contexto `#ia-contexto-bar` con período, universo y filtros de la
+  última respuesta; los filtros tienen × para quitarlos (“Quita el filtro:
+  …”).
+- `_aplicar_correccion_filtros` (en `_preparar_spec`) quita filtros por
+  dimensión o por valor mencionado.
+- `_spec_seguimiento_datos` y clasificación de seguimiento existentes se
+  conservan; aclaraciones, no-data y reintento ya estaban.
+
+### Fase 3 — Acciones y chips
+- `_acciones_contextuales(spec, resultado, mostrar)` arma grupos
+  `Profundizar`/`Cambiar`/`Explicar`: dimensiones según doctype (Pieza,
+  Recoleccion, Taller), “Ver en pesos” para Pieza y “¿Cómo se calculó?”/“Más
+  simple”. Viajan en la respuesta (`acciones_contextuales`), se guardan en
+  `contexto` y se restauran al reabrir.
+- Drill-down:
+  - clic en celda de dimensión de la tabla envía `accion_contextual` tipo
+    `filtrar` con el valor de la fila;
+  - chips de acción envían `dimension` o `medida` (precio_total);
+  - `ask(..., accion_contextual=...)` normaliza la acción, la aplica al spec
+    del turno anterior en `_preparar_spec(..., accion_contextual=...)` sin
+    correr completers ni cambiar período/universo: `periodo`/`universo` son
+    los del selector actual y la acción se valida con `_spec_pasa_whitelist`;
+  - `_aplicar_accion_contextual` maneja dimensión, filtro y `precio_total`
+    (conservando los filtros base).
+- JS: render agrupado de acciones, `Copiar tabla`, “Ocultar sugerencias”,
+  drill-down en celdas.
+
+### Fase 4 — Ayuda/negocio por rol
+- `IA Ayuda` editable desde Settings (solo Administrador); `capacidades`,
+  `alcance`, `ayuda_app`, metodologías y definiciones oficiales de negocio
+  (universo, fecha de carga, efectividad, A1+A2, no recolectadas, pendientes
+  de Pieza vs Recolección, rezagadas, inconsistentes, CDR, plaza, región,
+  tipo de pieza).
+- `ayuda.responder` agrega el alcance real del usuario/administrador
+  (`_alcance_texto`); conserva la misma metodología para ambos.
+
+### Fase 5 — Medición de fluidez
+- `IA API Log` agrega `seguimiento_tipo` y `accion_contextual`; `ask` los
+  escribe en todas las filas del turno (y `seguimiento_tipo=explicativo` en la
+  rama explicativa).
+- `api.metricas_fluidez(periodo, desde, hasta)` (solo System Manager): turnos,
+  ayuda por tipo, seguimientos, acciones contextuales, aclaraciones
+  ofrecidas/aceptadas, fallos, calificaciones Bien/Mal, chips ofrecidos/clics
+  y desglose por intención.
+- Página `sugerencias-ia`: nueva sección “Fluidez de la conversación” con
+  tarjetas y desglose por tipo, usando el mismo selector de período.
+- Pruebas: `tests/test_conversacion_fases.py` (14) OK; `test_analisis`
+  (15 de `TestExplainModos`), `test_intencion` (7), `test_top_presentacion`
+  (11), `test_metodologia` (6) y `test_seguimiento` (8) OK. `migrate` aplicó
+  `IA Ayuda` y los campos del log; `bench restart`, `tabPage.modified` y
+  `bench clear-cache` ejecutados.
+
+### Corrección de acciones de drill-down vs. aclaración de «VER» (2026-12-17)
+- La conversación `2bl2nop868` mostró que al pulsar el chip “Ver por Taller” se
+  respondía “¿A qué te refieres con «VER»?” (Plaza VER / Estado Veracruz): el
+  código de plaza/estado `VER` coincidía con el verbo «ver» y
+  `_aclaracion_necesaria` se ejecutaba antes de aplicar `accion_contextual`.
+- `ask()` ya no corre `_aclaracion_necesaria` cuando hay `accion_ctx`; la acción
+  se aplica directo sobre el spec anterior y conserva período/universo.
+- `_aclaracion_necesaria` solo considera «ver» ambiguo si viene como código
+  `VER` en mayúsculas o con dimensión explícita (`plaza VER`, `estado VER`,
+  `ciudad VER`); “quiero ver…”, “Ver por Taller” y “ver en pesos” ya no piden
+  aclaración. `piezas de VER en septiembre` sigue preguntando.
+- `_acciones_contextuales` separa etiqueta visible y pregunta enviada:
+  etiqueta “Ver por Taller” / “Ver en pesos”, pregunta “Por Taller” / “En
+  pesos”; el drill-down de tabla envía “Filtrar <dimensión>: <valor>”.
+- Pruebas: `test_ver_como_verbo_no_es_ambiguedad_de_plaza_o_estado`,
+  `test_acciones_contextuales_...` (sin preguntas que empiecen con “Ver”) y
+  `test_ask_drilldown_no_cambia_periodo_ni_universo` (con `_aclaracion_necesaria`
+  devolviendo ambigüedad y la acción ejecutándose igual); `test_conversacion_fases`
+  (15) OK. `tabPage.modified` de `asistente-ia` actualizado y `bench restart`.
+- **UI (2026-12-17, dueño):** se quitó el botón “¿Cómo se calculó?” del grupo
+  “Explicar” de las acciones contextuales (`_acciones_contextuales` ya no
+  devuelve `explicar_como`); queda “Más simple” y la ficha “Cómo se calculó”
+  sigue disponible en cada respuesta.
+- **UI (2026-12-17, dueño):** se quitó el chip “Seguimiento de «…» · Hereda… ·
+  Cambia…” que se pintaba encima de cada respuesta (`asistente_ia.js`). El
+  seguimiento sigue funcionando y se guarda en contexto/metodología, pero no se
+  muestra como sección en el chat.
+- **UI (2026-12-17, dueño):** el botón “¿Qué puedo hacer?” se movió de la fila
+  del prompt a la fila del selector de período (`#ia-periodo-row`, `btn-xs`),
+  para que no quedara más alto que el textbox; sigue abriendo la respuesta de
+  capacidades.
+- **UI (2026-12-17, dueño):** se quitó el botón “¿Qué puedo hacer?” que estaba
+  junto al selector de período; la ayuda sigue disponible desde la bienvenida,
+  los chips y escribiendo la pregunta.
+- **Chips de ayuda en IA Ayuda (2026-12-17, dueño):** los chips de “¿Qué puedo
+  hacer?” (y de las demás respuestas de ayuda) salen ahora de la columna
+  `sugerencias` de `IA Ayuda` (preguntas separadas por `|`, editable por el
+  Administrador en Settings > Ayuda). El parche `sembrar_sugerencias_ayuda_ia`
+  llenó las filas existentes sin pisar textos del administrador; si el campo
+  queda vacío no se muestran chips. `ayuda_inicio` usa también las sugerencias
+  de la fila `capacidades` para los ejemplos del chat vacío. `AVISO` quedó solo
+  como respaldo inicial en código. Pruebas: `test_chips_de_capacidades_salen_de_ia_ayuda`
+  y `test_ayuda_inicio_devuelve_ejemplos` en `test_conversacion_fases` (16 OK).

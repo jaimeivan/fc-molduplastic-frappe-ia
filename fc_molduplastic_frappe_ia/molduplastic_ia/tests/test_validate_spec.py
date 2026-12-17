@@ -203,6 +203,16 @@ class TestValidarSpec(FrappeTestCase):
 		with self.assertRaises(SpecInvalida):
 			validar_spec(spec_base(filters={"marca": ["regexp", ".*"]}))
 
+	def test_not_in_y_not_like_validan(self):
+		s = validar_spec(
+			spec_base(filters={"marca": ["not_in", ["NISSAN", "TOYOTA"]]})
+		)
+		self.assertEqual(s["filters"]["marca"], ["not_in", ["NISSAN", "TOYOTA"]])
+		s = validar_spec(spec_base(filters={"tipo": ["not_like", "VERSA%"]}))
+		self.assertEqual(s["filters"]["tipo"], ["not_like", "VERSA%"])
+		with self.assertRaises(SpecInvalida):
+			validar_spec(spec_base(filters={"marca": ["not_in", []]}))
+
 	def test_recoleccion_estado_virtual_se_filtra(self):
 		s = validar_spec(
 			spec_base(

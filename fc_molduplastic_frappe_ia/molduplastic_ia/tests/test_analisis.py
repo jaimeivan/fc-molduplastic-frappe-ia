@@ -273,7 +273,7 @@ class TestExplainModos(ConfigMixin, FrappeTestCase):
 		self.assertIn("Ojo con esto", prompt)
 		self.assertIn("Qué te sugiero", prompt)
 		self.assertNotIn("2. Lectura", prompt)
-		self.assertIn('nunca "Lectura", "Alertas" ni "Sugerencias"', prompt)
+		self.assertIn('nunca\n"Lectura", "Alertas" ni "Sugerencias"', prompt)
 		self.assertIn("No\nveo nada fuera de lo normal", prompt)
 
 	def test_prompt_analitico_explica_las_variaciones_de_conteos(self):
@@ -305,10 +305,12 @@ class TestExplainModos(ConfigMixin, FrappeTestCase):
 		self.assertNotIn("Causas típicas", contenido)
 		self.assertNotIn("Acción recomendada", contenido)
 
-	def test_los_dos_prompts_piden_un_tono_humano(self):
+	def test_los_dos_prompts_piden_tono_formal_y_preguntas_cercanas(self):
 		for prompt in (F.SYSTEM_EXPLAIN, F.SYSTEM_EXPLAIN_ANALITICO):
-			self.assertIn("compañero de trabajo", prompt)
-			self.assertIn("tutea", prompt.lower())
+			self.assertIn("formal", prompt.lower())
+			self.assertIn("cercano", prompt.lower())
+			self.assertNotIn("tutea", prompt.lower())
+			self.assertIn("preguntas sugeridas", prompt.lower())
 
 	def test_glosario_solo_con_entradas_validadas_de_la_intencion(self):
 		filas = frappe.get_all(

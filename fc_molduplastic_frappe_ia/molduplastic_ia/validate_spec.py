@@ -16,8 +16,8 @@ from fc_molduplastic_frappe_ia.molduplastic_ia.whitelist import (
 )
 
 OPERADORES_PERMITIDOS = {
-	"=", "!=", ">", "<", ">=", "<=", "like", "in", "in_like", "between", "is",
-	"mes_distinto", "mes_igual",
+	"=", "!=", ">", "<", ">=", "<=", "like", "not_like", "in", "not_in", "in_like",
+	"between", "is", "mes_distinto", "mes_igual",
 }
 OPERADORES_COMPARACION = {"=", "!=", ">", "<", ">=", "<="}
 FUNCIONES_AGREGACION = {"count", "count_distinct", "sum", "avg", "min", "max"}
@@ -317,12 +317,12 @@ def _validar_condicion_simple(campo, cond, campos_ok):
 		for v in cond[1:]:
 			_validar_valor(campo, v)
 		return list(cond)
-	if op == "in":
+	if op in ("in", "not_in"):
 		valores = cond[1] if len(cond) == 2 else None
 		if not isinstance(valores, list) or not valores:
-			raise SpecInvalida(f"in necesita una lista no vacía en {campo}.")
+			raise SpecInvalida(f"{op} necesita una lista no vacía en {campo}.")
 		if len(valores) > MAX_VALORES_IN:
-			raise SpecInvalida(f"in admite máximo {MAX_VALORES_IN} valores en {campo}.")
+			raise SpecInvalida(f"{op} admite máximo {MAX_VALORES_IN} valores en {campo}.")
 		for v in valores:
 			_validar_valor(campo, v)
 		return [op, list(valores)]

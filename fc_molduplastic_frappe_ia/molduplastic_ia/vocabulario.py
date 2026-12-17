@@ -42,6 +42,19 @@ REGLAS = (
 	("recoletan", "recolectan"),
 	("recoletar", "recolectar"),
 	("recoleta", "recolecta"),
+	# --- Erratas y abreviaturas frecuentes (2026-12-15) --------------------
+	# "kntas pizas ingresaron en sep?" → "¿cuántas piezas ... septiembre?"
+	("desgloce", "desglose"),
+	("desgloces", "desgloses"),
+	("kntas", "cuántas"),
+	("knto", "cuánto"),
+	("ktos", "cuántos"),
+	("ktas", "cuántas"),
+	("pizas", "piezas"),
+	("sep", "septiembre"),
+	("sept", "septiembre"),
+	# --- Efectividad: también se pide como "eficiencia" --------------------
+	("eficiencia", "efectividad"),
 	# --- Recolección: "recuperar"/"recaudar" son lo mismo que "recolectar" ---
 	("recuperaciones", "recolecciones"),
 	("recuperacion", "recolección"),
@@ -305,6 +318,7 @@ GRUPOS_PARA_EL_PROMPT = (
 	("Plaza", "sucursal", "id_plaza"),
 	("Marca", "fabricante, armadora", "marca"),
 	("Resumen", "panorama, informe, estado de la recolección", "resumen"),
+	("Efectividad", "eficiencia, rendimiento, tasa de recolección", "efectividad"),
 	("Agrupar", "desglosado/segmentado/agrupado/clasificado por", "por"),
 	("Comparar", "versus, vs., comparado con", "contra"),
 	("Período actual", "presente mes, mes en curso", "este mes"),
