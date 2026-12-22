@@ -267,13 +267,18 @@ class TestExplainModos(ConfigMixin, FrappeTestCase):
 		self.assertIn("sin_base", F.SYSTEM_EXPLAIN_ANALITICO)
 
 	def test_prompt_analitico_usa_titulos_conversacionales(self):
-		# El dueño pidió títulos humanos: "Lectura" suena a reporte técnico.
+		# El dueño pidió títulos humanos y tres bloques: Lo que veo, Ojo con esto
+		# (con la hipótesis dentro) y Qué te sugiero; sin Qué infiero/Qué conclusión.
 		prompt = F.SYSTEM_EXPLAIN_ANALITICO
 		self.assertIn("**Lo que veo**", prompt)
 		self.assertIn("Ojo con esto", prompt)
 		self.assertIn("Qué te sugiero", prompt)
 		self.assertNotIn("2. Lectura", prompt)
 		self.assertIn('nunca\n"Lectura", "Alertas" ni "Sugerencias"', prompt)
+		self.assertNotIn("4. \"Qué infiero\"", prompt)
+		self.assertNotIn("5. \"Qué conclusión saco\"", prompt)
+		self.assertNotIn("En palabras simples", prompt)
+		self.assertNotIn("En resumen", prompt)
 		self.assertIn("No\nveo nada fuera de lo normal", prompt)
 
 	def test_prompt_analitico_explica_las_variaciones_de_conteos(self):

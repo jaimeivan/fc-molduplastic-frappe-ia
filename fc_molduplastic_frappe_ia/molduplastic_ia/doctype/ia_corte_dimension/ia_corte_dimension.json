@@ -1,0 +1,223 @@
+{
+ "actions": [],
+ "autoname": "hash",
+ "creation": "2026-12-21 00:00:00.000000",
+ "doctype": "DocType",
+ "engine": "InnoDB",
+ "field_order": [
+  "corte",
+  "metrica",
+  "metrica_clave",
+  "etiqueta",
+  "tipo_corte",
+  "column_break_dim1",
+  "aseguradora",
+  "periodo",
+  "desde",
+  "hasta",
+  "column_break_dim2",
+  "dimension",
+  "valor_dimension",
+  "valor_legible",
+  "es_otros",
+  "orden",
+  "column_break_dim3",
+  "valor",
+  "valor_anterior",
+  "variacion",
+  "variacion_pct",
+  "participacion_pct",
+  "column_break_dim4",
+  "restatement",
+  "fecha_corte",
+  "origen",
+  "notas"
+ ],
+ "fields": [
+  {
+   "fieldname": "corte",
+   "fieldtype": "Link",
+   "in_list_view": 1,
+   "label": "Corte",
+   "options": "IA Corte Metrica",
+   "reqd": 1
+  },
+  {
+   "fieldname": "metrica",
+   "fieldtype": "Link",
+   "label": "Métrica",
+   "options": "IA Metrica",
+   "reqd": 1
+  },
+  {
+   "fieldname": "metrica_clave",
+   "fieldtype": "Data",
+   "in_list_view": 1,
+   "label": "Clave de la métrica"
+  },
+  {
+   "fieldname": "etiqueta",
+   "fieldtype": "Data",
+   "in_list_view": 1,
+   "label": "Etiqueta"
+  },
+  {
+   "default": "Cierre",
+   "fieldname": "tipo_corte",
+   "fieldtype": "Select",
+   "in_list_view": 1,
+   "in_standard_filter": 1,
+   "label": "Tipo de corte",
+   "options": "Cierre\nSeguimiento",
+   "reqd": 1
+  },
+  {
+   "fieldname": "column_break_dim1",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "aseguradora",
+   "fieldtype": "Link",
+   "label": "Aseguradora",
+   "options": "Aseguradora"
+  },
+  {
+   "fieldname": "periodo",
+   "fieldtype": "Data",
+   "in_list_view": 1,
+   "label": "Periodo",
+   "reqd": 1
+  },
+  {
+   "fieldname": "desde",
+   "fieldtype": "Date",
+   "label": "Desde"
+  },
+  {
+   "fieldname": "hasta",
+   "fieldtype": "Date",
+   "label": "Hasta"
+  },
+  {
+   "fieldname": "column_break_dim2",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "dimension",
+   "fieldtype": "Select",
+   "in_list_view": 1,
+   "in_standard_filter": 1,
+   "label": "Dimensión",
+   "options": "plaza\nregion\nestado\ntaller\nmarca\nsubmarca\nmodelo\ntipo_carga\nestatus\nparte\npais",
+   "reqd": 1
+  },
+  {
+   "fieldname": "valor_dimension",
+   "fieldtype": "Data",
+   "label": "Valor de la dimensión"
+  },
+  {
+   "fieldname": "valor_legible",
+   "fieldtype": "Data",
+   "in_list_view": 1,
+   "label": "Valor legible"
+  },
+  {
+   "default": "0",
+   "fieldname": "es_otros",
+   "fieldtype": "Check",
+   "label": "Es Otros"
+  },
+  {
+   "fieldname": "orden",
+   "fieldtype": "Int",
+   "label": "Orden"
+  },
+  {
+   "fieldname": "column_break_dim3",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "valor",
+   "fieldtype": "Float",
+   "in_list_view": 1,
+   "label": "Valor"
+  },
+  {
+   "fieldname": "valor_anterior",
+   "fieldtype": "Float",
+   "label": "Valor anterior"
+  },
+  {
+   "fieldname": "variacion",
+   "fieldtype": "Float",
+   "label": "Variación"
+  },
+  {
+   "fieldname": "variacion_pct",
+   "fieldtype": "Float",
+   "label": "Variación %"
+  },
+  {
+   "fieldname": "participacion_pct",
+   "fieldtype": "Float",
+   "label": "Participación %"
+  },
+  {
+   "fieldname": "column_break_dim4",
+   "fieldtype": "Column Break"
+  },
+  {
+   "default": "0",
+   "fieldname": "restatement",
+   "fieldtype": "Check",
+   "in_list_view": 1,
+   "in_standard_filter": 1,
+   "label": "Restatement"
+  },
+  {
+   "fieldname": "fecha_corte",
+   "fieldtype": "Datetime",
+   "in_list_view": 1,
+   "label": "Fecha de corte"
+  },
+  {
+   "default": "Manual",
+   "fieldname": "origen",
+   "fieldtype": "Select",
+   "label": "Origen",
+   "options": "Manual\nSincronizacion\nAutomatico"
+  },
+  {
+   "fieldname": "notas",
+   "fieldtype": "Small Text",
+   "label": "Notas"
+  }
+ ],
+ "index_web_pages_for_search": 0,
+ "links": [],
+ "modified": "2026-12-21 00:00:00.000000",
+ "modified_by": "Administrator",
+ "module": "Molduplastic IA",
+ "name": "IA Corte Dimension",
+ "owner": "Administrator",
+ "permissions": [
+  {
+   "create": 1,
+   "delete": 1,
+   "email": 1,
+   "export": 1,
+   "print": 1,
+   "read": 1,
+   "report": 1,
+   "role": "System Manager",
+   "share": 1,
+   "write": 1
+  }
+ ],
+ "sort_field": "fecha_corte",
+ "sort_order": "DESC",
+ "states": [],
+ "title_field": "valor_legible",
+ "track_changes": 1
+}

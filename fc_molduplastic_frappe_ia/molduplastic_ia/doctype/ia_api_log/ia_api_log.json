@@ -42,6 +42,8 @@
   "respuesta",
   "motivo_consulta",
   "consulta_spec",
+  "agente_pasos_section",
+  "pasos_agente",
   "metricas_section",
   "tokens_entrada",
   "tokens_salida",
@@ -197,6 +199,17 @@
    "description": "Solo en operaciones complementary: spec JSON ejecutado (sin SQL crudo)."
   },
   {
+   "fieldname": "agente_pasos_section",
+   "fieldtype": "Section Break",
+   "label": "Pasos del agente (Fase 4)"
+  },
+  {
+   "fieldname": "pasos_agente",
+   "fieldtype": "Table",
+   "label": "Pasos del agente",
+   "options": "IA Agente Paso"
+  },
+  {
    "fieldname": "metricas_section",
    "fieldtype": "Section Break",
    "label": "Métricas"
@@ -329,7 +342,7 @@
  ],
  "index_web_pages_for_search": 0,
  "links": [],
- "modified": "2026-12-17 00:00:00.000000",
+ "modified": "2026-12-21 00:00:00.000000",
  "modified_by": "Administrator",
  "module": "Molduplastic IA",
  "name": "IA API Log",

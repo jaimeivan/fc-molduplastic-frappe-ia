@@ -1,0 +1,168 @@
+{
+ "actions": [],
+ "autoname": "hash",
+ "creation": "2026-12-19 00:00:00.000000",
+ "doctype": "DocType",
+ "engine": "InnoDB",
+ "field_order": [
+  "metrica",
+  "metrica_clave",
+  "etiqueta",
+  "tipo_corte",
+  "column_break_corte1",
+  "aseguradora",
+  "periodo",
+  "desde",
+  "hasta",
+  "column_break_corte2",
+  "valor",
+  "valor_anterior",
+  "variacion",
+  "variacion_pct",
+  "column_break_corte3",
+  "restatement",
+  "fecha_corte",
+  "origen",
+  "notas"
+ ],
+ "fields": [
+  {
+   "fieldname": "metrica",
+   "fieldtype": "Link",
+   "label": "Métrica",
+   "options": "IA Metrica",
+   "reqd": 1
+  },
+  {
+   "fieldname": "metrica_clave",
+   "fieldtype": "Data",
+   "in_list_view": 1,
+   "label": "Clave de la métrica"
+  },
+  {
+   "fieldname": "etiqueta",
+   "fieldtype": "Data",
+   "in_list_view": 1,
+   "label": "Etiqueta"
+  },
+  {
+   "default": "Cierre",
+   "description": "Cierre: mes cerrado (un cambio es restatement). Seguimiento: avance del mes en curso (no marca restatement).",
+   "fieldname": "tipo_corte",
+   "fieldtype": "Select",
+   "in_list_view": 1,
+   "in_standard_filter": 1,
+   "label": "Tipo de corte",
+   "options": "Cierre\nSeguimiento",
+   "reqd": 1
+  },
+  {
+   "fieldname": "column_break_corte1",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "aseguradora",
+   "fieldtype": "Link",
+   "label": "Aseguradora",
+   "options": "Aseguradora"
+  },
+  {
+   "fieldname": "periodo",
+   "fieldtype": "Data",
+   "in_list_view": 1,
+   "label": "Periodo",
+   "reqd": 1
+  },
+  {
+   "fieldname": "desde",
+   "fieldtype": "Date",
+   "label": "Desde"
+  },
+  {
+   "fieldname": "hasta",
+   "fieldtype": "Date",
+   "label": "Hasta"
+  },
+  {
+   "fieldname": "column_break_corte2",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "valor",
+   "fieldtype": "Float",
+   "in_list_view": 1,
+   "label": "Valor"
+  },
+  {
+   "fieldname": "valor_anterior",
+   "fieldtype": "Float",
+   "label": "Valor anterior"
+  },
+  {
+   "fieldname": "variacion",
+   "fieldtype": "Float",
+   "label": "Variación"
+  },
+  {
+   "fieldname": "variacion_pct",
+   "fieldtype": "Float",
+   "label": "Variación %"
+  },
+  {
+   "fieldname": "column_break_corte3",
+   "fieldtype": "Column Break"
+  },
+  {
+   "default": "0",
+   "fieldname": "restatement",
+   "fieldtype": "Check",
+   "in_list_view": 1,
+   "in_standard_filter": 1,
+   "label": "Restatement"
+  },
+  {
+   "fieldname": "fecha_corte",
+   "fieldtype": "Datetime",
+   "in_list_view": 1,
+   "label": "Fecha de corte"
+  },
+  {
+   "default": "Manual",
+   "fieldname": "origen",
+   "fieldtype": "Select",
+   "label": "Origen",
+   "options": "Manual\nSincronizacion\nAutomatico"
+  },
+  {
+   "fieldname": "notas",
+   "fieldtype": "Small Text",
+   "label": "Notas"
+  }
+ ],
+ "index_web_pages_for_search": 0,
+ "links": [],
+ "modified": "2026-12-19 00:00:00.000000",
+ "modified_by": "Administrator",
+ "module": "Molduplastic IA",
+ "name": "IA Corte Metrica",
+ "owner": "Administrator",
+ "permissions": [
+  {
+   "create": 1,
+   "delete": 1,
+   "email": 1,
+   "export": 1,
+   "print": 1,
+   "read": 1,
+   "report": 1,
+   "role": "System Manager",
+   "share": 1,
+   "write": 1
+  }
+ ],
+ "sort_field": "fecha_corte",
+ "sort_order": "DESC",
+ "states": [],
+ "title_field": "etiqueta",
+ "track_changes": 1
+}

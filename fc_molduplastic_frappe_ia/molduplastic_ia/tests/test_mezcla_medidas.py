@@ -5,7 +5,7 @@ from unittest.mock import patch
 import frappe
 from frappe.tests.utils import FrappeTestCase
 
-from fc_molduplastic_frappe_ia.molduplastic_ia import api, playbooks
+from fc_molduplastic_frappe_ia.molduplastic_ia import api, contrato, playbooks, query_executor
 
 USUARIO_GNP = "pruebas.gnp@molduplastic.test"
 INFO = {
@@ -35,6 +35,7 @@ COLS = [
 	"rezagadas_no_recolectadas",
 	"siniestros",
 ]
+COLS_REGION = ["region_pais"] + COLS[1:]
 
 
 class TestMezclaMedidas(FrappeTestCase):
@@ -202,9 +203,8 @@ class TestMezclaMedidas(FrappeTestCase):
 		)
 		self.assertEqual(spec["group_by"], ["estadolocalidad"])
 		alias = [a.get("alias") for a in spec["aggregations"]]
-		for esperado in ("total", "recolectadas", "no_recolectadas", "siniestros"):
+		for esperado in ("total", "recolectadas", "no_recolectadas", "pendientes", "siniestros"):
 			self.assertIn(esperado, alias)
-		self.assertNotIn("pendientes", alias)
 
 	def test_detecta_medidas_tras_relleno_y_verbo_de_agregar(self):
 		# Regresión (conversación hs68qec1s2): “y agrega el total de piezas y de
@@ -267,6 +267,317 @@ class TestMezclaMedidas(FrappeTestCase):
 			self.assertIn(esperado, alias)
 		self.assertNotIn("min_ingresadas", spec)
 
+	def test_la_medida_pedida_gana_en_el_orden_implicito(self):
+		spec = {
+			"aggregations": [
+				{"alias": "total"},
+				{"alias": "recolectadas"},
+				{"alias": "recolectadas_inconsistentes"},
+				{"alias": "siniestros"},
+			]
+		}
+		pregunta = (
+			"Muestrame la efectividad por región y agrega el total de piezas "
+			"y de siniestros"
+		)
+		self.assertEqual(
+			api._alias_de_medida_por_orden(spec, pregunta), "total"
+		)
+		self.assertEqual(
+			api._alias_de_medida_por_orden(spec, "efectividad por región"),
+			"total",
+		)
+		self.assertEqual(
+			api._alias_de_medida_por_orden(
+				spec, "efectividad por región y siniestros, ordena por siniestros"
+			),
+			"siniestros",
+		)
+		solo_efec = {"aggregations": [{"alias": "total"}, {"alias": "recolectadas"}]}
+		self.assertEqual(
+			api._alias_de_medida_por_orden(solo_efec, "efectividad por taller"), "total"
+		)
+
+	def test_matriz_de_medidas_y_orden_de_la_mezcla(self):
+		base = {
+			"doctype": "Pieza",
+			"fields": [],
+			"filters": {
+				"fecha_hora_carga": [
+					"between", "2026-09-01 00:00:00", "2026-09-30 23:59:59",
+				],
+			},
+			"aggregations": [{"func": "count", "field": "*", "alias": "piezas"}],
+			"group_by": [],
+			"order_by": [],
+			"limit": 1,
+		}
+		casos = (
+			(
+				"Muestrame la efectividad por región y agrega el total de "
+				"piezas y de siniestros",
+				"total", "desc", "total",
+				{"total", "recolectadas", "siniestros"},
+			),
+			(
+				"efectividad por región, siniestros",
+				"siniestros", "desc", "siniestros",
+				{"total", "recolectadas", "siniestros"},
+			),
+			(
+				"efectividad por región y siniestros, ordena por siniestros "
+				"de menor a mayor",
+				"siniestros", "asc", "siniestros",
+				{"total", "recolectadas", "siniestros"},
+			),
+			(
+				"efectividad por región y siniestros, ordena por total de menor a mayor",
+				"total", "asc", "total",
+				{"total", "recolectadas", "siniestros"},
+			),
+			(
+				"efectividad por región y siniestros, ordena por efectividad "
+				"de menor a mayor",
+				"efectividad", "asc", "efectividad",
+				{"total", "recolectadas", "siniestros"},
+			),
+		)
+		for pregunta, campo, direccion, alias_sql, esperados in casos:
+			self.assertTrue(api._pide_mezcla_medidas(pregunta), pregunta)
+			cfg = api._orden_mezcla(pregunta)
+			self.assertEqual(cfg["campo"], campo, pregunta)
+			self.assertEqual(cfg["dir"], direccion, pregunta)
+			spec = api._completar_mezcla_medidas(
+				{**base, "aggregations": [dict(a) for a in base["aggregations"]]},
+				pregunta,
+			)
+			self.assertEqual(spec["group_by"], ["region_pais"], pregunta)
+			self.assertEqual(
+				spec["order_by"], [{"field": alias_sql, "dir": direccion}], pregunta
+			)
+			agns = {str(a.get("alias") or "").lower() for a in spec["aggregations"]}
+			self.assertTrue(esperados <= agns, (pregunta, agns))
+			spec_validado = api.validar_spec(spec)
+			self.assertEqual(
+				spec_validado["order_by"], [{"field": alias_sql, "dir": direccion}], pregunta
+			)
+
+	def test_el_orden_por_efectividad_se_calcula_en_el_sql(self):
+		spec = {
+			"doctype": "Pieza",
+			"fields": [],
+			"filters": {},
+			"aggregations": [
+				{"func": "count", "field": "*", "alias": "total"},
+				{"func": "count", "field": "*", "alias": "recolectadas"},
+				{"func": "count", "field": "*", "alias": "recolectadas_inconsistentes"},
+			],
+			"group_by": ["region_pais"],
+			"order_by": [{"field": "efectividad", "dir": "asc"}],
+			"limit": 50,
+		}
+		sql, _ = query_executor._sql_de_consulta("tabPieza", spec, "1=1", [])
+		self.assertIn("ORDER BY (CASE WHEN", sql)
+		self.assertIn("ASC LIMIT %s", sql)
+
+	def test_el_contrato_no_repite_los_grupos_con_columnas_de_medida(self):
+		# Regresión: “y agrega el total de piezas y de siniestros” hacía que el
+		# contrato pidiera las columnas piezades y siniestro; la reparación las
+		# metía al group_by y la tabla salía con una fila por región × pieza ×
+		# siniestro (región repetida). El spec de la mezcla ya trae las medidas.
+		pregunta = (
+			"Muestrame la efectividad por región y agrega el total de piezas "
+			"y de siniestros"
+		)
+		self.assertEqual(api._columnas_para_contrato(pregunta), [])
+		base = {
+			"doctype": "Pieza",
+			"fields": [],
+			"filters": {},
+			"aggregations": [{"func": "count", "field": "*", "alias": "piezas"}],
+			"group_by": [],
+			"order_by": [],
+			"limit": 1,
+		}
+		spec = api._preparar_spec(
+			base, api._pregunta_det(pregunta), "personalizado", pregunta,
+			"2026-09-01", "2026-09-30",
+		)
+		des = api._descomposicion_semantica(api._pregunta_det(pregunta))
+		spec, marco, resultado, reparado = api._verificar_contrato_spec(
+			spec, pregunta, descomposicion=des,
+			pregunta_det=api._pregunta_det(pregunta),
+		)
+		self.assertTrue(resultado["cumple"], resultado)
+		self.assertFalse(reparado)
+		self.assertEqual(spec["group_by"], ["region_pais"])
+		self.assertNotIn("piezades", spec["group_by"])
+		self.assertNotIn("siniestro", spec["group_by"])
+		self.assertFalse(
+			any(o.get("tipo") == "columna" for o in contrato.obligaciones(marco))
+		)
+
+	def test_el_contrato_excluye_columnas_en_otras_familias_con_formato(self):
+		for pregunta in (
+			"efectividad por región y agrega siniestros",
+			"efectividad por región y agrega el total de piezas",
+			"recolectadas y no recolectadas por estado y agrega siniestros",
+			"resumen de piezas por región y agrega la columna de siniestro y marca",
+			"efectividad por taller con al menos 500 piezas",
+		):
+			self.assertEqual(
+				api._columnas_para_contrato(pregunta), [], pregunta
+			)
+
+	def test_reparacion_no_agrupa_por_el_campo_de_un_count_distinct(self):
+		spec = {
+			"doctype": "Pieza",
+			"fields": [],
+			"filters": {},
+			"aggregations": [
+				{"func": "count", "field": "*", "alias": "total"},
+				{"func": "count_distinct", "field": "siniestro", "alias": "siniestros"},
+			],
+			"group_by": ["region_pais"],
+			"order_by": [],
+			"limit": 50,
+		}
+		reparado = api._reparar_spec_para_contrato(
+			spec,
+			{},
+			{"faltantes": [{"tipo": "columna", "valor": "siniestro"}]},
+		)
+		self.assertEqual(reparado["group_by"], ["region_pais"])
+
+	def test_orden_por_medida_pedida_no_por_recolectadas(self):
+		# La efectividad usa `recolectadas` por dentro, pero si no se pidió no
+		# puede ser el criterio de orden: manda una medida pedida (`total` aquí).
+		pregunta = (
+			"Muestrame la efectividad por región y agrega el total de piezas "
+			"y de siniestros"
+		)
+		cfg = api._orden_mezcla(pregunta, api._medidas_mezcla_para_mostrar(pregunta))
+		self.assertEqual(cfg["campo"], "total")
+		self.assertEqual(cfg["dir"], "desc")
+		base = {
+			"doctype": "Pieza",
+			"fields": [],
+			"filters": {},
+			"aggregations": [{"func": "count", "field": "*", "alias": "piezas"}],
+			"group_by": [],
+			"order_by": [],
+			"limit": 1,
+		}
+		spec = api._preparar_spec(
+			base, api._pregunta_det(pregunta), "personalizado", pregunta,
+			"2026-09-01", "2026-09-30",
+		)
+		self.assertEqual(spec["order_by"], [{"field": "total", "dir": "desc"}])
+		resultado = {
+			"columnas": COLS_REGION,
+			"filas": [
+				["Norte", 100, 10, 0, 0, 0, 0, 0, 50],
+				["Sur", 300, 10, 0, 0, 0, 0, 0, 10],
+			],
+		}
+		_, filas = api._tabla_mezcla_medidas(
+			spec, resultado, api._medidas_mezcla_para_mostrar(pregunta),
+			pregunta=pregunta,
+		)
+		self.assertEqual([f[0] for f in filas], ["Sur", "Norte"])
+
+	def test_orden_explicito_manda_sobre_el_implicito(self):
+		pregunta = (
+			"Muestrame la efectividad por región y agrega el total de piezas "
+			"y de siniestros, ordenado por siniestros de menor a mayor"
+		)
+		self.assertEqual(api._orden_explicito_mezcla(pregunta), "siniestros")
+		cfg = api._orden_mezcla(pregunta, api._medidas_mezcla_para_mostrar(pregunta))
+		self.assertEqual(cfg["campo"], "siniestros")
+		self.assertEqual(cfg["dir"], "asc")
+		base = {
+			"doctype": "Pieza",
+			"fields": [],
+			"filters": {},
+			"aggregations": [{"func": "count", "field": "*", "alias": "piezas"}],
+			"group_by": [],
+			"order_by": [],
+			"limit": 1,
+		}
+		spec = api._preparar_spec(
+			base, api._pregunta_det(pregunta), "personalizado", pregunta,
+			"2026-09-01", "2026-09-30",
+		)
+		self.assertEqual(spec["order_by"], [{"field": "siniestros", "dir": "asc"}])
+		des = api._descomposicion_semantica(api._pregunta_det(pregunta))
+		self.assertEqual(des["orden"], "asc")
+		spec_final, _marco, resultado_contrato, _reparado = (
+			api._verificar_contrato_spec(
+				spec, pregunta, descomposicion=des,
+				pregunta_det=api._pregunta_det(pregunta),
+			)
+		)
+		self.assertTrue(resultado_contrato["cumple"], resultado_contrato)
+		self.assertEqual(spec_final["order_by"], [{"field": "siniestros", "dir": "asc"}])
+		resultado = {
+			"columnas": COLS_REGION,
+			"filas": [
+				["Norte", 500, 10, 0, 0, 0, 0, 0, 50],
+				["Sur", 100, 10, 0, 0, 0, 0, 0, 5],
+			],
+		}
+		_, filas = api._tabla_mezcla_medidas(
+			spec, resultado, api._medidas_mezcla_para_mostrar(pregunta),
+			pregunta=pregunta,
+		)
+		self.assertEqual([f[0] for f in filas], ["Sur", "Norte"])
+
+	def test_orden_explicito_reconoce_direccion_y_no_confunde_dimension(self):
+		for pregunta, esperado in (
+			("efectividad por región y siniestros de mayor a menor por siniestros", "siniestros"),
+			("efectividad por región y siniestros, de menor a mayor por el total", "total"),
+			("efectividad por región ordena por la efectividad ascendente", "efectividad"),
+			("efectividad por región y siniestros", None),
+			("efectividad por región y agrega el total de piezas y de siniestros", None),
+		):
+			self.assertEqual(
+				api._orden_explicito_mezcla(pregunta), esperado, pregunta
+			)
+		cfg = api._orden_mezcla(
+			"efectividad por región y siniestros de mayor a menor por siniestros"
+		)
+		self.assertEqual(cfg, {"campo": "siniestros", "dir": "desc", "explicito": True})
+		cfg_ef = api._orden_mezcla(
+			"efectividad por región y agrega total y siniestros, "
+			"ordena por efectividad de menor a mayor"
+		)
+		self.assertEqual(
+			cfg_ef, {"campo": "efectividad", "dir": "asc", "explicito": True}
+		)
+
+	def test_orden_explicito_por_total_agrega_la_medida_si_faltaba(self):
+		pregunta = (
+			"efectividad por región y siniestros, ordena por total de menor a mayor"
+		)
+		self.assertIn("total", api._medidas_mezcla_para_mostrar(pregunta))
+		base = {
+			"doctype": "Pieza",
+			"fields": [],
+			"filters": {},
+			"aggregations": [{"func": "count", "field": "*", "alias": "piezas"}],
+			"group_by": [],
+			"order_by": [],
+			"limit": 1,
+		}
+		spec = api._preparar_spec(
+			base, api._pregunta_det(pregunta), "personalizado", pregunta,
+			"2026-09-01", "2026-09-30",
+		)
+		self.assertEqual(spec["order_by"], [{"field": "total", "dir": "asc"}])
+		self.assertTrue(
+			any(a.get("alias") == "total" for a in spec["aggregations"])
+		)
+
 	def test_dimension_no_pisa_la_mezcla(self):
 		pregunta = "información por estado, efectividad y siniestros"
 		spec = {"doctype": "Pieza", "group_by": ["region_pais"], "aggregations": []}
@@ -311,6 +622,98 @@ class TestMezclaMedidas(FrappeTestCase):
 		self.assertIn("Siniestros", res["columnas"])
 		self.assertEqual(res["filas"][0][0], "Nuevo León")
 		self.assertIn("35.0%", res["filas"][0])
+		self.assertIn("Total(ingresadas) de mayor a menor", res["respuesta"])
+		self.assertNotIn("Recolectadas de mayor a menor", res["respuesta"])
+
+	def test_pregunta_del_dueno_no_agrupa_por_siniestro(self):
+		# Regresión (2026-12-18): la descomposición metía “siniestro” como
+		# segunda dimensión y el contrato la reparaba en el group_by, así que la
+		# tabla salía con una fila por siniestro y repetía el estado (534 filas).
+		pregunta = (
+			"Muestrame información por estado, efectividad, no entregado, "
+			"recolectado, pendiente, total de piezas y siniestros"
+		)
+		self.assertEqual(
+			api._medidas_mezcla(pregunta),
+			[
+				"efectividad", "no_recolectadas", "recolectadas",
+				"pendientes", "total", "siniestros",
+			],
+		)
+		des = api._descomposicion_semantica(api._pregunta_det(pregunta))
+		self.assertEqual(des["agrupacion"], ["estado"])
+		self.assertEqual(des["dimensiones"], ["estado"])
+		base = {
+			"doctype": "Pieza",
+			"fields": [],
+			"filters": {},
+			"aggregations": [{"func": "count", "field": "*", "alias": "piezas"}],
+			"group_by": [],
+			"order_by": [],
+			"limit": 1,
+		}
+		spec = api._preparar_spec(
+			base, api._pregunta_det(pregunta), "personalizado", pregunta,
+			"2026-12-01", "2026-12-18",
+		)
+		self.assertEqual(spec["group_by"], ["estadolocalidad"])
+		spec, _marco, resultado, reparado = api._verificar_contrato_spec(
+			spec, pregunta,
+			descomposicion=des,
+			pregunta_det=api._pregunta_det(pregunta),
+		)
+		self.assertTrue(resultado["cumple"], resultado)
+		self.assertFalse(reparado)
+		self.assertEqual(spec["group_by"], ["estadolocalidad"])
+		alias = [a.get("alias") for a in spec["aggregations"]]
+		self.assertIn("pendientes", alias)
+		self.assertIn("siniestros", alias)
+
+	def test_tabla_de_la_pregunta_del_dueno_incluye_pendientes_y_respeta_limit(self):
+		spec = {
+			"group_by": ["estadolocalidad"],
+			"limit": 2,
+		}
+		columnas_resultado = COLS + ["pendientes"]
+		filas = [
+			["Nuevo León", 46, 0, 0, 0, 0, 0, 0, 1, 12],
+			["Jalisco", 13, 0, 0, 0, 0, 0, 0, 1, 5],
+			["Chihuahua", 9, 0, 0, 0, 0, 0, 0, 1, 4],
+		]
+		columnas, filas_tabla = api._tabla_mezcla_medidas(
+			spec,
+			{"columnas": columnas_resultado, "filas": filas},
+			api._medidas_mezcla(
+				"Muestrame información por estado, efectividad, no entregado, "
+				"recolectado, pendiente, total de piezas y siniestros"
+			),
+		)
+		self.assertIn("Pendientes", columnas)
+		self.assertEqual(len(filas_tabla), 2)
+		self.assertEqual(filas_tabla[0][0], "Nuevo León")
+		self.assertEqual(filas_tabla[0][columnas.index("Pendientes")], 12)
+		self.assertEqual(filas_tabla[0][columnas.index("Siniestros")], 1)
+
+	def test_limite_sql_de_la_mezcla_no_se_amplia(self):
+		from fc_molduplastic_frappe_ia.molduplastic_ia import query_executor
+
+		spec = {
+			"doctype": "Pieza",
+			"fields": [],
+			"filters": {},
+			"aggregations": [
+				{"func": "count", "field": "*", "alias": "total"},
+				{"func": "count", "field": "*", "alias": "recolectadas"},
+				{"func": "count", "field": "*", "alias": "no_recolectadas"},
+				{"func": "count", "field": "*", "alias": "inconsistentes_no_recolectadas"},
+				{"func": "count", "field": "*", "alias": "rezagadas_no_recolectadas"},
+				{"func": "count", "field": "*", "alias": "pendientes"},
+				{"func": "count_distinct", "field": "siniestro", "alias": "siniestros"},
+			],
+			"group_by": ["estadolocalidad"],
+			"limit": 50,
+		}
+		self.assertEqual(query_executor._limite_sql(spec), 50)
 
 	def test_ejecuta_la_mezcla_contra_la_base(self):
 		# Valida el SQL real: count_distinct con filtro y las dos bases.

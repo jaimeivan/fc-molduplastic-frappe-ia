@@ -98,6 +98,16 @@ frappe.pages["asistente-ia"].on_page_load = function (wrapper) {
 			.ia-tokens-badge { margin: 0 8px 0 0; cursor: pointer; white-space: nowrap; }
 			.ia-total-row { font-weight: 600; border-top: 2px solid var(--border-color); }
 			.ia-metodologia { margin-top: 8px; padding-top: 6px; border-top: 1px dashed var(--border-color); font-size: 12px; color: var(--text-muted); }
+		.ia-bloque-compuesto { margin: 10px 0; }
+		.ia-bloque-titulo { font-weight: 600; margin-bottom: 4px; }
+			.ia-supuestos, .ia-alternativas, .ia-parcial { margin-top: 8px; font-size: 12px; color: var(--text-muted); }
+			.ia-supuestos-titulo, .ia-alternativas-titulo { font-weight: 600; color: var(--text-color); margin-bottom: 3px; }
+			.ia-supuestos ul { margin: 0 0 0 18px; padding: 0; }
+			.ia-alternativas { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+			.ia-alternativas-titulo { width: 100%; }
+			.ia-aclaracion-intro { font-size: 12px; color: var(--text-muted); margin-bottom: 4px; }
+			.ia-chip-aclaracion { border-color: var(--primary); }
+			.ia-parcial { color: var(--orange-600, #c77700); }
 			.ia-metodologia details { margin-top: 4px; }
 			.ia-metodologia details > summary { cursor: pointer; color: var(--text-muted); user-select: none; }
 			.ia-met-cuerpo { margin-top: 6px; color: var(--text-color); }
@@ -111,18 +121,22 @@ frappe.pages["asistente-ia"].on_page_load = function (wrapper) {
 			.ia-met-actions { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
 			.ia-traz-tabla { width: 100%; border-collapse: collapse; font-size: 11px; margin-top: 4px; }
 			.ia-traz-tabla th, .ia-traz-tabla td { border: 1px solid var(--border-color); padding: 3px 6px; text-align: left; vertical-align: top; }
-			#ia-contexto-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin: 2px 0 6px; font-size: 12px; color: var(--text-muted); }
-			.ia-ctx-chip { display: inline-flex; align-items: center; gap: 4px; padding: 2px 8px; border: 1px solid var(--border-color); border-radius: 12px; background: var(--card-bg); color: var(--text-color); font-size: 11px; }
-			.ia-ctx-x { cursor: pointer; color: var(--text-muted); font-weight: 600; padding: 0 2px; }
-			.ia-ctx-x:hover { color: var(--red-600, #c62828); }
+			#ia-drill-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; margin: 2px 0 4px; font-size: 12px; }
+			.ia-drill-chip { cursor: pointer; border: 1px solid var(--border-color); border-radius: 12px; background: var(--card-bg); color: var(--primary); padding: 2px 8px; font-size: 11px; }
+			.ia-drill-chip:hover { background: var(--bg-light-gray); }
+			.ia-drill-chip.ia-drill-current { cursor: default; color: var(--text-color); font-weight: 600; background: var(--bg-light-gray); }
+			.ia-drill-sep { color: var(--text-muted); font-size: 12px; }
+			.ia-drill-current { color: var(--text-muted); font-size: 11px; margin-left: 2px; }
 			#ia-bienvenida { border: 1px solid var(--border-color); border-radius: 8px; background: var(--card-bg); padding: 12px 14px; margin-bottom: 10px; }
 			#ia-bienvenida h5 { margin: 0 0 6px; font-size: 15px; }
 			#ia-bienvenida p { margin: 0 0 8px; color: var(--text-muted); font-size: 12px; }
 			#ia-bienvenida .ia-bienvenida-ejemplos { display: flex; flex-wrap: wrap; gap: 6px; }
-			.ia-acciones-ctx { margin-top: 8px; display: flex; flex-direction: column; gap: 6px; }
+			.ia-siguientes-pasos { margin-top: 10px; display: flex; flex-direction: column; gap: 6px; }
 			.ia-accion-grupo { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
 			.ia-accion-grupo-titulo { font-size: 11px; color: var(--text-muted); min-width: 76px; }
 			.ia-tbl td.ia-drill { cursor: pointer; color: var(--primary); text-decoration: underline dotted; }
+			.ia-sugerencia-analisis { margin-top: 8px; padding: 6px 8px; border-left: 3px solid var(--primary); border-radius: 4px; background: var(--bg-light-gray); font-size: 12px; color: var(--text-color); display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+			.ia-sugerencia-analisis .ia-chip { white-space: normal; text-align: left; }
 			.ia-sugeridas-ocultar { margin-left: 8px; font-size: 11px; color: var(--text-muted); cursor: pointer; text-decoration: underline; }
 		</style>
 		<div id="ia-app">
@@ -143,7 +157,7 @@ frappe.pages["asistente-ia"].on_page_load = function (wrapper) {
 					title="Desde la fecha de creación más antigua de las piezas hasta su última actualización.">
 					<span id="ia-periodo-txt"></span>
 				</div>
-				<div id="ia-contexto-bar" style="display:none"></div>
+				<div id="ia-drill-bar" style="display:none"></div>
 				<div id="ia-bienvenida" style="display:none"></div>
 				<div id="ia-msgs"></div>
 				<div id="ia-sugerencias"></div>
@@ -1024,53 +1038,163 @@ frappe.pages["asistente-ia"].on_page_load = function (wrapper) {
 	function guardarContextoDesde(m) {
 		const met = m && m.metodologia;
 		if (!met) return;
+		const pasos = Array.isArray(m && m.drilldown)
+			? m.drilldown
+			: (Array.isArray(met.drilldown) ? met.drilldown : []);
+		const consulta = met.consulta || {};
+		const grupo = Array.isArray(consulta.group_by)
+			? consulta.group_by
+			: ((m && m.spec && m.spec.group_by) || []);
 		state.contexto_actual = {
 			periodo: (met.periodo && met.periodo.texto) || "",
 			universo: met.universo || (state.universo_nombre || ""),
 			filtros: Array.isArray(met.filtros) ? met.filtros : [],
+			drilldown: pasos,
+			group_by: grupo,
 		};
 		pintarContexto();
 	}
 
-	function pintarContexto() {
-		const $bar = page.body.find("#ia-contexto-bar");
+	function pintarDrilldown(ctx) {
+		const $bar = page.body.find("#ia-drill-bar");
 		$bar.empty();
-		if (state.vista !== "chat" || !state.contexto_actual) {
+		if (state.vista !== "chat" || !ctx || !Array.isArray(ctx.drilldown) || !ctx.drilldown.length) {
 			$bar.hide();
 			return;
 		}
-		const ctx = state.contexto_actual;
-		const add = (texto, title) => {
-			if (!texto) return null;
-			return $("<span>").addClass("ia-ctx-chip").text(texto)
-				.attr("title", title || "").appendTo($bar);
+		const pasos = ctx.drilldown;
+		const actuales = Array.isArray(ctx.group_by) ? ctx.group_by : [];
+		const accionNivel = (nivel, texto) => {
+			if (state.cargando) return;
+			enviarPregunta(texto, {}, {
+				accion_contextual: { tipo: "navegar", nivel: nivel },
+			});
 		};
-		if (ctx.periodo) add("Período: " + ctx.periodo, "Período de la última respuesta");
-		if (ctx.universo) add("Universo: " + ctx.universo);
-		(ctx.filtros || []).forEach((f) => {
-			const txt = typeof f === "string" ? f : (f.texto || "");
-			if (!txt) return;
-			const $chip = $("<span>").addClass("ia-ctx-chip").appendTo($bar);
-			$("<span>").text(txt).appendTo($chip);
-			$("<span>").addClass("ia-ctx-x").text("×")
-				.attr("title", "Quitar este filtro")
-				.on("click", () => {
-					if (state.cargando) return;
-					enviarPregunta("Quita el filtro: " + txt);
-				})
-				.appendTo($chip);
+		const $inicio = $("<button>").attr({
+			type: "button",
+			title: "Volver al nivel inicial del drill-down",
+		}).addClass("ia-drill-chip").text("Inicio")
+			.on("click", () => accionNivel(0, "Inicio del drill-down"))
+			.appendTo($bar);
+		pasos.forEach((paso, i) => {
+			const etiqueta = paso.etiqueta || tituloColumna(paso.campo);
+			const valor = paso.valor == null ? "" : String(paso.valor);
+			const esUltimo = i === pasos.length - 1;
+			$("<span>").addClass("ia-drill-sep").text("›").appendTo($bar);
+			const $chip = $("<button>").attr("type", "button")
+				.addClass("ia-drill-chip")
+				.text(`${etiqueta}: ${valor}`)
+				.attr(
+					"title",
+					esUltimo
+						? `Nivel actual: ${etiqueta}: ${valor}`
+						: `Volver a ${etiqueta}: ${valor}`
+				)
+				.appendTo($bar);
+			if (esUltimo) {
+				$chip.addClass("ia-drill-current").prop("disabled", true);
+			} else {
+				$chip.on("click", () => accionNivel(
+					i + 1, `Volver a ${etiqueta}: ${valor}`
+				));
+			}
 		});
-		$bar.toggle($bar.children().length > 0);
+		if (actuales.length) {
+			$("<span>").addClass("ia-drill-sep").text("›").appendTo($bar);
+			$("<span>").addClass("ia-drill-current")
+				.text("Por " + actuales.map((c) => tituloColumna(c)).join(" / "))
+				.appendTo($bar);
+		}
+		$bar.show();
 	}
 
-	function pintarAcciones(div, m) {
-		const acciones = m && m.acciones_contextuales;
-		if (!Array.isArray(acciones) || !acciones.length) return;
-		const $bloque = $("<div>").addClass("ia-acciones-ctx").appendTo(div);
+	function pintarContexto() {
+		// Los chips de filtros/contexto de la parte superior se retiraron de la
+		// interfaz (2026-12-20). Se conserva solo la barra de drill-down.
+		const ctx = state.vista === "chat" ? state.contexto_actual : null;
+		pintarDrilldown(ctx);
+	}
+
+	function pintarSupuestosYAlternativas(div, m) {
+		if (!m) return;
+		const contenido = String(m.contenido || "");
+		const supuestos = Array.isArray(m.supuestos)
+			? m.supuestos.map((x) => String(x || "").trim()).filter(Boolean)
+			: [];
+		if (supuestos.length && !/\*\*Supuestos\*\*/i.test(contenido)) {
+			const $sup = $("<div>").addClass("ia-supuestos").appendTo(div);
+			$("<div>").addClass("ia-supuestos-titulo").text("Supuestos").appendTo($sup);
+			const $ul = $("<ul>").appendTo($sup);
+			supuestos.forEach((texto) => $("<li>").text(texto).appendTo($ul));
+		}
+		const alternativas = Array.isArray(m.alternativas)
+			? m.alternativas.filter((a) => a && (a.pregunta || a.etiqueta))
+			: [];
+		if (!alternativas.length) return;
+		const yaSugeridas = new Set(
+			(Array.isArray(m.sugeridas) ? m.sugeridas : []).map(normalizarTexto)
+		);
+		const pendientes = alternativas.filter((a) => {
+			const texto = String(a.pregunta || a.etiqueta || "").trim();
+			return texto && !yaSugeridas.has(normalizarTexto(texto));
+		});
+		if (!pendientes.length) return;
+		const $alt = $("<div>").addClass("ia-alternativas").appendTo(div);
+		$("<span>").addClass("ia-alternativas-titulo").text("Otras lecturas:").appendTo($alt);
+		pendientes.forEach((a) => {
+			const pregunta = String(a.pregunta || a.etiqueta || "").trim();
+			$("<button>").attr("type", "button").addClass("ia-chip")
+				.text(a.etiqueta || pregunta)
+				.attr("title", a.motivo || pregunta)
+				.on("click", () => {
+					if (state.cargando) return;
+					enviarPregunta(pregunta);
+				})
+				.appendTo($alt);
+		});
+	}
+
+	function pintarParcial(div, m) {
+		if (!m || !m.parcial) return;
+		$("<div>").addClass("ia-parcial")
+			.text("Respuesta parcial: no se completó todo el turno dentro del presupuesto; puedes acotar la pregunta e intentar de nuevo.")
+			.appendTo(div);
+	}
+
+	function pintarSiguientesPasos(div, m) {
+		const acciones = (Array.isArray(m && m.acciones_contextuales)
+			? m.acciones_contextuales
+			: []
+		).filter((a) => a && (a.etiqueta || a.pregunta));
+		const sugeridas = (Array.isArray(m && m.sugeridas) ? m.sugeridas : [])
+			.map((texto, idx) => ({ texto, idx }))
+			.filter((x) => x.texto);
+		const textosAcciones = new Set(acciones.map(
+			(a) => normalizarTexto(a.pregunta || a.etiqueta || "")
+		));
+		if (m && m.sugerencia_analisis && m.sugerencia_analisis.pregunta) {
+			textosAcciones.add(normalizarTexto(m.sugerencia_analisis.pregunta));
+		}
+		const sugeridasVisibles = sugeridas.filter(
+			(x) => !textosAcciones.has(normalizarTexto(x.texto))
+		);
+		const primarias = acciones;
+		if (!primarias.length && !sugeridasVisibles.length) return;
+		const $bloque = $("<div>").addClass("ia-siguientes-pasos").appendTo(div);
+		const ejecutarAccion = (a) => {
+			if (state.cargando) return;
+			if (a.accion) {
+				enviarPregunta(
+					a.pregunta || a.etiqueta, {},
+					{ accion_contextual: a.accion }
+				);
+			} else {
+				enviarPregunta(a.pregunta || a.etiqueta);
+			}
+		};
 		const grupos = [];
-		acciones.forEach((a) => {
-			if (!a) return;
-			const nombre = a.grupo || "Acciones";
+		primarias.forEach((a) => {
+			const nombre = a.grupo || "Siguientes pasos";
 			let g = grupos.find((x) => x.nombre === nombre);
 			if (!g) {
 				g = { nombre, items: [] };
@@ -1085,20 +1209,35 @@ frappe.pages["asistente-ia"].on_page_load = function (wrapper) {
 				$("<button>").attr("type", "button")
 					.addClass("btn btn-default btn-xs ia-accion-chip")
 					.text(a.etiqueta || a.pregunta || "")
-					.on("click", () => {
-						if (state.cargando) return;
-						if (a.accion) {
-							enviarPregunta(
-								a.pregunta || a.etiqueta, {},
-								{ accion_contextual: a.accion }
-							);
-						} else {
-							enviarPregunta(a.pregunta || a.etiqueta);
-						}
-					})
+					.on("click", () => ejecutarAccion(a))
 					.appendTo($g);
 			});
 		});
+		if (sugeridasVisibles.length) {
+			const esAclaracion = normalizarTexto(m && m.sugerencias_modo) === "aclaracion";
+			if (esAclaracion) {
+				$("<div>").addClass("ia-aclaracion-intro")
+					.text("Elige una opción para continuar:")
+					.appendTo($bloque);
+			} else if (m.texto_sugerencias) {
+				$("<div>").addClass("ia-sugerencias-intro").text(m.texto_sugerencias).appendTo($bloque);
+			}
+			const $sug = $("<div>").addClass("ia-sugeridas-msg").appendTo($bloque);
+			sugeridasVisibles.forEach(({ texto, idx }) => {
+				const $btn = $("<button>")
+					.addClass("btn btn-default btn-xs")
+					.text(texto)
+					.on("click", () => enviarPregunta(texto, {
+						sugerencia_id: m.sugerencias_id,
+						sugerencia_indice: idx + 1,
+						sugerencia_modo: m.sugerencias_modo,
+					}))
+					.appendTo($sug);
+				if (esAclaracion) $btn.addClass("ia-chip-aclaracion");
+			});
+			$("<span>").addClass("ia-sugeridas-ocultar").text("Ocultar sugerencias")
+				.on("click", () => $bloque.hide()).appendTo($bloque);
+		}
 	}
 
 	function pintarBienvenida() {
@@ -1133,11 +1272,12 @@ frappe.pages["asistente-ia"].on_page_load = function (wrapper) {
 
 	const mensajes = []; // {rol, contenido, tabla, spec, coberturaTxt, grafico}
 
-	// La lectura analítica ("Lo que veo", "Ojo con esto", "Qué te sugiero") va
-	// después de la tabla (dueño, 2026-11-22): el texto se parte en el primer
-	// título y la segunda mitad se pinta debajo de los datos.
+	// La lectura analítica ("Lo que veo", "Seguimiento", "Ojo con esto",
+	// "En palabras simples", "Qué te sugiero") va después de la tabla (dueño,
+	// 2026-11-22): el texto se parte en el primer título y la segunda mitad se
+	// pinta debajo de los datos.
 	const RE_TITULO_ANALISIS =
-		/(?:^|\n)\s*(?:\*\*|#{1,3}\s*)?(Lo que veo|Ojo con esto|Qu[ée] te sugiero|Lectura|Alertas|Sugerencias)(?:\*\*)?\s*(?=\n|$)/i;
+		/(?:^|\n)\s*(?:\*\*|#{1,3}\s*)?(Lo que veo|Seguimiento|Ojo con esto|En palabras simples|Qu[ée] te sugiero|Lectura|Alertas|Sugerencias)(?:\*\*)?\s*(?=\n|$)/i;
 
 	function separarAnalisis(texto) {
 		const t = String(texto || "");
@@ -1147,6 +1287,24 @@ frappe.pages["asistente-ia"].on_page_load = function (wrapper) {
 			antes: t.slice(0, m.index).trim(),
 			despues: t.slice(m.index).trim(),
 		};
+	}
+
+	function pintarSugerenciaAnalisis(div, m) {
+		const s = m && m.sugerencia_analisis;
+		if (!s || !s.mensaje) return;
+		const $bloque = $("<div>").addClass("ia-sugerencia-analisis").appendTo(div);
+		$("<span>").text(s.mensaje).appendTo($bloque);
+		if (!s.pregunta) return;
+		$("<button>")
+			.attr("type", "button")
+			.attr("title", "Preguntar esto")
+			.addClass("ia-chip")
+			.text(s.pregunta)
+			.on("click", () => {
+				if (state.cargando) return;
+				enviarPregunta(s.pregunta);
+			})
+			.appendTo($bloque);
 	}
 
 	function htmlMarkdown(texto) {
@@ -1253,7 +1411,41 @@ frappe.pages["asistente-ia"].on_page_load = function (wrapper) {
 		pintar();
 	}
 
+	function renderAsistenteCompuesto(m) {
+		const div = addMsg("asistente", m.contenido);
+		(m.bloques || []).forEach((bloque) => {
+			if (!bloque) return;
+			const cont = $("<div>").addClass("ia-bloque-compuesto").appendTo(div);
+			if (bloque.titulo) {
+				$("<div>").addClass("ia-bloque-titulo").text(bloque.titulo).appendTo(cont);
+			}
+			if (bloque.texto) {
+				$("<div>").addClass("ia-pre ia-md")
+					.html(htmlMarkdown(bloque.texto))
+					.appendTo(cont);
+			}
+			if (bloque.columnas && bloque.filas) {
+				cont.append(tablaHtmlSimple({
+					columnas: bloque.columnas,
+					filas: bloque.filas,
+					fila_total: bloque.fila_total || null,
+				}));
+			}
+		});
+		addBloqueMetodologia(div, m);
+		if (state.vista === "chat" && m.metodologia) guardarContextoDesde(m);
+		pintarSupuestosYAlternativas(div, m);
+		pintarParcial(div, m);
+		pintarSugerenciaAnalisis(div, m);
+		pintarSiguientesPasos(div, m);
+		addCalificar(div, m);
+	}
+
 	function renderAsistente(m) {
+		if (Array.isArray(m.bloques) && m.bloques.length) {
+			renderAsistenteCompuesto(m);
+			return;
+		}
 		// Con más de una fila, la tabla del servidor se pinta siempre: si el
 		// modelo escribió una tabla más corta o con menos columnas, se completa
 		// con la del resultado.
@@ -1292,29 +1484,10 @@ frappe.pages["asistente-ia"].on_page_load = function (wrapper) {
 			: false;
 		if (!tablaPasada) addBloqueMetodologia(div, m);
 		if (state.vista === "chat" && m.metodologia) guardarContextoDesde(m);
-		pintarAcciones(div, m);
-		// Preguntas de seguimiento del análisis: una pregunta normal al servidor.
-		if ((m.sugeridas || []).length) {
-			const $bloque = $("<div>").addClass("ia-sugeridas").appendTo(div);
-			// La invitación la redacta el modelo; si no vino, los botones salen solos.
-			if (m.texto_sugerencias) {
-				$("<div>").addClass("ia-sugeridas-intro").text(m.texto_sugerencias).appendTo($bloque);
-			}
-			const $sug = $("<div>").addClass("ia-sugeridas-msg").appendTo($bloque);
-			m.sugeridas.forEach((texto, idx) => {
-				$("<button>")
-					.addClass("btn btn-default btn-xs")
-					.text(texto)
-					.on("click", () => enviarPregunta(texto, {
-						sugerencia_id: m.sugerencias_id,
-						sugerencia_indice: idx + 1,
-						sugerencia_modo: m.sugerencias_modo,
-					}))
-					.appendTo($sug);
-			});
-			$("<span>").addClass("ia-sugeridas-ocultar").text("Ocultar sugerencias")
-				.on("click", () => $bloque.hide()).appendTo($bloque);
-		}
+		pintarSupuestosYAlternativas(div, m);
+		pintarParcial(div, m);
+		pintarSugerenciaAnalisis(div, m);
+		pintarSiguientesPasos(div, m);
 		addCalificar(div, m);
 	}
 
@@ -1608,9 +1781,41 @@ frappe.pages["asistente-ia"].on_page_load = function (wrapper) {
 									fila_total: _datos.fila_total || null,
 								};
 							}
+							if (_datos && Array.isArray(_datos.bloques) && _datos.bloques.length) {
+								msg.bloques = _datos.bloques;
+							}
+							if (_datos && Array.isArray(_datos.supuestos)) {
+								msg.supuestos = _datos.supuestos;
+							}
+							if (_datos && Array.isArray(_datos.alternativas)) {
+								msg.alternativas = _datos.alternativas;
+							}
+							if (_datos && _datos.interpretacion) {
+								if (!msg.supuestos && Array.isArray(_datos.interpretacion.supuestos)) {
+									msg.supuestos = _datos.interpretacion.supuestos;
+								}
+								if (!msg.alternativas && Array.isArray(_datos.interpretacion.alternativas)) {
+									msg.alternativas = _datos.interpretacion.alternativas.map((a) => ({
+										etiqueta: a.etiqueta || "",
+										motivo: a.motivo || "",
+										pregunta: a.pregunta_interpretada || "",
+									}));
+								}
+							}
+							if (_datos && _datos.contexto) {
+								if (!msg.supuestos && Array.isArray(_datos.contexto.supuestos)) {
+									msg.supuestos = _datos.contexto.supuestos;
+								}
+								if (!msg.alternativas && Array.isArray(_datos.contexto.alternativas)) {
+									msg.alternativas = _datos.contexto.alternativas;
+								}
+							}
 							if (_datos && _datos.metodologia) {
 								msg.metodologia = _datos.metodologia;
 								msg.seguimiento = _datos.metodologia.seguimiento || null;
+							}
+							if (_datos && _datos.sugerencia_analisis) {
+								msg.sugerencia_analisis = _datos.sugerencia_analisis;
 							}
 							if (_datos && !msg.seguimiento && _datos.contexto && _datos.contexto.seguimiento) {
 								msg.seguimiento = _datos.contexto.seguimiento;
@@ -1751,8 +1956,14 @@ frappe.pages["asistente-ia"].on_page_load = function (wrapper) {
 				metodologia: m.metodologia || null,
 				seguimiento: m.seguimiento || (m.metodologia && m.metodologia.seguimiento) || null,
 				sugeridas: m.preguntas_sugeridas || [],
+				bloques: Array.isArray(m.bloques) ? m.bloques : [],
+				supuestos: Array.isArray(m.supuestos) ? m.supuestos : [],
+				alternativas: Array.isArray(m.alternativas) ? m.alternativas : [],
+				parcial: !!m.parcial,
+				canal: m.canal || "",
 				acciones_contextuales: m.acciones_contextuales || [],
 				texto_sugerencias: m.texto_sugerencias || "",
+				sugerencia_analisis: m.sugerencia_analisis || null,
 				// Trazabilidad del set ofrecido: el chip lo devuelve al preguntar.
 				sugerencias_id: m.sugerencias_id || "",
 				sugerencias_modo: m.sugerencias_modo || "",

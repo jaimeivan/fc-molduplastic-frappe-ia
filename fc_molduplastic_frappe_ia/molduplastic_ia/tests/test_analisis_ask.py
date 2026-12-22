@@ -98,8 +98,10 @@ class TestAnalisisDeEfectividad(ConfigAnalisis):
 		self.assertEqual(analisis["total"]["ingresadas"], directo)
 		self.assertIn("periodo_anterior", analisis["comparativos"])
 		self.assertIn("mismo_periodo_ano_anterior", analisis["comparativos"])
-		# Agrupada por taller: actual, grupos, período anterior y año anterior.
-		self.assertEqual(analisis["consultas"], 4)
+		# Agrupada por taller: actual, grupos, período anterior, año anterior y
+		# grupos del período anterior para la descomposición tasa/mezcla.
+		self.assertEqual(analisis["consultas"], 5)
+		self.assertIn("descomposicion", analisis)
 		self.assertEqual(analisis["objetivo"]["valor"], 75)
 
 	def test_cada_consulta_derivada_deja_una_fila_complementary(self):
@@ -116,15 +118,15 @@ class TestAnalisisDeEfectividad(ConfigAnalisis):
 				"latencia_bd_ms", "latencia_ms", "tokens_entrada", "tokens_salida",
 			],
 		)
-		self.assertEqual(len(filas), 4)
+		self.assertEqual(len(filas), 5)
 		self.assertTrue(all(f.estado == "Éxito" for f in filas))
 		self.assertTrue(all(f.motivo_consulta for f in filas))
 		self.assertTrue(all(f.consulta_spec for f in filas))
 		for f in filas:
 			json.loads(f.consulta_spec)
-		self.assertIn(
-			"efectividad del período anterior", {f.motivo_consulta for f in filas}
-		)
+		motivos = {f.motivo_consulta for f in filas}
+		self.assertIn("efectividad del período anterior", motivos)
+		self.assertIn("efectividad por grupo del período anterior", motivos)
 		ids = {f.consulta_id for f in filas}
 		self.assertEqual(len(ids), 1)
 		explain = frappe.get_all(
@@ -133,7 +135,7 @@ class TestAnalisisDeEfectividad(ConfigAnalisis):
 			fields=["consulta_id", "consultas_complementarias"],
 		)
 		self.assertEqual({e.consulta_id for e in explain}, ids)
-		self.assertEqual(explain[0].consultas_complementarias, 4)
+		self.assertEqual(explain[0].consultas_complementarias, 5)
 		# Las filas complementarias no son llamadas al modelo.
 		self.assertTrue(all((f.tokens_entrada or 0) == 0 for f in filas))
 		self.assertTrue(all((f.latencia_ms or 0) == 0 for f in filas))

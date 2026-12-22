@@ -537,6 +537,32 @@ def ejecutar_sincronizacion(log_name):
 			"error": None,
 		}, update_modified=False)
 		frappe.db.commit()
+		# Punto 5: la base cambió; invalida la caché semántica y los agregados
+		# materializados (la época nueva deja de encontrar lo anterior).
+		try:
+			from fc_molduplastic_frappe_ia.molduplastic_ia import agregados
+
+			agregados.invalidar_cache("sincronizacion")
+		except Exception:
+			frappe.log_error(
+				title="IA: invalidar caché tras sincronización",
+				message=frappe.get_traceback(),
+			)
+		try:
+			# Punto 4: al terminar la sincronización se registran los cierres
+			# del último mes cerrado (y se detectan restatements) en segundo plano.
+			frappe.enqueue(
+				"fc_molduplastic_frappe_ia.molduplastic_ia.calidad_datos.registrar_cortes_post_sincronizacion",
+				queue="long",
+				timeout=7200,
+				job_name=f"ia-cortes-sync-{log_name}",
+				ahora=fin,
+			)
+		except Exception:
+			frappe.log_error(
+				title="IA: encolar cortes post-sincronización",
+				message=frappe.get_traceback(),
+			)
 	except Exception as exc:
 		frappe.db.rollback()
 		fin = now_datetime()
@@ -554,6 +580,14 @@ def ejecutar_sincronizacion(log_name):
 			frappe.db.commit()
 		except Exception:
 			frappe.db.rollback()
+		# Aunque haya fallado, una sincronización pudo dejar lotes escritos: la
+		# época nueva evita servir agregados viejos.
+		try:
+			from fc_molduplastic_frappe_ia.molduplastic_ia import agregados
+
+			agregados.invalidar_cache("sincronizacion_fallida")
+		except Exception:
+			pass
 		frappe.log_error(title="Falló sincronización de producción", message=message)
 	finally:
 		if conn:

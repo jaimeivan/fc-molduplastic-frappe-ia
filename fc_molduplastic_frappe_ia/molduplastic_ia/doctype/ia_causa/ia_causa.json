@@ -1,0 +1,197 @@
+{
+ "actions": [],
+ "autoname": "hash",
+ "creation": "2026-12-20 00:00:00.000000",
+ "doctype": "DocType",
+ "engine": "InnoDB",
+ "field_order": [
+  "clave",
+  "titulo",
+  "categoria",
+  "analisis_tipo",
+  "regla",
+  "column_break_causa1",
+  "confianza_maxima",
+  "estado",
+  "activo",
+  "aseguradora",
+  "column_break_causa2",
+  "version",
+  "responsable",
+  "vigencia_desde",
+  "vigencia_hasta",
+  "descripcion",
+  "accion_recomendada",
+  "playbook",
+  "parametros",
+  "notas",
+  "alcance"
+ ],
+ "fields": [
+  {
+   "description": "Identificador estable de la causa (minúsculas, números y guion bajo).",
+   "fieldname": "clave",
+   "fieldtype": "Data",
+   "in_list_view": 1,
+   "label": "Clave",
+   "reqd": 1
+  },
+  {
+   "fieldname": "titulo",
+   "fieldtype": "Data",
+   "in_list_view": 1,
+   "label": "Título",
+   "reqd": 1
+  },
+  {
+   "default": "Otros",
+   "fieldname": "categoria",
+   "fieldtype": "Select",
+   "in_list_view": 1,
+   "in_standard_filter": 1,
+   "label": "Categoría",
+   "options": "Demanda\nCapacidad operativa\nProceso de recoleccion\nMezcla de grupos\nDatos y calidad\nMetas y presupuestos\nEstacionalidad\nOtros"
+  },
+  {
+   "default": "General",
+   "description": "Tipo de análisis al que aplica la regla (General, efectividad o volumen).",
+   "fieldname": "analisis_tipo",
+   "fieldtype": "Select",
+   "in_list_view": 1,
+   "in_standard_filter": 1,
+   "label": "Tipo de análisis",
+   "options": "General\nefectividad\nvolumen"
+  },
+  {
+   "description": "Regla determinista del motor de causas que produce la evidencia.",
+   "fieldname": "regla",
+   "fieldtype": "Select",
+   "in_list_view": 1,
+   "label": "Regla",
+   "options": "efectividad_tasa\nefectividad_mezcla\nefectividad_concentracion\ncambio_concentrado\ncalidad_corte\ncalidad_base\ncalidad_restatement\nmeta_brecha\npresupuesto_desviacion\ntendencia_cambio\npieza_sin_recoleccion\npieza_estado_inconsistente\ndesalineacion_recolector_taller\npieza_sin_ruta\nrecoleccion_sin_piezas\nrecoleccion_estancada\nrecolector_inactivo_con_carga\nrecolector_sin_ruta_en_taller\ntaller_sin_cobertura\nrezago_cohorte_explica_faltante\ncohorte_inmadura\nrezago_arrastre_alto\nrezago_no_recolectado_alto\nrezago_cohorte_concentrado_en_dimension\nrestatement_concentrado_en_dimension",
+   "reqd": 1
+  },
+  {
+   "fieldname": "column_break_causa1",
+   "fieldtype": "Column Break"
+  },
+  {
+   "default": "Hipotesis",
+   "description": "Tope de confianza que puede mostrar esta causa aunque su regla produzca más certeza.",
+   "fieldname": "confianza_maxima",
+   "fieldtype": "Select",
+   "in_list_view": 1,
+   "label": "Confianza máxima",
+   "options": "Hipotesis\nEvidencia parcial\nConfirmada"
+  },
+  {
+   "default": "Propuesta",
+   "fieldname": "estado",
+   "fieldtype": "Select",
+   "in_list_view": 1,
+   "in_standard_filter": 1,
+   "label": "Estado",
+   "options": "Propuesta\nEn revision\nValidada\nRetirada"
+  },
+  {
+   "default": "1",
+   "fieldname": "activo",
+   "fieldtype": "Check",
+   "in_list_view": 1,
+   "label": "Activo"
+  },
+  {
+   "description": "Vacío = todas las aseguradoras.",
+   "fieldname": "aseguradora",
+   "fieldtype": "Link",
+   "label": "Aseguradora",
+   "options": "Aseguradora"
+  },
+  {
+   "fieldname": "column_break_causa2",
+   "fieldtype": "Column Break"
+  },
+  {
+   "default": "1",
+   "fieldname": "version",
+   "fieldtype": "Int",
+   "label": "Versión"
+  },
+  {
+   "fieldname": "responsable",
+   "fieldtype": "Link",
+   "label": "Responsable",
+   "options": "User"
+  },
+  {
+   "fieldname": "vigencia_desde",
+   "fieldtype": "Date",
+   "label": "Vigente desde"
+  },
+  {
+   "fieldname": "vigencia_hasta",
+   "fieldtype": "Date",
+   "label": "Vigente hasta"
+  },
+  {
+   "fieldname": "descripcion",
+   "fieldtype": "Small Text",
+   "label": "Descripción"
+  },
+  {
+   "fieldname": "accion_recomendada",
+   "fieldtype": "Small Text",
+   "label": "Acción recomendada"
+  },
+  {
+   "fieldname": "playbook",
+   "fieldtype": "Data",
+   "label": "Playbook"
+  },
+  {
+   "description": "JSON con umbrales opcionales de la regla; vacío usa los valores por defecto.",
+   "fieldname": "parametros",
+   "fieldtype": "Code",
+   "label": "Parámetros (JSON)",
+   "options": "JSON"
+  },
+  {
+   "fieldname": "notas",
+   "fieldtype": "Small Text",
+   "label": "Notas"
+  },
+  {
+   "description": "Dimensiones que acotan la causa (ej. region=Norte o taller=CELLINI). Sin filas = general.",
+   "fieldname": "alcance",
+   "fieldtype": "Table",
+   "label": "Alcance por dimensión",
+   "options": "IA Meta Alcance"
+  }
+ ],
+ "index_web_pages_for_search": 0,
+ "links": [],
+ "modified": "2026-12-20 00:00:00.000000",
+ "modified_by": "Administrator",
+ "module": "Molduplastic IA",
+ "name": "IA Causa",
+ "owner": "Administrator",
+ "permissions": [
+  {
+   "create": 1,
+   "delete": 1,
+   "email": 1,
+   "export": 1,
+   "print": 1,
+   "read": 1,
+   "report": 1,
+   "role": "System Manager",
+   "share": 1,
+   "write": 1
+  }
+ ],
+ "sort_field": "modified",
+ "sort_order": "DESC",
+ "states": [],
+ "title_field": "titulo",
+ "track_changes": 1
+}

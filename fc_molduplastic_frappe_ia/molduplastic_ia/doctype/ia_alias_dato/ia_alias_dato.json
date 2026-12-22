@@ -1,0 +1,136 @@
+{
+ "actions": [],
+ "autoname": "hash",
+ "creation": "2026-12-20 00:00:00.000000",
+ "doctype": "DocType",
+ "engine": "InnoDB",
+ "field_order": [
+  "campo",
+  "alias",
+  "alias_normalizado",
+  "valor_canonico",
+  "universo",
+  "estado",
+  "activo",
+  "origen",
+  "validado_por",
+  "fecha_validacion",
+  "notas"
+ ],
+ "fields": [
+  {
+   "description": "Campo de Pieza al que aplica el alias (por ejemplo: estadolocalidad, region_pais o pais_origen).",
+   "fieldname": "campo",
+   "fieldtype": "Select",
+   "in_list_view": 1,
+   "in_standard_filter": 1,
+   "label": "Campo",
+   "options": "estadolocalidad\nregion_pais\npais_origen\nmarca\ntipo\ntaller_asignado\nid_plaza\nparte_pieza\nmodelo\ntipo_carga\nsiniestro",
+   "reqd": 1
+  },
+  {
+   "description": "Variante tal como viene en los datos: México, EDO MEX, CDMX…",
+   "fieldname": "alias",
+   "fieldtype": "Data",
+   "in_list_view": 1,
+   "label": "Alias",
+   "reqd": 1
+  },
+  {
+   "description": "Forma de comparación calculada: minúsculas, sin acentos y espacios simples.",
+   "fieldname": "alias_normalizado",
+   "fieldtype": "Data",
+   "label": "Alias normalizado",
+   "read_only": 1
+  },
+  {
+   "description": "Valor del catálogo al que se resuelve el alias: Estado de México, Ciudad de México, ESTADOS UNIDOS…",
+   "fieldname": "valor_canonico",
+   "fieldtype": "Data",
+   "in_list_view": 1,
+   "label": "Valor canónico",
+   "reqd": 1
+  },
+  {
+   "description": "Opcional. Vacío = aplica a todas las aseguradoras; con valor solo a ese universo.",
+   "fieldname": "universo",
+   "fieldtype": "Link",
+   "in_list_view": 1,
+   "in_standard_filter": 1,
+   "label": "Universo",
+   "options": "Aseguradora"
+  },
+  {
+   "default": "Propuesto",
+   "description": "Solo las filas Validadas y activas se aplican en las consultas.",
+   "fieldname": "estado",
+   "fieldtype": "Select",
+   "in_list_view": 1,
+   "in_standard_filter": 1,
+   "label": "Estado",
+   "options": "Propuesto\nValidado\nIgnorado",
+   "reqd": 1
+  },
+  {
+   "default": "1",
+   "description": "Desmárcalo para desactivar el alias sin borrarlo.",
+   "fieldname": "activo",
+   "fieldtype": "Check",
+   "in_list_view": 1,
+   "in_standard_filter": 1,
+   "label": "Activo"
+  },
+  {
+   "default": "Manual",
+   "fieldname": "origen",
+   "fieldtype": "Select",
+   "label": "Origen",
+   "options": "Manual\nSincronización\nMigración\nCódigo",
+   "read_only": 1
+  },
+  {
+   "fieldname": "validado_por",
+   "fieldtype": "Link",
+   "label": "Validado por",
+   "options": "User",
+   "read_only": 1
+  },
+  {
+   "fieldname": "fecha_validacion",
+   "fieldtype": "Datetime",
+   "label": "Fecha de validación",
+   "read_only": 1
+  },
+  {
+   "fieldname": "notas",
+   "fieldtype": "Small Text",
+   "label": "Notas"
+  }
+ ],
+ "index_web_pages_for_search": 0,
+ "links": [],
+ "modified": "2026-12-20 00:00:00.000000",
+ "modified_by": "Administrator",
+ "module": "Molduplastic IA",
+ "name": "IA Alias Dato",
+ "owner": "Administrator",
+ "permissions": [
+  {
+   "create": 1,
+   "delete": 1,
+   "email": 1,
+   "export": 1,
+   "print": 1,
+   "read": 1,
+   "report": 1,
+   "role": "System Manager",
+   "share": 1,
+   "write": 1
+  }
+ ],
+ "sort_field": "modified",
+ "sort_order": "DESC",
+ "states": [],
+ "title_field": "alias",
+ "track_changes": 1
+}

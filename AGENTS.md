@@ -4,6 +4,16 @@ App Frappe (`Molduplastic IA`) sobre bench en `/home/frappe/frappe-bench`, site 
 
 > **Site:** el site de esta app es `molduplastic-ia.jarritohost.net`; el dominio `molduplastic.jarritohost.net` es otra instancia sin la app. En este bench el directorio del site se sigue llamando `molduplastic.jarritohost.net` (es lo que recibe `bench --site`, ver comandos abajo) y el HAProxy lo publica como `molduplastic-ia.jarritohost.net`.
 
+## Reglas vigentes (consultar antes que la bitácora)
+
+> Las secciones fechadas siguientes son **bitácora histórica**: describen el comportamiento de su fecha y algunas fueron reemplazadas después. Ante una contradicción manda la entrada más reciente y, en particular, estas reglas vigentes:
+> - La fuente única de dimensiones, campos por DocType, palabras genéricas, medidas/orden y detección de pregunta de datos es `molduplastic_ia/reglas.py` (2026-12-22).
+> - El período lo manda la pregunta o el selector; **no hay ampliación automática al año** cuando no hay datos. El período vacío usa `_situacion_sin_datos` (aviso con rango/frescura y chip “en el último mes con datos”) (2026-12-21/22).
+> - “Todas/todos …” solo agrupa por esa dimensión si no hay un “por …” explícito y no es un “resumen de …” global. Los valores genéricos de catálogo (`TODAS`, `VER`, etc.) nunca son filtros; se auditan y se bloquean al capturarse (2026-12-22).
+> - El contrato semántico valida y repara solo lo inequívoco; no sustituye por un genérico parcial ni agrupa por campos de agregaciones. El orden explícito por efectividad se resuelve en SQL.
+> - `ayuda.py` no debe clasificar como arquitectura una pregunta de datos (`reglas.parece_consulta_datos`).
+> - El modo agente experimental no es la red de seguridad: sigue pasando por contrato, validación, ejecución y presentación compartidas.
+
 ## Base de fecha y universo alineados con BI (2026-11-17)
 
 Decisión del dueño: el asistente mide lo mismo que los tableros (`VW_PIEZAS` / `vwPiezas`).
@@ -211,7 +221,7 @@ Costo: unas 2 queries extra por campo consultado, todas sobre rangos estrechos (
 
 ## Presentación: el resumen de piezas (dos tablas + línea, o una tabla corta)
 
-`SYSTEM_EXPLAIN` (no `SYSTEM_SPEC`) decide el formato. Para "dame el resumen de piezas" la respuesta son solo tablas, sin preámbulo, sin análisis y sin párrafo de cierre:
+`SYSTEM_EXPLAIN` (no `SYSTEM_SPEC`) decide el formato. Para "dame el resumen de piezas" en modo **Breve** la respuesta son solo tablas, sin preámbulo, sin análisis y sin párrafo de cierre. **Desde el 2026-12-20, en modo Analítico el resumen corto sí lleva lectura determinista** (`Lo que veo`, `Ojo con esto`, `En palabras simples` y `Qué te sugiero` si hay sugerencias validadas), armada en servidor con el paquete real de análisis (`_calcular_analisis` lo mide como `recolectadas`); el resumen detallado la agrega con el modelo después de las dos tablas:
 
 - Tabla 1, "**Piezas por fecha de ingreso**": las seis categorías cuyo período va sobre `fechaingreso` (ingresadas, recolectadas, **no recolectadas en periodo**, pendientes, inconsistentes recolectadas y no recolectadas). En la variante detallada se agrega además **"Recolectadas en periodo"** (A1) justo debajo de "Recolectadas". **"Recolectadas" es la suma de las tres categorías** (el campo `recuperadas` de los datos), no la columna `recolectadas` del spec; el resumen se arma en código con 10 agregaciones (`_aggs_resumen`) y `_colapsar_recolectadas` deja una sola columna para el modelo.
 - Tabla 2, "**Piezas por fecha de recolección**": rezagadas recolectadas y rezagadas no recolectadas.
@@ -1089,7 +1099,7 @@ Tests: `tests/test_analisis_medidas.py` (19 casos: detección de medidas, trasla
 Antes, las familias con `_explicacion_en_codigo` devolvían solo título, período y tabla: el paquete de análisis ni siquiera se calculaba. Ahora, en modo **Analítico** y con un período admitido, `ask` calcula el paquete también para esas respuestas y le agrega una **lectura determinista** armada en servidor (sin llamar al modelo).
 
 - **Cuándo**: `modo_pedido == "Analítico"`, período dentro de `dias_maximos_analisis`, sin comparación “A contra B” (`lados_contra`) y con `_permite_lectura_en_codigo(spec, pregunta)`. El paquete se calcula con el mismo `_analisis_completo` y el mismo presupuesto; cada consulta derivada deja su fila `complementary`.
-- **`_permite_lectura_en_codigo`** excluye las familias donde la lectura contradiría o duplicaría la tabla: resumen (corto y detallado), ficha de taller, mezcla volumen×efectividad, porcentajes sobre ingresadas, recolección por bloque, tabla comparativa/cruzada, semanas, anomalías, crecimientos y preferencia por región, además de los listados (`_es_listado`). La ficha ya trae su propia “Variación de efectividad vs período anterior”.
+- **`_permite_lectura_en_codigo`** excluye las familias donde la lectura contradiría o duplicaría la tabla: ficha de taller, mezcla volumen×efectividad, porcentajes sobre ingresadas, recolección por bloque, tabla comparativa/cruzada, semanas, anomalías, crecimientos y preferencia por región, además de los listados (`_es_listado`). **El resumen corto ya no está excluido (2026-12-20)**: calcula el paquete real y muestra la lectura en Analítico; en Breve no se calcula. La ficha sigue excluida porque ya trae su propia “Variación de efectividad vs período anterior”.
 - **`_lectura_en_codigo(pack)`** escribe como máximo **4 puntos** en “**Lo que veo**”, con las cifras exactas del paquete:
   - conteo/dinero/recolectadas/no recolectadas: total del período, comparativo contra el período anterior y contra el año anterior (en una sola línea), concentración de los principales y grupo extremo o el que más cambió;
   - efectividad: porcentaje y piezas, comparativos en puntos porcentuales, brecha contra el objetivo, mejor/peor grupo y concentración de no recolectadas.
@@ -1195,6 +1205,16 @@ Antes, una palabra que existe en dos catálogos se resolvía por heurística y a
 - **Bug corregido (HTTP 500 con región nula)**: `_tabla_mezcla_medidas` usaba `ETIQUETAS_NULO`, que vive en `llm_factory`, no en `api.py`. Si la dimensión traía un grupo nulo (“Sin región”), el `NameError` tumbaba el turno con HTTP 500. Ahora usa `_valor_legible`, que ya devuelve la etiqueta (“Sin región”, “Sin estado”…).
 - **Bug corregido (“agrega el total y siniestros”)**: `_completar_columnas` interpretaba “agrega” como una columna y metía `siniestro` al `group_by`, dejando una fila por siniestro en vez de una por región. `_completar_columnas` se salta cuando `_pide_mezcla_medidas`; en la mezcla esas palabras son medidas.
 - **Bug corregido (“… y agrega el total de piezas y de siniestros”, 2026-12-14, conversación `hs68qec1s2`)**: “Muestrame la efectividad por región y agrega el total de piezas y de siniestros” perdía la mezcla porque el “de” rompía la adyacencia entre medidas y la efectividad quedaba separada de la otra medida por “por región”. `_medidas_en_lista` ahora tolera el relleno entre dos medidas (`_FILLER_MEDIDAS`: verbos de agregar y artículos/preposiciones: “y de siniestros”, “y el total”, “y agrega el total”) y acepta el verbo de agregar seguido de hasta cuatro palabras y una medida (`RE_VERBO_MEDIDA`: “y agrega siniestros”, “y agrega el conteo de siniestros”). La guarda de columnas corre **antes** de la coma, así “agrega la columna de siniestro y marca” sigue mandando a `_completar_columnas`. Sin período con datos, la familia usa la regla general de período vacío + chip del último mes con datos, sin ampliarse sola al año.
+- **Causas visibles y relacionadas con la pregunta (2026-12-22, dueño)**: el dueño reportó que no veía las causas que había pedido y que debían corresponder a lo preguntado. En la respuesta de “efectividad por plaza” solo salían `calidad_corte`, `rezago_arrastre_alto` y `cohorte_inmadura` (ordenadas por el `modified desc` del catálogo), y aunque `efectividad_concentracion` también evaluaba verdadera quedaba fuera del tope de 3; además `_lectura_en_codigo`/el prompt tomaban solo 2 causas y el dedup podía ocultar viñetas de causa que repetían una cifra. Ahora `causas.evaluar(..., dimension=)` prioriza por relevancia a la pregunta: causa específica del tipo de análisis (`efectividad`/`volumen`) > coincidencia con la dimensión agrupada (plaza, taller, marca…) > ámbito de evidencia (resultado/rezago > cautela de corte/cohorte > meta/presupuesto/tendencia > operativa transversal) > confianza > orden estable (`IA Causa` por `clave`, ya no `modified desc`). `_evaluar_causas_del_analisis` pasa la dimensión del `group_by`. `_lectura_en_codigo` muestra hasta 3 causas con título, explicación y confianza (y avisa “Con estos datos no se puede afirmar una causa…” si el paquete trae `causas: []` y hay movimiento); `_agregar_causas_a_lectura` inyecta tras el post-proceso las causas calculadas que el modelo haya omitido y `_depurar_lectura_analitica` conserva las viñetas de causa con `confianza:` aunque citen cifras ya vistas. El prompt `SYSTEM_EXPLAIN_ANALITICO` exige incluir siempre hasta tres causas con su confianza. Pruebas: `test_causas` (20) y `TestLecturaEnCodigo` (12) en verde, con casos de relevancia específica/dimensión, causa con cifra repetida + evidencia nueva y causa inyectada si el modelo la omite.
+- **Causas acotadas a las métricas y dimensiones de la pregunta (2026-12-22, dueño)**: el dueño preguntó si se agregan causas para las métricas y dimensiones presentes en la pregunta. `causas.evaluar(..., dimension=, metricas=)` acepta ahora varias dimensiones del `group_by` y las familias de métricas de la consulta: las reglas de piezas/recolección (operativas y de rezago) solo corren cuando la pregunta mide piezas/recolección/efectividad, y no se adjuntan evidencias operativas ni de rezago a precios o siniestros. `api._metricas_de_causas` clasifica las agregaciones en `efectividad`, `recoleccion`, `siniestros`, `dinero` u `otra`; `api._dimensiones_de_causas` extrae todas las dimensiones agrupadas. En consultas mixtas, `spec_contexto` lleva la consulta completa al evaluador aunque el análisis se haga sobre la medida principal. `causas_rezago.evidencias(..., dimension=)` usa la dimensión pedida (p. ej. marca) para concentración y restatements en lugar de la dimensión preferida del catálogo, y la incluye en la clave de caché. Pruebas nuevas en `test_causas.py` (clasificación de métricas/dimensiones, filtro de reglas de recolección y no adjuntar evidencia a precio) y `test_causas_rezago.py` (dimensión pedida); `test_causas` 23 OK, `test_causas_rezago` 9 OK y `TestLecturaEnCodigo` 12 OK.
+- **Lectura analítica sin repeticiones y sin “En palabras simples” (2026-12-22)**: `_lectura_en_codigo` ahora tiene dueños únicos por hecho: Lo que veo conserva cifras/comparativos/objetivo/concentración; Seguimiento omite Meta/resultado ya mostrados y solo aporta presupuesto, corte, proyección, ritmo y riesgo; Ojo con esto usa causas calculadas/hallazgos, filtra viñetas que repiten cifras ya vistas y ya no agrega una inferencia genérica cuando hay causas; el parcial sale de Avisos de confianza (no se duplica en Lo que veo y se filtra el aviso si el veredicto/Seguimiento ya lo dicen). Se eliminó **En palabras simples** de las respuestas normales, de los bloques de rezago/cohortes y de los prompts `SYSTEM_EXPLAIN`/`SYSTEM_EXPLAIN_ANALITICO`; el prompt deja un solo responsable de cada hecho (sin párrafo resumen ni Meta repetida en Seguimiento) y `_depurar_lectura_analitica` (post-proceso de toda respuesta) borra secciones En palabras simples y viñetas de secciones posteriores que repiten cifras/texto de secciones previas. Tests actualizados/agregados en `test_lectura_codigo.py`, `test_seguimiento_analisis.py`, `test_periodo_parcial.py`, `test_rezago.py`, `test_causas_rezago.py` y `test_analisis.py`.
+- **Fase 5/6 (2026-12-22): regresión rápida, modo agente y módulos**: nueva suite rápida `tests/test_regresion_semantica.py` (8 pruebas puras/mock en ~21 s) y script `scripts/regresion_semantica.sh` que corre además `tests/test_contrato_equivalencia.py` (6 pruebas): cubren mezcla región+total+siniestros sin grupos repetidos, orden pedido vs. `recolectadas`, `todas las plazas`, resumen de plaza sin desvío a ayuda, período vacío sin ampliación al año con chip, categorías múltiples+siniestros y modo agente (`_preparar_spec_interpretado` + contrato) sin columnas/filtros falsos. `tests/test_contrato_equivalencia.py` verifica que la reparación segura conserve medidas/agrupación/agregaciones, que el orden explícito se respete, que una columna sobre campo agregado no se repare a ciegas, que un genérico parcial no sustituya al spec y que la trazabilidad marque `reparado`. Refactor de módulos: `familias.py` declara la política única (`columnas_propias`, `filtros_multiples`, `lectura_codigo`) consumida por `_familias_activas`/`_familia_con_columnas_propias`/`_completar_valores_multiples`; `metodologia.py` contiene la mención de orden (`frase_orden_metodologia`/`insertar_mencion_orden`, con wrappers en api para pruebas). Verdes: suite rápida, `test_contrato`, `test_agente` (35), `test_top_presentacion`, `test_reglas` y `test_catalogos`.
+- **Catálogos genéricos auditados/bloqueados y período vacío unificado (fases 3/4, 2026-12-22)**: nuevo `catalogos.py` con `auditar_catalogos()` / `auditar_catalogos_genericos()` (solo lectura, admin) y validación `validar_catalogo_documento` en `doc_events` para Pieza, Taller, Taller-Plazas, Marcas y Catalogo Datos: bloquea valores genéricos nuevos/cambiados sin comillas (`TODAS`, `VER`, etc.) y respeta el valor histórico sin cambios; los filtros genéricos se siguen limpiando en `_completar_valor_especifico` para cualquier dimensión. Se agregó `_situacion_sin_datos` como rutina única de período vacío/filtro sin coincidencias (rango, aviso con frescura y chip del último mes con datos) usada en categorías, resumen corto y cierre de `ask()`. Se eliminaron `_promedio_sin_datos`, `_efectividad_sin_datos` y sus pruebas obsoletas; `AGENTS.md` abre con “Reglas vigentes” separadas de la bitácora histórica. Tests: `tests/test_catalogos.py` (detección, bloqueo, limpieza por dimensión y auditoría), pruebas de no-asignados y resumen sin datos.
+- **Contrato y reglas semánticas únicas (fase 1/2, 2026-12-22)**: nuevo módulo puro `reglas.py` como fuente única de `DIMENSIONES_TEXTO`/`DIMENSIONES_POR_FRASE`, `CONCEPTO_A_CAMPO_POR_DOCTYPE`, `PALABRAS_GENERICAS`/`CANDIDATOS_GENERICOS`/`PALABRAS_NO_VALOR`, medidas/orden de la mezcla y dirección de orden. `api.py`, `descomposicion.py`, `contrato.py` y `ayuda.py` lo consumen; se eliminaron las copias locales. `ayuda.detectar_tipo` y `es_explicacion_abierta` consultan `reglas.parece_consulta_datos` para que “resumen de la plaza CDMX…” no se desvíe a arquitectura. El contrato ya no sustituye un spec por un genérico parcial (solo si cumple todo), no repara obligaciones de `columna` agrupando por campos de agregaciones y el orden explícito se resuelve con `_alias_de_medida_por_orden` (prioridad `total`/medidas pedidas antes que `recolectadas`). El orden explícito por efectividad usa `order_by.field = "efectividad"` (permitido por `validate_spec` cuando hay `total`, `recolectadas` y `recolectadas_inconsistentes`) y `query_executor._sql_de_consulta` emite `ORDER BY (CASE ... ratio ...)` antes del `LIMIT`, para que el top no se recorte con otro orden. “De todas las plazas” solo agrupa si no hay un “por …” explícito y no es un “resumen de…” global (`descomposicion._agrupacion`, `_dimension_por_frase`; plurales de dimensiones reconocidos en `_pide_resumen`). Tests nuevos: `tests/test_reglas.py`, `test_la_descomposicion_agrupa_por_todas_las_dimensiones`, `test_todas_no_pisa_el_por_explicito_ni_agrupa_un_resumen`, `test_matriz_de_medidas_y_orden_de_la_mezcla` y `test_la_medida_pedida_gana_en_el_orden_implicito`; verdes `test_contrato`, `test_fase2_alternativas`, `test_ayuda_arquitectura`, `test_fase5` y las pruebas de mezcla/orden.
+- **Se quitó la ampliación automática al año en curso (dueño, 2026-12-21)**: si el período de la pregunta o del selector quedaba vacío, `ask()` re-ejecutaba la consulta del 1 de enero a hoy, cambiaba `periodo` a `"este_anio"`, marcaba `periodo_del_texto=True` y agregaba el aviso “No había datos en el período seleccionado; se muestra el año en curso.” (constantes/bloque `AVISO_ANIO`/`ajuste_promedio`, eliminados). Ahora se respeta siempre el período consultado; si no hay datos, la respuesta lo dice con el rango real y el mecanismo general de período vacío ofrece el chip “en el último mes con datos” (`_rango_ultimo_mes_con_datos`). La consulta de ese chip explícito sigue funcionando. Test: `test_periodo_vacio_no_se_amplia_al_anio` (`test_api.py`).
+- **“De todas las plazas” y valores genéricos de catálogo (2026-12-21)**: “Muéstrame información de efectividad de recolección de todas las plazas” salía vacía porque el catálogo `tipo` trae el valor sucio `TODAS` y `_completar_valor_especifico` lo convertía en `tipo LIKE 'TODAS%'`; además el período se ampliaba al año y la respuesta decía que no había plazas con 50 piezas. Ahora `_palabras_genericas_valor()` unifica `PALABRAS_GENERICAS` y `PALABRAS_NO_VALOR` (mayúsculas sin acentos; incluye `TODO/TODA/TODOS/TODAS`, `CUALQUIER`, `VER`…) y `_valor_mencionado`/`_valores_mencionados` descartan esas palabras por defecto (con `permitir_genericas=True` solo si la pregunta nombra la dimensión explícitamente, p. ej. “submarca Van”); `_limpiar_filtros_genericos` también quita filtros genéricos que vengan del modelo. `_dimension_por_frase` y `descomposicion._agrupacion` reconocen “de todas las plazas”, “todos los talleres”, “todas las marcas/regiones/submarcas”, “todos los estados/modelos/tipos de pieza/CDR/países” (cuantificadores + cualquier dimensión) como agrupación, con o sin “por”. Tests: `test_todas_las_plazas_no_es_la_submarca_todas`, `test_reconoce_todas_o_todos_como_agrupacion_en_cualquier_dimension`, `test_la_descomposicion_agrupa_por_todas_las_dimensiones` y `test_completa_la_agrupacion_de_todas_las_plazas` (`test_api.py`); `test_el_verbo_van_no_es_la_submarca_van` sigue pasando.
+- **Bug corregido (contrato semántico repetía los grupos, 2026-12-21)**: la misma pregunta seguía saliendo con la región repetida porque `_verificar_contrato_spec` → `_columnas_para_contrato` no compartía la guarda de `_completar_columnas`: “agrega el total de piezas y de siniestros” generaba obligaciones `columna:piezades` y `columna:siniestro`, y `_reparar_spec_para_contrato` las metía al `group_by` (`["region_pais", "piezades", "siniestro"]`), una fila por región × pieza × siniestro. Ahora `_familia_con_columnas_propias` comparten `_completar_columnas` y `_columnas_para_contrato`, la reparación de `columna` no agrupa por campos de `count_distinct` (misma guarda que `agrupacion`) y `contrato.validar_spec` considera cubierta esa columna. Aplica a cualquier dimensión y a las demás familias con formato propio (por ejemplo `categorias_multiples` + “agrega siniestros”). Tests: `test_el_contrato_no_repite_los_grupos_con_columnas_de_medida`, `test_el_contrato_excluye_columnas_en_otras_familias_con_formato` y `test_reparacion_no_agrupa_por_el_campo_de_un_count_distinct` (`test_mezcla_medidas.py`).
+- **Orden de la mezcla (2026-12-21, dueño)**: la tabla decía “ordenado por Recolectadas de mayor a menor” aunque `recolectadas` no se pidió (solo se usa para calcular efectividad). El contrato elegía el alias con `_alias_de_medida_interpretado` (`recolectadas` antes que `total`) y `_tabla_mezcla_medidas` ordenaba aparte por `("total", "recolectadas", …)`. Ahora `_orden_mezcla` es la única fuente: el **orden explícito** manda (`_orden_explicito_mezcla`: “ordena/ordenado/top … por X”, “de menor/mayor a menor por X”, “por X de menor/mayor a menor”); sin orden explícito se usa una medida pedida —`total` si está, si no la primera medida aditiva pedida (`siniestros`, `recolectadas`, `no_recolectadas`, `pendientes`) y solo si únicamente se pidió efectividad, efectividad—; nunca una auxiliar no pedida. `_completar_mezcla_medidas` fija `spec.order_by`, `_tabla_mezcla_medidas` ordena con el mismo criterio (incluida efectividad calculada en Python) y `_metodologia_respuesta` declara la misma etiqueta. Si el orden explícito nombra una medida que faltaba (p. ej. “ordena por total”), `_medidas_mezcla_para_mostrar` la agrega a la tabla y al spec. También se corrigió `descomposicion._orden` (leía “de menor a mayor” como descendente porque `_texto_sin_umbral` comía “menor a”) y `descomposicion._agrupacion` (tomaba el “por siniestros” de “ordenado por siniestros” como una dimensión de agrupación). Tests: `test_orden_por_medida_pedida_no_por_recolectadas`, `test_orden_explicito_manda_sobre_el_implicito`, `test_orden_explicito_reconoce_direccion_y_no_confunde_dimension` y `test_orden_explicito_por_total_agrega_la_medida_si_faltaba` (`test_mezcla_medidas.py`); `test_ask_pinta_la_tabla_sin_modelo` verifica que la respuesta diga “Total(ingresadas) de mayor a menor” y no “Recolectadas”.
 - **`count_distinct` con filtro**: `query_executor._agregacion` arma `COUNT(DISTINCT CASE WHEN … THEN col END)`. Antes producía `COUNT(CASE … THEN DISTINCT col END)` (error 1064), que impedía contar siniestros únicos dentro de la mezcla.
 - **Verificado en Afirme, septiembre 2026**: “muestrame informacion por estado,efectividad,recolectadas,no recolectadas,siniestros,total” → `Información por Estado` con Nuevo León **35.0% / 641 recolectadas / 155 no recolectadas / 593 siniestros / 1,830 total**, período respetado (1–30 de septiembre) y las 8 agregaciones en el spec. “muestrame la efectividad por region y agrega el total y siniestros” → `Información por Región` con **Norte 32.7% / 3,264 Total(ingresadas) / 1,033 siniestros**, una fila por región (antes daba HTTP 500 por el grupo “Sin región” y, al corregirlo, una fila por siniestro por el `group_by` de `siniestro`).
 - Tests: `tests/test_mezcla_medidas.py` (22: detección y orden, no dispara con una sola medida/resumen, sí con dos medidas y dimensión, varias categorías no es mezcla, spec con filtros, tabla con cálculos, sin dimensión no pinta, dimensión nula legible, “agrega” no es columna, relleno y verbo de agregar, una medida suelta no es mezcla, las columnas mandan, la pregunta de la conversación `hs68qec1s2` arma la mezcla, `ask` sin modelo, ejecución real contra la base, fila de Total, chips sobre la medida principal y el paquete ligero).
@@ -2145,3 +2165,1263 @@ cercano; las acciones de **drill-down no modifican período ni universo**.
   de la fila `capacidades` para los ejemplos del chat vacío. `AVISO` quedó solo
   como respaldo inicial en código. Pruebas: `test_chips_de_capacidades_salen_de_ia_ayuda`
   y `test_ayuda_inicio_devuelve_ejemplos` en `test_conversacion_fases` (16 OK).
+
+## Agrupación vs. medida: “siniestros” no duplica filas (2026-12-18)
+
+La pregunta “Muéstrame información por estado, efectividad, no entregado,
+recolectado, pendiente, total de piezas y siniestros” salía con una fila por
+siniestro dentro de cada estado (534 filas en vez de una por estado). El
+`group_by` final era `["estadolocalidad", "siniestro"]`: el completer de mezcla
+había armado bien `["estadolocalidad"]`, pero `descomposicion._agrupacion`
+leía `por estado, …, y siniestros` como dos dimensiones y el contrato la
+reparaba añadiendo `siniestro`. `siniestro` es a la vez dimensión y campo de la
+medida `COUNT DISTINCT siniestro`, así que agrupar por él parte la medida en
+grupos de 1 y repite la dimensión principal.
+
+- `descomposicion._agrupacion` recorre la cláusula de `por …` token por token
+  y se detiene al entrar en una enumeración de medidas
+  (`_RE_MEDIDA_NO_DIM`: efectividad, recolectado, no entregado, pendiente,
+  total, ingresadas, piezas, agrega…). `siniestro` solo cuenta como dimensión
+  si la cláusula lo pide de forma explícita (`por siniestro`) o forma parte de
+  un cruce sin medidas de por medio (`por estado y siniestros`). Además,
+  `dimensiones` descarta `siniestro` cuando no está en `agrupacion` (p. ej.
+  “¿cuántos siniestros por estado hay?”).
+- `contrato.py` añade `CAMPO_DE_MEDIDA = {"siniestros": "siniestro"}`:
+  `construir_marco` y `obligaciones` no exigen agrupar por el campo de una
+  medida pedida. `_reparar_spec_para_contrato` tampoco agrega un campo al
+  `group_by` si ya es el `field` de una agregación `count_distinct`.
+- La mezcla ahora reconoce **`pendiente(s)`** como medida (`MEDIDAS_MEZCLA`,
+  `_completar_mezcla_medidas` con la definición de pendiente de Pieza y la
+  columna “Pendientes” en `_tabla_mezcla_medidas`). Antes se pedía y se omitía
+  en silencio.
+- `query_executor._limite_sql` solo amplía a `max_limit` cuando el spec mide
+  **únicamente** no recolectadas (`es_spec_solo_no_recolectadas`); una tabla
+  mixta que trae las tres categorías entre otras medidas respeta su `limit`.
+  `_tabla_mezcla_medidas` también recorta al `limit` del spec (antes devolvía
+  146 filas con `limit: 50`).
+- Pruebas: `test_mezcla_medidas.py` (`test_pregunta_del_dueno_no_agrupa_por_siniestro`,
+  `test_tabla_de_la_pregunta_del_dueno_incluye_pendientes_y_respeta_limit`,
+  `test_limite_sql_de_la_mezcla_no_se_amplia` y
+  `test_pendiente_y_siniestros_no_pisan_la_mezcla`),
+  `test_fase2_alternativas.py` (`test_medidas_enumeradas_no_se_mezclan_con_la_agrupacion`)
+  y `test_contrato.py` (`test_medida_siniestros_no_exige_agrupar_por_siniestro`).
+
+## Capa semántica con contrato único: motor de fórmulas (2026-12-18)
+
+Implementación de la arquitectura “Capa Semántica con Contrato Único” iniciada
+con el **motor semántico declarativo** (`motor_semantico.py`, puro): detecta
+operaciones entre dos medidas canónicas de `medidas.py`, deja que el SQL traiga
+los operandos con su definición de negocio y calcula el resultado en el
+servidor. El modelo no escribe SQL ni hace el cálculo.
+
+- **Operaciones**: porcentaje(A, B) = 100 × A / B; razón(A, B) = A / B;
+  diferencia(A, B) = A − B; suma(A, B) = A + B; promedio(A, B) = (A+B)/2.
+  Los operandos pueden ser cualquier medida del catálogo (ingresadas,
+  recolectadas, no recolectadas, pendientes, no localizadas, siniestros,
+  efectividad, precio total/promedio y sus sinónimos). Los patrones llevan
+  límite de palabra para no confundir “entre” con “entregadas” (`no
+  entregadas`).
+- **`motor_semantico.tabla_de_formula(plan, resultado, …)`**: calcula la tabla
+  por fila, omite grupos 0/0, ordena por el valor calculado (descendente; con
+  palabras “menor/peor/baja…” asciende), formatea («25.0%», «$…», miles) y
+  aplica el tope (top N o 10). `conclusion` arma la lectura determinista
+  (“Porcentaje de …: 25.0%” o mayor/menor grupo + aviso de recorte).
+- **Detección y spec (`api._pide_formula`, `_completar_formula`)**: reconoce
+  porcentaje, razón, diferencia, suma y promedio entre medidas; compone las
+  agregaciones con `_aggs_genericas_de_medida`, aplica filtros de valor con los
+  helpers existentes (marca, submarca, taller, plaza, estado, región, parte,
+  etc.), agrupación por la dimensión del “por …” (máx. 2) y re-ancla el período
+  en `_aplicar_periodo` (selector o texto). Conserva las familias con formato
+  propio (porcentaje de no entregadas/pendientes sobre ingresadas, efectividad,
+  resumen, ficha, comparación “contra”) y la fórmula cede cuando la pregunta
+  pide otra pareja de operandos.
+- **Flujo `ask`**: `_pide_formula` entra en `_explicacion_en_codigo` y en
+  `_reglas_de_intencion` (`intencion = "formula"`), el spec se arma en código
+  (sin modelo), `_aplicar_formula_resultado` transforma el resultado crudo a la
+  tabla calculada y la rama de código escribe título + período + conclusión sin
+  llamar a `explain`. `_permite_lectura_en_codigo` la excluye para no duplicar
+  lectura, y `_metodologia_respuesta` guarda `formula` y la definición de la
+  columna calculada.
+- **Guardas**: `_pide_mezcla_medidas`, `_pide_categorias_multiples` y
+  `_pide_tabla_comparativa` ceden ante una fórmula; el fallback de año vacío se
+  omite en fórmulas; la verificación de contrato existente sigue aplicando
+  sobre el spec (validación de whitelist y de obligaciones).
+- **Pruebas**: `tests/test_motor_semantico.py` (12: detección de las cinco
+  operaciones, casos con sinónimos, tabla con 0/0, orden, límite y formato,
+  conclusión, exclusión de familias viejas, spec con filtro y dimensión,
+  intención `formula` y dos `ask` sin modelo/mocks con tabla y cifra única).
+  OK junto con `test_intencion` (7), `test_categorias_multiples` (7),
+  `test_contrato` (21) y `test_medida_con_valor` (10).
+
+## Catálogo gobernado de métricas (`IA Metrica`, 2026-12-18)
+
+Implementa la primera palanca para BI gobernado: las métricas de negocio se
+declaran una vez, el administrador las valida y el asistente las responde sin
+modelo, con una expresión declarativa en lugar de una regla por pregunta.
+
+- **DocType `IA Metrica`** (solo System Manager; shortcut “Métricas de negocio”
+  en el Workspace): `clave` única, `etiqueta`, `expresion`, `tipo`
+  (`Medida base`/`Fórmula`, calculado), `estado` (`Borrador`/`Validado`,
+  solo las validadas se usan), `unidad` (`Número`/`Porcentaje`/`Moneda`/`Texto`),
+  `direccion`, `definicion`, `sinonimos` (frases separadas por coma/`|`),
+  `dimensiones_permitidas`, `granularidad_minima`, `minimo_base`,
+  `meta_por_defecto`, `version` (sube al cambiar la expresión), `dependencias`
+  (calculado), `responsable`, `origen` y `notas`.
+- **`metricas.py`** (puro, sin Frappe): parser de expresiones declarativas
+  `porcentaje(a, b)`, `razon(a, b)`, `diferencia(a, b)`, `suma(a, b)`,
+  `promedio(a, b)` con operandos de `medidas.py` u otras métricas gobernadas
+  (anidadas, con detección de ciclos y referencias inexistentes); normalización
+  de clave/sinónimos/dimensiones; validación de definición; unidad inferida
+  (`Porcentaje`/`Moneda`/`Número`); evaluación por árbol sobre las filas ya
+  consultadas; `tabla_de_metrica` (ordena por el valor calculado, aplica tope y
+  formato), `conclusion` determinista y `buscar_metrica` (coincidencia por
+  etiqueta/clave/sinónimo, frase más larga primero).
+- **`catalogo_metricas.py`**: carga y cachea (10 min) las `IA Metrica`
+  validadas (`molduplastic_ia:metricas:activas` y `...:planes`), limpia la
+  caché al guardar/borrar, prepara planes de las fórmulas custom (omite una
+  dependencia rota sin tumbar las demás) y valida el documento (clave única,
+  expresión, dependencias, sin permitir redefinir claves base de `medidas.py`).
+- **Semilla y acceso**: parche idempotente `sembrar_metricas_ia` copia las 15
+  medidas de `medidas.py` como `Medida base`/`Validado`/`origen=Código` (no se
+  tocan si existían); `agregar_acceso_metricas` agrega el shortcut. Sembrar la
+  misma clave no se duplica; las métricas custom se crean con `origen=Administrador`.
+- **Integración en `api.py`**: `_pide_metrica(pregunta)` busca la métrica
+  validada mencionada (etiqueta, clave o sinónimos); `_completar_metrica` arma
+  el spec solo con las medidas base de sus dependencias, aplica filtros de
+  valor/región/multivalor, agrupa por la dimensión pedida si está permitida y
+  pone el período; `_aplicar_metrica_resultado` transforma las filas a la tabla
+  calculada y título (`Etiqueta por Dimensión`, `(Top N)`); la rama de código en
+  `ask` responde título + período + conclusión + línea de meta por defecto si
+  existe, sin llamar al modelo. Intención `metrica_gobernada`; las familias
+  `formula`/mezcla/categorías/tabla comparativa ceden ante la métrica; el
+  fallback al año y el veredicto de efectividad se omiten cuando hay métrica.
+  La **fórmula genérica** (`_pide_formula`) devuelve None si hay métrica
+  gobernada, así la métrica por nombre manda. `metodologia` guarda `metrica`
+  (clave, expresión, versión, dependencias, meta) y la definición de la columna
+  como `tipo=metrica_gobernada`; `api.metodologia_catalogo()` expone
+  `metricas_gobernadas` (solo validadas no base).
+- **Ejemplo**: `clave=indice_presion`, `expresion=porcentaje(pendientes, ingresadas)`,
+  `etiqueta=Índice de presión`, `sinonimos=presión de pendientes, indice presion`,
+  estado `Validado`; “dame el índice de presión por región en septiembre”
+  consulta `pendientes` e `ingresadas` y pinta `Región | Índice de presión`
+  ordenado de mayor a menor. Si `dimensiones_permitidas=region`, una pregunta
+  “por marca” no agrupa (no rompe la consulta).
+- **Pruebas**: `tests/test_metricas_gobernadas.py` (15: parser/canonización,
+  unidades, rechazos, ciclos, anidamiento, búsqueda por sinónimo, tabla/
+  conclusión/formato, semilla de base, crear/validar/versionar/caché, borrador
+  excluido, clave duplicada, spec e `ask` con tabla y sin modelo, meta por
+  defecto, catálogo metodológico y permiso no-admin). OK junto con
+  `test_motor_semantico` (12), `test_metodologia` (6) e `test_intencion` (7).
+  `bench migrate` ejecutado (parches `sembrar_metricas_ia` y
+  `agregar_acceso_metricas`); `tabIA Metrica` quedó con 15 filas base. La app
+  hermana `Fc Molduplastic Frappe App` tiene 19 DocTypes (no 20: la lista de
+  JSON de la app hermana coincide con los 19 registros en `tabDocType`).
+
+## Punto 1 completo: metas por dimensión y período (`IA Meta`, 2026-12-18)
+
+Completa el catálogo gobernado con objetivos de negocio por métrica, período y
+dimensión, y su cruce con el resultado (semáforo Cumple/Alerta/No cumple).
+
+- **DocType `IA Meta`** (solo System Manager; shortcut “Metas de negocio”) con
+  hija **`IA Meta Alcance`**: `metrica` (Link `IA Metrica`), `metrica_clave`
+  (calculado), `etiqueta`, `periodo` (`Mes`/`Trimestre`/`Año`/`Personalizado`),
+  `anio`, `periodo_numero` (mes 1-12 o trimestre 1-4; vacío = actual),
+  `desde`/`hasta` (solo Personalizado), `meta_valor` (obligatorio),
+  `tolerancia` (>=0, default 0), `estado` (`Activa`/`Inactiva`) y `notas`.
+  `alcance` tiene filas `dimension` (marca, submarca, modelo, taller, plaza,
+  region, estado, parte, tipo_carga, estatus, pais, siniestro, mes, semana,
+  anio) y `valor` (vacío = cualquier valor de la dimensión). Validaciones:
+  métrica existente, período coherente (fechas personalizadas o se rellenan
+  año/mes/trimestre actuales), dimensión válida, sin duplicar una meta activa
+  con la misma métrica/período/alcance.
+- **`metas.py`** (puro, sin Frappe): `rango_meta` (Mes/Trimestre/Año/
+  Personalizado → fechas), `rango_de_spec`, `periodo_coincide` (mes parcial
+  actual dentro del mes de la meta; trimestre/año dentro del rango),
+  `alcance_coincide` (por filtros globales del spec o por valor de la fila
+  agrupada; comparación sin acentos/mayúsculas; `like VERSA%` cubre submarca
+  “Versa”), `resolver_meta` (la meta más específica: alcance con valor > alcance
+  vacío > global; período personalizado desempata), `evaluar_meta` según
+  dirección de la métrica (`Mayor es mejor`: >= meta Cumple, hasta meta−tolerancia
+  Alerta, si no No cumple; `Menor es mejor`: <= meta Cumple, hasta
+  meta+tolerancia Alerta; `Neutral`: En meta/Por encima/Por debajo) y
+  `clave_unica_meta`.
+- **`catalogo_metas.py`**: cachea (10 min, `molduplastic_ia:metas:activas`) las
+  `IA Meta` activas con su alcance; limpia la caché al guardar/borrar.
+- **Cruce en el asistente**: `api._aplicar_metas_a_tabla` resuelve la meta por
+  fila de la métrica gobernada (dimensión agrupada o filtro global), agrega las
+  columnas **Meta** y **Cumplimiento** (con “—” cuando la fila no tiene meta; la
+  meta explícita reemplaza `meta_por_defecto`) y la rama de código añade una
+  línea: una fila → “Meta: 30.0% · Cumplimiento: Alerta.”; varias →
+  “Metas aplicadas: N cumplen, M en alerta y K no cumplen de T grupos.”.
+  La conclusión de la métrica usa la tabla base sin las columnas Meta/
+  Cumplimiento. `metodologia.metrica` guarda `metas` (definiciones activas) y
+  `validacion_salida` (`metricas.validar_salida`: la etiqueta calculada debe
+  estar en las columnas); `_aplicar_metrica_resultado` devuelve `tabla_base`
+  además de `tabla`.
+- **Efectividad**: `llm_factory._porcentajes` también resuelve `IA Meta` para
+  la clave `efectividad` por fila (alcance por filtro o dimensión agrupada) y
+  ajusta `vs_objetivo` (Por encima/Por debajo/En el objetivo/En alerta) con
+  `meta_valor`, `meta_tolerancia`, `meta_cumplimiento` y `meta_etiqueta`; sin
+  metas activas el comportamiento con `objetivo_efectividad` global queda igual.
+- **Agente informado**: `llm_factory._bloque_metricas_gobernadas()` agrega al
+  prompt (solo si hay métricas custom validadas) etiqueta, clave, expresión,
+  definición, unidad, dirección, meta por defecto y sinónimos de cada una.
+- **Parche**: `agregar_acceso_metas` agrega el shortcut en el Workspace.
+- **Pruebas**: `tests/test_metas_gobernadas.py` (13: rangos y coincidencia de
+  período, alcance por filtro/fila/submarca, prioridad de meta específica,
+  evaluación Mayor/Menor/Neutral con tolerancia, clave única, validación y
+  duplicado en DocType, `ask` con metas global+región pintando Meta/
+  Cumplimiento, meta que no aplica por otro período o Inactiva, meta explícita
+  reemplaza meta por defecto, cruce de efectividad en `_porcentajes`, prompt con
+  métricas gobernadas y `validar_salida`). OK junto con
+  `test_metricas_gobernadas` (15) y `test_metodologia` (6). `bench migrate`
+  ejecutado (crea `IA Meta`/`IA Meta Alcance` y corre `agregar_acceso_metas`);
+  `tabIA Meta` quedó sin datos de prueba. `bench restart` ejecutado.
+
+## Semáforo del mapa de efectividad conectado a `IA Meta` (2026-12-18)
+
+- **Meta real creada**: `IA Meta` `qr0tuihjcn` para la métrica base
+  `efectividad`, `etiqueta = Efectividad 75%`, `periodo = Año`, `anio = 2026`,
+  `meta_valor = 75`, `tolerancia = 25`, `estado = Activa`, sin alcance
+  (global). `tolerancia = 25` reproduce la regla histórica del dueño:
+  🟢 ≥ 75%, 🟡 50–74.9%, 🔴 < 50%. La definición de efectividad sigue sin
+  rezagadas (A1 + A2 sobre ingresadas).
+- **`_circulo_de_efectividad(pct, fila=None)`**: si la fila trae
+  `meta_valor`/`meta_cumplimiento` (resueltos en `llm_factory._porcentajes`
+  desde `IA Meta`), mapea `Cumple → 🟢`, `Alerta → 🟡`, `No cumple → 🔴`.
+  Si no hay meta aplicable (p. ej. período anterior a 2026), conserva la regla
+  histórica con `objetivo_efectividad()` y el corte amarillo en 50%.
+- **`_tabla_mapa_efectividad`** pasa la fila de porcentaje a
+  `_circulo_de_efectividad`, así una meta por región/taller (alcance) o por
+  período pinta su propio semáforo. La tabla normal de efectividad sigue
+  mostrando la etiqueta `Objetivo` ajustada por `IA Meta` (`Por encima`,
+  `Por debajo`, `En el objetivo`, `En alerta`).
+- **`metas._especificidad`**: además del alcance, prioriza el período más
+  específico (`Mes` 4 > `Trimestre`/`Personalizado` 3 > `Año` 1), así una meta
+  mensual gana a la anual del mismo alcance.
+- **Pruebas**: `tests/test_metas_gobernadas.py` (16: +3 del semáforo: meta
+  global con tolerancia y meta por región (Norte 90±5) que pinta 🟢/🟡/🔴
+  por fila, y fallback sin meta con la regla heredada; +1 de prioridad de
+  período mensual sobre anual). OK. `bench restart` ejecutado.
+
+## Mapa de efectividad con piso de 50 y sinónimo “semáforo” (2026-12-18)
+
+- **Problema corregido**: `_completar_mapa_efectividad` hacía
+  `spec.pop("min_ingresadas", None)` y `_tabla_mapa_efectividad` no filtraba
+  por `min_ingresadas`; el mapa incluía talleres con 1–49 piezas y no mostraba
+  el corte en el encabezado.
+- **Piso**: `_completar_mapa_efectividad` ahora llama
+  `_aplicar_minimo_ingresadas(spec, pregunta)` después de fijar la dimensión
+  (mismo piso configurable `min_piezas_porcentaje` = 50 y umbral explícito de
+  la pregunta, p. ej. “con 100 o más piezas”); no quita `min_ingresadas`.
+  `_tabla_mapa_efectividad` filtra `total > 0` y `total >= min_ingresadas`
+  antes de ordenar y pintar el semáforo.
+- **Encabezado**: la rama del mapa arma el período con el corte:
+  `Del 1 al 30 de septiembre de 2026 — Talleres con 50 o más piezas ingresadas`
+  (plural con `_plural_dimension`); sin período explícito muestra la línea del
+  corte; si no quedan filas dice “No hay talleres con 50 o más piezas
+  ingresadas en el período.”.
+- **Sinónimo “semáforo”**: `_pide_mapa_efectividad` reconoce
+  `semáforo` (con o sin “de efectividad/rendimiento”) como sinónimo de “mapa
+  de efectividad”; `_pide_efectividad` también devuelve True para que el spec
+  se complete como efectividad. `llm_factory._es_listado` excluye
+  “semaforo”/“mapa de efectividad” para que “dame el semáforo por taller” no
+  se convierta en un listado de nombres con `count(*)`.
+- **Pruebas**: `tests/test_mapa_efectividad_minimo.py` (7: detecta sinónimo,
+  completer aplica 50 y umbral explícito 100, tabla excluye 49 y 0, `ask` del
+  mapa muestra piso y excluye bajos, `ask` con “semáforo” usa la misma
+  tabla/piso, `ask` respeta “de menor a mayor” y ordena con desempate). OK
+  junto a `TestMapaDeEfectividad` (4), `test_metas_gobernadas` (16) y
+  `TestLecturaEnRespuestasDeCodigo` (3). `bench restart` ejecutado.
+
+### Orden visible y determinista del mapa/semáforo (2026-12-18)
+
+- **Problema**: la tabla del mapa se ordenaba en Python por porcentaje, pero
+  `_completar_mapa_efectividad` borra `order_by` y `_metodologia_respuesta`
+  solo leía `spec.order_by`; por eso la respuesta no mostraba “Ordenado por
+  Efectividad…” y `metodologia.orden` quedaba vacío. Además `sorted` solo por
+  `pct` dejaba los empates en orden arbitrario (SQL sin `ORDER BY`).
+- **Orden determinista**: `_tabla_mapa_efectividad(spec, resultado,
+  pregunta="")` ordena por `pct` (descendente por defecto; ascendente si la
+  pregunta trae “menor/peor/baja”, vía `_formula_es_ascendente`), con desempate
+  por ingresadas descendente y nombre de la dimensión ascendente.
+- **Texto y metodología**: la rama del mapa añade `Ordenado por Efectividad de
+  mayor a menor.` (o `de menor a mayor.`) después del período/corte;
+  `_metodologia_respuesta` registra `orden = {campos: [{campo: "efectividad",
+  etiqueta: "Efectividad", direccion: "desc|asc", texto: "Efectividad de mayor
+  a menor|de menor a mayor"}], texto: ...}` aunque el spec no traiga
+  `order_by`, así “Cómo se calculó” coincide con la tabla.
+- **Pruebas**: `tests/test_mapa_efectividad_minimo.py` suma 2 casos (7 en
+  total): empates con total distinto y orden ascendente, y la frase/metodología
+  en `ask` normal, con “semáforo” y con “de menor a mayor”. OK junto a
+  `TestMapaDeEfectividad` (4) y `test_metodologia` (6). `bench restart`
+  ejecutado.
+
+## Punto 2 de la arquitectura: analítica avanzada (2026-12-18)
+
+- **Anomalías robustas (`analisis.py`)**: `mediana`, `mad`, `cuartiles` y
+  `anomalias_robustas(filas, campo, min_grupos=5, umbral=3.5)` usan MAD con
+  puntaje modificado 0.6745·(x−mediana)/MAD; si MAD=0 usan IQR (regla 1.5·IQR)
+  y, si ambos son cero, caen al z clásico media/desviación para no perder un
+  atípico evidente. `extremos`, `extremos_de_valores` y `_tabla_anomalias` los
+  usan; los atípicos devuelven `criterio` (`mad`/`iqr`/`clasico`) y `z`.
+- **Drivers y efecto tasa/mezcla**: `drivers_de_cambio(actuales, anteriores)`
+  devuelve delta total, contribución al cambio (%), peso del cambio absoluto y
+  principales; `_calcular_medida` agrega `analisis["drivers"]` cuando hay
+  grupos y período anterior, y la lectura de código menciona el grupo que más
+  aportó. `descomposicion_tasa` reparte diferencia_pp = efecto_tasa +
+  efecto_mezcla + interacción (identidad exacta al redondear).
+- **Pronóstico y tendencia**: `estimacion_cierre` (run-rate lineal),
+  `promedio_movil`, `pronostico_lineal` (OLS con intervalo 95 %) y
+  `factores_estacionales`. `api._pronostico_periodo` solo aplica si el rango
+  empieza el día 1, termina hoy y el mes aún no acaba; `_calcular_medida` y
+  `_calcular_efectividad` agregan `pronostico` (total estimado o pct/interpolados
+  de efectividad) y la lectura de código muestra “Al ritmo actual (N días), el
+  cierre estimado del mes es …”.
+- **Estadística**: `prueba_dos_proporciones`, `prueba_medias_welch` y
+  `ajuste_benjamini_hochberg` (FDR, conserva orden y None); `api._prueba_dos_proporciones`
+  delega en la versión pura.
+- **Aging/cohortes**: `resumen_antiguedad_desde_conteos` (ponderado sin expandir
+  filas: total, promedio, mediana, p90, mín/máx y tramos 0-7/8-15/16-30/31-60/61+),
+  `resumen_antiguedad`, `resumen_duraciones` y `velocidad_recoleccion`. Endpoint
+  whitelisteado `api.antiguedad_pendientes(universo=None)`: SQL parametrizado
+  con `get_tenant_scope("Pieza", ...)`, piezas pendientes del universo BI
+  (`recolectable=1`, `rutas_validas='1'`, sin estatus y sin fecha de
+  recolección), agrupadas por día de carga, devuelve los KPIs de antigüedad.
+- **Fórmulas/métricas gobernadas con análisis**: `api._analisis_compuesto_en_codigo`
+  ejecuta el total sin agrupar del período (vía `validar_spec` +
+  `_ejecutar_complementaria`, con su fila `complementary`), el período anterior
+  y el mismo del año anterior usando `_spec_con_rango`; evalúa la expresión con
+  `metricas.evaluar_metrica`/`motor_semantico.evaluar`; agrega comparativos
+  (pp si la unidad es Porcentaje, variación absoluta/% si no), extremos con
+  desempate robusto, pronóstico de mes parcial y `objetivo` si la métrica trae
+  `meta_por_defecto`. `_lectura_compuesta_code` arma “Lo que veo” y
+  `_lectura_en_codigo` la muestra; en `ask` la rama de código usa este pack en
+  modo Analítico y el límite de 4 puntos/4 lecturas se conserva.
+- **Pruebas**: `tests/test_analisis_avanzado.py` (13: MAD/IQR/clásico,
+  drivers, identidad tasa/mezcla, pruebas estadísticas y Benjamini-Hochberg,
+  run-rate/regresión/móvil/estacional, antigüedad ponderada, pronóstico parcial
+  de mes con mock de fecha, drivers en `_calcular_medida`, análisis comparativo
+  de una fórmula, endpoint de antigüedad con SQL mockeado). OK junto a
+  `test_analisis_calculos` (26), `test_analisis_medidas` (19), `TestAnomalias`
+  (17), `test_motor_semantico` (12), `test_metricas_gobernadas` (15),
+  `test_lectura_codigo` (11) y `TestExplainModos` (15). `bench restart`
+  ejecutado.
+
+## Punto 3 de la arquitectura: objetivos, presupuestos y alertas proactivas (2026-12-18)
+
+Implementa el módulo de metas/presupuestos con seguimiento y alertas proactivas.
+Las metas por dimensión y período (`IA Meta`) ya venían del punto 1; aquí se
+suman presupuestos, reglas configurables, evaluación programada, digest y aviso
+en chat enlazado.
+
+### Datos y configuración
+
+- **`IA Presupuesto`** (System Manager): `etiqueta`, `metrica` (Link
+  `IA Metrica`, debe estar `Validado`), `metrica_clave`, período
+  (`Mes`/`Trimestre`/`Año`/`Personalizado`), `anio`, `periodo_numero`,
+  `desde`/`hasta`, `valor_presupuestado` (> 0), `tolerancia_pct` (0–100),
+  `aseguradora` (vacío = todas), `estado` (`Activo`/`Inactivo`) y `alcance`
+  (tabla `IA Meta Alcance`). Valida duplicados activos por métrica/período/
+  alcance/aseguradora. `presupuestos.clave_presupuesto` normaliza la clave y
+  `on_update`/`on_trash` limpian la caché de `catalogo_presupuestos`.
+- **`IA Regla Alerta`** (System Manager): `etiqueta`, `tipo_regla`
+  (`Caída de efectividad`, `Concentración de pendientes`, `KPI bajo meta`,
+  `Frescura de datos`, `Desviación de presupuesto`), `severidad` mínima,
+  `activa`, `aseguradora`, `periodo_alerta` (`Mes actual`, `Mes anterior`,
+  `Año actual`), `umbral`, `dimension`, `valor`, `metrica`, `meta_objetivo`
+  (Link `IA Meta`; **ojo: el campo no se llama `meta` porque Frappe usa
+  `Document.meta` para el DocType y un campo con ese nombre rompe
+  `insert()`**), `presupuesto`, `indicador`, `conversacion`, `notas`,
+  `ultima_evaluacion` y `ultimo_resultado`. Solo las activas se evalúan. Una
+  regla `KPI bajo meta` exige `meta_objetivo` o `metrica` con
+  `meta_por_defecto`; **`periodo_alerta` manda también en KPI bajo meta**
+  (`Mes actual` = día 1 a hoy, `Mes anterior` = mes calendario previo, `Año
+  actual` = 1 de enero a hoy): la `IA Meta` enlazada aporta objetivo,
+  tolerancia y alcance. La clave de deduplicación de KPI usa el **inicio** del
+  período (no el fin) para actualizar la misma alerta cada día del mes y no
+  crear una diaria.
+- **`IA Alerta`** (System Manager): hecho detectado con `titulo`, `estado`
+  (`Abierta`/`Reconocida`/`Cerrada`), `severidad`, enlace a `regla`, tipo,
+  `clave` de deduplicación (indexada), fechas, `valor`/`valor_meta`/`umbral`/
+  `diferencia`, `pregunta_sugerida`, vínculos `indicador` y `conversacion`,
+  `mensaje` y `contexto_json`. No se duplica el mismo hecho abierto: se
+  actualiza `ultima_vez` y `veces`; si la condición deja de disparar se cierra
+  con `cerrada_en`.
+- **`IA Resumen Alertas`** (System Manager): bitácora de cada digest generado
+  (`Diario`/`Semanal`, título, contenido Markdown, alertas incluidas, conteo,
+  destinatarios, estado `Generado`/`Enviado`/`Error` y error).
+- **`Molduplastic IA Settings > Alertas proactivas y presupuestos`**:
+  `alertas_activas` (default 1), `alertas_frecuencia` (`Diario`/`Semanal`),
+  `alertas_frescura_horas` (36), `alertas_enviar_correo` (default 0, se debe
+  activar), `alertas_crear_conversacion` (default 1) y
+  `alertas_destinatarios` (correos o usuarios separados por coma/punto y coma/
+  salto de línea). El parche idempotente `configurar_alertas_ia` solo escribe
+  las filas ausentes o vacías de `tabSingles` (respeta un 0 del administrador);
+  `CHECKS_APAGADOS_EN_PARCHE` deja `alertas_enviar_correo` en 0 en instalaciones
+  existentes. `validate()` exige frecuencia válida y frescura entre 1 y 8760
+  horas. **No se siembran reglas activas automáticamente**: el administrador
+  crea las suyas en `IA Regla Alerta`; sin reglas la evaluación no produce
+  alertas.
+
+### Cálculo puro
+
+- **`presupuestos.py`**: `rango_presupuesto` (reutiliza `metas.rango_meta`),
+  `dias_del_rango`, `fraccion_transcurrida`, `rango_anterior` (meses calendario
+  completos → bloque previo de meses; rango arbitrario → mismos días anteriores),
+  `pronosticar_presupuesto` (run-rate solo en métricas aditivas y período
+  parcial; en Porcentaje no escala: `metodo="real"`), `evaluar_presupuesto`
+  (avance %, esperado por tiempo, desviación vs presupuesto/esperado/forecast,
+  variación contra el período anterior, cumplimiento según dirección y
+  tolerancia con `metas.evaluar_meta`; sin real → `Sin datos`) y
+  `formatear_cifra`.
+- **`alertas.py`**: `rango_de_regla` (Mes actual: día 1 a hoy vs mes previo
+  completo; Mes anterior: dos meses completos; Año actual: 1 de enero a hoy vs
+  mismo tramo del año anterior), `evaluar_caida_efectividad` (umbral en pp,
+  mínimo de base de `min_piezas_porcentaje`, severidad Alta si cae ≥ max(2×umbral,
+  10)), `evaluar_concentracion_pendientes` (top grupo sobre total, % y top3),
+  `evaluar_kpi_bajo_meta` (`Alerta`/`No cumple` de `metas.evaluar_meta`),
+  `evaluar_frescura` (horas desde última sincronización completada; sin registro
+  dispara Alta), `evaluar_desviacion_presupuesto` (forecast run-rate o real vs
+  presupuesto según dirección), `severidad_maxima`, `clave_alerta`,
+  `pregunta_sugerida` y `construir_digest` (Markdown + HTML con conteo por
+  severidad y escapado HTML).
+- `catalogo_presupuestos.py` cachea 10 min los presupuestos activos con su
+  alcance y limpia la caché en `on_update`/`on_trash`.
+
+### Evaluación, alertas y digest (`motor_alertas.py`)
+
+- `evaluar_regla(regla, ahora)` y `evaluar_todas(ahora, forzar, enviar_digest,
+  frecuencia)` evalúan todas las reglas activas con `validar_spec` + `ejecutar`
+  y el mismo `alcance` del asistente: `aseguradora` de la regla o `TODAS`.
+  `_filtro_de_dimension` mapea los conceptos de `metas` a campos de Pieza,
+  usando `_condicion_de_estado` para estados (incluido CDMX) y `like` para
+  submarca. Cada consulta derivada va por el mismo ejecutor seguro.
+- Medición: `_medir_efectividad_rango` usa `_aggs_efectividad` +
+  `llm_factory._porcentajes`; `_medir_metrica` arma las agregaciones de las
+  dependencias de `IA Metrica` con `_aggs_genericas_de_medida` y evalúa con
+  `metricas.evaluar_metrica`. Solo pide los alias que la expresión usa
+  (`_aliases_necesarios`, p. ej. `no_recolectadas` no calcula inconsistentes ni
+  rezagadas) y, si todas las agregaciones usadas se anclan a la carga del
+  período, agrega `fecha_hora_carga between` al `WHERE` global para no evaluar
+  toda la tabla; `_grupos_pendientes` agrupa piezas sin estatus ni recolección
+  del período por la dimensión configurada.
+- `registrar_resultado` aplica deduplicación por `clave_alerta(regla, tipo,
+  contexto, métrica)`: crea, actualiza o cierra. Al crear una alerta sin
+  `conversacion` en la regla y con `alertas_crear_conversacion`, crea una
+  `IA Conversacion` del usuario `Administrator` (universo de la regla) con un
+  `IA Mensaje` de rol asistente que explica el hallazgo y su pregunta sugerida;
+  la alerta enlaza esa conversación y el `indicador` de la regla si existe.
+  `alertas_crear_conversacion=False` solo desactiva el chat automático.
+- **Evaluación programada** en `hooks.py` (`scheduler_events`): `daily` llama
+  `motor_alertas.tarea_diaria` y `weekly` llama `tarea_semanal`. La evaluación
+  corre aunque el digest sea de otra frecuencia; el digest solo se envía si
+  `alertas_frecuencia` coincide con la tarea (`Diario` en daily, `Semanal` en
+  weekly). Si `alertas_activas` está apagado, las tareas no hacen nada; los
+  endpoints manuales pueden usar `forzar=1`.
+- `construir_y_enviar_digest` arma el digest de todas las alertas abiertas o
+  reconocidas, resuelve destinatarios en correos (acepta usuario de Frappe y
+  toma su email), envía con `frappe.sendmail(..., now=True)` solo si
+  `alertas_enviar_correo` y hay destinatarios, marca `notificada`/`notificada_en`
+  en las alertas y registra `IA Resumen Alertas` en todos los casos (también
+  `Generado` sin correo o `Error` si el envío falla). Sin alertas devuelve
+  `estado="Sin alertas"` sin crear resumen ni correo.
+- **Endpoints** (whitelist, solo System Manager con `_solo_administradores()`
+  explícito porque `only_for` no valida en tests): `api.alertas_listar`,
+  `api.reglas_alerta_listar`, `api.evaluar_alertas(forzar=1)`,
+  `api.enviar_digest_alertas(frecuencia="Diario")`,
+  `api.alerta_actualizar_estado(nombre, estado)`, `api.presupuestos_listar
+  (universo=None)` y `api.presupuesto_ejecutar(nombre)`. Los endpoints validan
+  estado/frecuencia/aseguradora y no confían en el cliente.
+- **Pantalla `alertas-ia`** (Page Desk "Alertas y presupuestos") con botones
+  Evaluar ahora, Generar/enviar digest, actualizar, configuración; tabla de
+  alertas con Reconocer/Cerrar y enlaces a conversación/indicador; tabla de
+  presupuestos con real, presupuestado, forecast, avance, desviación y
+  cumplimiento. El parche `agregar_acceso_alertas` agrega los shortcuts de la
+  Page, `IA Regla Alerta`, `IA Alerta` y `IA Presupuesto` en el Workspace
+  administrativo. El JS se valida con `node --check`; tras cambios de JS subir
+  `tabPage.modified` de `alertas-ia` y limpiar la caché.
+
+### Pruebas y verificación
+
+- `tests/test_presupuestos.py` (9): rangos/fracción/run-rate/no aditivo,
+  ejecución con avance/desviación/variación, tolerancias y dirección
+  `Menor es mejor`, `Sin datos`, clave y formato, validación del DocType y
+  duplicados, endpoint con `_medir_metrica` mockeado y permiso solo admin.
+- `tests/test_alertas_proactivas.py` (18): rangos de regla, las cinco
+  evaluaciones puras, dedupe de claves y preguntas, digest Markdown/HTML,
+  validación y rechazo de reglas, caída que crea alerta + conversación +
+  actualiza `veces` + cierra al normalizarse, concentración, KPI contra
+  `IA Meta`, KPI con período mensual de la regla que no duplica entre días,
+  frescura vencida, desviación de presupuesto + endpoint, digest con
+  `sendmail` mockeado y bitácora, tareas programadas y `scheduler_events`,
+  endpoints solo admin y whitelist, y existencia de la Page. Las pruebas
+  aíslan `motor_alertas._reglas_activas` para no mezclarse con reglas reales
+  del site.
+- Verificación rápida con datos reales (sincronización/BD local):
+  `_medir_metrica` para `efectividad` y `_medir_efectividad_rango` sobre
+  septiembre 2026 `TODAS` dieron **8.7%** con **87,332 ingresadas** y **7,587
+  recolectadas** (coinciden). `bench migrate` creó los 4 DocTypes nuevos, los
+  parches `configurar_alertas_ia` y `agregar_acceso_alertas`, la Page y los
+  shortcuts; `tabDocType` sigue en **19** para la app hermana (la app tiene 23
+  DocTypes ahora). Sin reglas/presupuestos/alertas de prueba en la BD tras la
+  suite. `bench restart` ejecutado.
+
+## Punto 4 de la arquitectura: calidad de datos, linaje y confianza (2026-12-19)
+
+Implementa el perfil sistemático de calidad, el linaje semántico con SQL
+reservado para el administrador, las advertencias de confianza visibles en la
+respuesta y el seguimiento de cortes/restatements por métrica.
+
+### Módulos y datos
+
+- **`calidad.py`** (puro):
+  - `CAMPOS_CALIDAD` define los 13 campos del perfil de `Pieza`; `id_estatus` y
+    `fecha_hora_recoleccion` marcan `categoria_nulos=True` (un vacío es
+    categoría válida: Pendiente), por lo que no cuentan como datos faltantes.
+  - `evaluar_campo` y `perfil_calidad` calculan completitud, nulos de categoría
+    vs faltantes, valores distintos, duplicados (`total - claves_distintas`),
+    fechas inválidas (recolección anterior a carga), tardanza media/máxima de
+    carga (horas entre `fecha_hora_carga` y `creation`) y un puntaje 0–100 con
+    nivel `Alta`/`Media`/`Baja`; devuelven `problemas` ordenados por severidad.
+  - `evaluar_confianza` arma las advertencias `dato_parcial` (corte de datos
+    anterior al fin del período consultado), `base_insuficiente` (porcentaje
+    con menos de `min_base` piezas) y `grupos_bajo_minimo` (grupos excluidos
+    por el mínimo de base). `texto_advertencias` las presenta en Markdown.
+  - `comparar_restatement(anterior, actual, unidad, tolerancia)` detecta
+    cambios en el valor de una métrica/periodo, con variación, % y severidad;
+    respeta tolerancia por unidad (`Porcentaje`, `Moneda`, `Número`).
+- **`linaje.py`** (puro): `construir_linaje` encadena en 8 pasos ordenados
+  `pregunta → interpretación → métrica/fórmula → campos fuente → consulta →
+  sql → resultado → verificación/confianza/corte`, con `campos_fuente(spec)`
+  extrayendo columnas de filtros, agregaciones, agrupación y orden. El paso
+  SQL queda reservado en la metodología pública; `con_sql(linaje, preview)` lo
+  completa solo cuando el llamador ya verificó que el usuario es administrador.
+- **`calidad_datos.py`** (Frappe):
+  - `perfil_calidad(universo, periodo, desde, hasta)`: una consulta agregada
+    sobre `tabPieza` (universo BI `recolectable=1 AND rutas_validas='1'`,
+    alcance de tenant de `get_tenant_scope`, rango opcional `todo` o del
+    selector), caché 10 min (`molduplastic_ia:calidad:perfil`), devuelve el
+    perfil con `universo`, `periodo` y `rango`. El alcance del admin puede ser
+    una aseguradora o `TODAS`; el usuario de tenant queda acotado a la suya.
+  - `registrar_corte(metrica_clave, valor, periodo, ...)`: guarda un snapshot en
+    `IA Corte Metrica`; si el mismo valor no cambió dentro de la tolerancia solo
+    actualiza `fecha_corte`, si es el primer valor lo crea, y si cambió inserta
+    un registro con `restatement=1`, `valor_anterior`, `variacion`,
+    `variacion_pct` y severidad. `ultimo_corte`, `cortes_metricas` y
+    `fecha_corte_metrica` consultan la historia y el último corte por métrica.
+- **`IA Corte Metrica`** (System Manager; 4 DocTypes nuevos en el punto):
+  `metrica` (Link `IA Metrica`), `metrica_clave`, `etiqueta`, `aseguradora`,
+  `periodo`, `desde`, `hasta`, `valor`, `valor_anterior`, `variacion`,
+  `variacion_pct`, `restatement`, `fecha_corte`, `origen`
+  (`Manual`/`Sincronizacion`/`Automatico`) y `notas`. Controller valida métrica,
+  período y aseguradora. El parche idempotente `agregar_acceso_calidad` agrega
+  la Page `calidad-ia` y el shortcut `IA Corte Metrica` al Workspace; la app
+  hermana sigue con **19** DocTypes y la app tiene **24** tras migrate.
+
+### Integración en `ask`, metodología y trazabilidad
+
+- `api._fecha_corte_para(universo_turno, metrica_clave)` prefiere el último
+  snapshot de `IA Corte Metrica` para la métrica/aseguradora y, si no existe,
+  usa el `hasta` de `_frescura_metodologia` (`origen="rango_datos"`).
+- `api._confianza_de_respuesta(...)` calcula las advertencias con
+  `_calidad.evaluar_confianza` usando el corte de frescura, el rango del spec,
+  el piso de porcentaje (`min_ingresadas` o `min_piezas_porcentaje`) y los
+  grupos por debajo del mínimo de efectividad.
+- En `ask`, las advertencias se agregan al texto visible como
+  **`**Avisos de confianza**`** antes de la lectura analítica
+  (`_con_linea_antes_del_analisis`), y la respuesta devuelve `linaje`,
+  `confianza`, `advertencias_confianza` y `fecha_corte`. La metodología incluye
+  `fecha_corte`, `confianza` y `linaje`; `metrica.fecha_corte` lleva el corte de
+  la métrica gobernada; `_contexto_turno` guarda `confianza` y `fecha_corte`
+  para seguimientos y el snapshot de `IA Mensaje`.
+- `api.trazabilidad_mensaje` devuelve `linaje` con el paso `sql` completado por
+  `vista_previa_sql` para el administrador (para usuarios normales conserva el
+  SQL reservado), sin cambiar el contrato de la metodología pública.
+
+### Endpoints y pantalla
+
+- `api.perfil_calidad(periodo="ultimos_90", desde=None, hasta=None, universo=None)`:
+  autenticado; alcance impuesto por servidor; devuelve `ok`, `perfil`,
+  `universo`, `periodo`, `rango` y `actualizado`; rechaza rango personalizado
+  inválido. Whitelisted.
+- `api.cortes_metricas(metrica_clave=None, solo_restatements=0, limite=100)`:
+  solo System Manager; lista snapshots y restatements (`ok`, `cortes`, `total`).
+- `api.registrar_corte_metrica(metrica_clave, valor, periodo, desde=None,
+  hasta=None, aseguradora=None, notas=None)`: solo System Manager; registra
+  snapshot/restatement manual.
+- **Page `calidad-ia`** (“Calidad de datos”): selector de período (los presets
+  del chat, Personalizado y Todo el histórico), tarjetas de puntaje/nivel/
+  registros/completitud/duplicados/fechas/tardanza, tabla de perfil por campo
+  (con columna de faltantes vs categoría), problemas detectados y tabla de
+  `cortes_metricas` con restatements. Valida JS con `node --check`; tras cambios
+  de JS actualizar `tabPage.modified` de `calidad-ia` y limpiar caché.
+
+### Pruebas y verificación
+
+- `tests/test_calidad_datos.py` (12): categoría de nulos vs faltantes,
+  perfil/puntaje/problemas, confianza (parcial, base insuficiente, grupos y
+  texto), restatement por unidad/tolerancia, linaje con 8 pasos y `con_sql`,
+  perfil SQL mockeado, permisos/rango inválido del endpoint, registro de corte
+  (creado/actualizado/restatement), endpoints de cortes solo admin, `ask` con
+  linaje/confianza/aviso visible/trazabilidad con SQL, y confianza de base
+  insuficiente y grupos excluidos en el helper de `ask`.
+- Regresiones ejecutadas OK: `test_metodologia` (6), `test_top_presentacion`
+  (11), `test_seguimiento` (8), `test_medida_con_valor` (10) y
+  `test_conversacion_fases` (16). `EXPLAIN` de la consulta agregada de perfil
+  valida columnas y sintaxis contra `tabPieza`. `bench migrate` creó
+  `IA Corte Metrica`, la Page `calidad-ia` y ejecutó `agregar_acceso_calidad`;
+  `bench restart` ejecutado.
+
+### Cortes automáticos quincenales y de seguimiento (2026-12-19)
+
+- **`tipo_corte` en `IA Corte Metrica`** (`Cierre`/`Seguimiento`, default
+  `Cierre`): solo `Cierre` detecta restatements; `Seguimiento` conserva cada
+  quincena del mes en curso sin marcarla como cambio histórico.
+- **Reglas por tipo**:
+  - `registrar_corte(..., tipo_corte="Seguimiento")` siempre inserta una fila
+    nueva; compara contra el seguimiento anterior del mismo mes para guardar
+    `valor_anterior`, `variacion` y `variacion_pct` (`calidad.comparar_seguimiento`)
+    y deja `restatement=0`. El primer seguimiento no tiene anterior lógico
+    (Frappe guarda Float 0 en el campo, pero `comparacion` marca `inicial=True`).
+  - `Cierre` mantiene el flujo anterior: sin cambio actualiza `fecha_corte`; si
+    cambia crea `restatement=1`. Los cierres se comparan solo contra otros
+    `Cierre` (no contra `Seguimiento`) y viceversa.
+- **12 métricas (`calidad_datos.METRICAS_CORTE`)**: las 6 del núcleo
+  (`efectividad`, `ingresadas`, `recolectadas`, `no_recolectadas`,
+  `pendientes`, `precio_total`) más `no_localizadas`,
+  `inconsistentes_recolectadas`, `inconsistentes_no_recolectadas`,
+  `rezagadas_recolectadas`, `rezagadas_no_recolectadas` y `siniestros`.
+  Se evalúan por **cada aseguradora** (`_aseguradoras_corte`) con
+  `_valor_metricas_para_corte` (mismo `motor_alertas._medir_metrica`/alcance).
+- **`registrar_cortes_quincenales(ahora, forzar, origen, incluir_seguimiento,
+  metricas, aseguradoras)`**: en días 1 y 16 (o al forzar) registra:
+  - `Cierre` del **mes anterior completo** para las 12 métricas;
+  - `Seguimiento` del **mes en curso** (día 1 a hoy) para las 12, sin duplicar
+    si ya existe un seguimiento de ese día para métrica/aseguradora/período.
+  Devuelve conteos (`creados`, `actualizados`, `restatements`, `seguimientos`,
+  `omitidos`, `errores`) y `detalle_errores`; cada error se registra en Error
+  Log sin abortar el resto. `fecha_corte` se fija con el `ahora` de la corrida.
+- **Automatización**:
+  - `hooks.py > scheduler_events.daily` agrega
+    `calidad_datos.tarea_cortes_quincenales`, que solo actúa los días 1 y 16 y
+    **encola** `registrar_cortes_quincenales` en cola larga (timeout 7200;
+    job `ia-cortes-quincenales-YYYY-MM-DD`). Si encolar falla, corre directo.
+  - `sincronizacion.ejecutar_sincronizacion` al completar encola
+    `calidad_datos.registrar_cortes_post_sincronizacion` (job
+    `ia-cortes-sync-<log>`), que registra solo `Cierre` del mes anterior con
+    `origen="Sincronizacion"` (`incluir_seguimiento=False`).
+  - Endpoint admin `api.ejecutar_cortes_quincenales(forzar=1,
+    incluir_seguimiento=1, encolar=1)`: por defecto encola; con `encolar=0`
+    corre síncrono. Botón **Registrar cortes ahora** en la Page `calidad-ia`.
+  - `api.cortes_metricas` acepta `tipo_corte`; `api.registrar_corte_metrica`
+    acepta `tipo_corte` (`Cierre`/`Seguimiento`). La tabla de la Page muestra
+    columnas **Tipo** y **Variación**, filtro Todos/Cierre/Seguimiento y el
+    restatement solo en filas de Cierre.
+- **Pruebas**: `tests/test_calidad_datos.py` pasa a **16**: `comparar_seguimiento`,
+  seguimiento que no marca restatement y separa historial de cierre, barrido
+  automático de las 12 métricas con fecha simulada 2099-12-16 (24 snapshots
+  creados: 12 Cierre de 2099-11 + 12 Seguimiento de 2099-12; segunda corrida
+  omite 12 seguimientos y actualiza 12 cierres sin duplicar), tarea que encola
+  los días 1/16 y omite otros días, hook post-sincronización, endpoint con
+  `encolar=0`/`encolar=1` y permiso admin, hook en `scheduler_events`.
+  `test_sincronizacion` (8) y `test_alertas_proactivas` (18) OK. `node --check`
+  de `calidad_ia.js`, migración de `tipo_corte`, `tabPage.modified`, caché y
+  `bench restart` ejecutados. No se han ejecutado cortes reales aún: la primera
+  corrida automática será el día 1 o 16 (o con el botón/endpoint).
+
+## Punto 5 de la arquitectura: evaluación continua y capa agregada (2026-12-19)
+
+Se implementaron los dos componentes del punto 5: el **set dorado con
+evaluación automática, gate de regresión y retroalimentación**, y la **capa
+agregada materializada + caché semántica** con invalidación por época.
+
+### 5A. Evaluación continua (`evaluacion_continua.py`)
+
+- **Set dorado**: se extendió `IA Evaluacion` con `intencion_esperada`,
+  `golden` (incluir en la corrida automática), `columna_esperada`,
+  `fila_esperada`, `valor_esperado`, `tolerancia`, `exige_analisis` y
+  `exige_sugerencias`. El set inicial vive en `evaluacion/set_dorado.csv`
+  (G01–G11: 8 preguntas de familias deterministas + 3 que pasan por el modelo),
+  con respuestas esperadas para Afirme/septiembre 2026; el parche
+  `sembrar_evaluacion_continua` lo carga de forma idempotente. Las filas
+  manuales E01–E12 y su flujo de revisión del administrador siguen igual.
+- **DocTypes nuevos**: `IA Evaluacion Corrida` (hash) guarda la corrida con
+  métricas, gate, comparativa, retroalimentación, versión de app, modo y
+  resumen; la tabla hija `IA Evaluacion Resultado` guarda el resultado por
+  pregunta (valor esperado/obtenido, banderas numérico/intención/análisis/
+  sugerencias/cifras, error principal y tipos, latencia, tokens, costo,
+  fallback, corrección humana, spec/tabla/respuesta y retroalimentación).
+- **Runner** (`ejecutar_corrida`, `sembrar_set_dorado`,
+  `tarea_evaluacion_continua`): corre las filas `golden=1` con `api.ask` real
+  (o mocks en pruebas), en una conversación compartida mientras el universo no
+  cambie, guarda logs y evalúa:
+  - exactitud numérica contra `valor_esperado` ± `tolerancia`, extrayendo la
+    celda por `columna_esperada`/`fila_esperada` (acepta `$`, `%`, miles y
+    porcentajes);
+  - fidelidad de intención contra `intencion_esperada`;
+  - cobertura de respuesta, análisis (marcadores `Lo que veo`/`Ojo con esto`/
+    `Qué infiero`/`Qué conclusión saco`), sugerencias y verificación de cifras;
+  - latencia promedio/p95, tokens, costo, fallbacks y errores por tipo
+    (`timeout`, `proveedor_sin_saldo`, `proveedor`, `spec_invalida`, `limite`,
+    `aclaracion`, `sin_datos`, `intencion`, `numerico`, `analisis`,
+    `sugerencias`, `cifras_sin_respaldo`, etc.), más correcciones humanas desde
+    `IA Calificacion` (Bien/Mal y precisión humana).
+- **Comparativa y gate**: `comparar_corridas` compara contra la última corrida
+  `Completada`: una pregunta que antes pasaba y ahora falla (o cuyo valor se
+  sale de tolerancia) es **regresión**; también registra mejoras y deltas de
+  métricas. `evaluar_gate` declara `apto=0` si hay regresiones o si la
+  exactitud numérica / tasa de éxito quedan debajo de
+  `evaluacion_min_exactitud` / `evaluacion_min_ok` (default 90%).
+- **Retroalimentación**: los fallos con términos desconocidos o errores de
+  datos/intención generan entradas de vocabulario/catálogo/cola; `_registrar_en_cola`
+  inserta o acumula (por md5 de la pregunta) una fila `IA Pregunta No Entendida`
+  con motivo **`Fallo de evaluación`** (nueva opción del Select), sin duplicar
+  la pregunta. La corrida guarda la lista en `retroalimentacion_json`.
+- **Automatización y UI**: tarea semanal `tarea_evaluacion_continua` en
+  `scheduler_events.weekly` (controlada por `evaluacion_activa`, default 1;
+  encola en cola larga, con respaldo síncrono si falla el encolado). Endpoints
+  admin whitelisteados: `api.ejecutar_evaluacion_continua(universo, comparar,
+  encolar)` (encola por defecto; `encolar=0` corre síncrono),
+  `api.evaluacion_corridas(limite)` y `api.evaluacion_corrida_detalle(nombre)`.
+  Page Desk `evaluacion-ia` (“Evaluación continua”) con botón Correr evaluación,
+  tarjetas de la última corrida/gate, resultados por pregunta, comparativa,
+  historial y sección de caché/agregados. Parche `agregar_acceso_evaluacion`
+  agrega accesos al Workspace.
+- **Configuración** (`Molduplastic IA Settings`): sección “Evaluación continua
+  del set dorado”: `evaluacion_activa`, `evaluacion_universo` (default TODAS),
+  `evaluacion_min_exactitud`, `evaluacion_min_ok`; validación de porcentajes
+  0–100. `configurar_evaluacion_continua` siembra solo filas ausentes/vacías
+  (respeta valores y ceros del administrador).
+- **Verificación**: corrida real de G01–G08 (Afirme, septiembre 2026):
+  8/8 correctas, exactitud numérica 100%, fidelidad 100%, cobertura 100%;
+  valores esperados confirmados (G01 5,434; G02 Nissan 987; G03 6.8%; G04
+  Occidente 43.7%; G05 plaza CDMX 659; G06 recolectadas 1,606; G07 Semana 4
+  1,053; G08 Total 5,434). La corrida real completa G01–G11 dio 10/11: G09
+  (“¿cuántas piezas ingresaron en septiembre?”) viaja como respuesta escalar
+  sin tabla (`columnas: null`, `filas: []`) y la extracción la marcó
+  `sin_datos`; se corrigió `extraer_valor` para leer la cifra de la frase
+  (“5,434 piezas ingresadas.”) cuando no hay tabla y `evaluar_item` ya no
+  confunde una respuesta escalar con ausencia de datos (solo marca `sin_datos`
+  si el texto dice “no hay piezas/datos/resultados…”). Reevaluado el texto
+  guardado de G09: `ok=True`, `5434.0`. Pruebas:
+  `tests/test_evaluacion_continua.py` (12: extracción, evaluación de ítem,
+  métricas, gate, regresión/mejoras, respuesta escalar sin tabla,
+  retroalimentación, semilla idempotente, corrida con mock, segunda corrida que
+  bloquea gate, cola, tarea/endpoints/permisos y hooks).
+
+### 5B. Capa agregada materializada y caché semántica (`agregados.py`)
+
+- **Dos niveles**:
+  1. **Caché semántica** en Redis (TTL `cache_agregados_ttl_seg`, default 600 s):
+     la llave es SHA-256 de `VERSION_CAPA` + época de datos + hash del ámbito
+     efectivo de tenant (`get_tenant_scope`, para que dos usuarios del mismo
+     tenant compartan y dos ámbitos no se crucen) + `max_limit` + Query Spec
+     normalizado (`normalizar_spec`: orden de claves de filtros y de valores
+     `in`/`not_in`/`in_like`; ignora `render_chart`, respeta orden de
+     `group_by`/`fields`/`aggregations`/`order_by`). Dos redacciones que
+     producen el mismo spec comparten resultado.
+  2. **Agregados materializados** en `IA Agregado` (TTL
+     `materializacion_ttl_seg`, default 3600 s): solo para specs con
+     `aggregations` (listados no se materializan), hasta 500 filas y 2 MB de
+     JSON; guarda spec normalizado, ámbito, resultado, época, generado/expira,
+     latencia original y hits. Si Redis se vacía/reinicia, un acierto
+     materializado repuebla Redis.
+- **Integración en `query_executor.ejecutar`**: después de validar/ajustar el
+  spec y antes de ejecutar consulta, consulta `agregados.obtener`; en fallo
+  ejecuta SQL real, mide latencia y llama `agregados.guardar`. El resultado
+  cacheado viaja con `cache: {hit, capa, clave}`; los mocks de pruebas reciben
+  el mismo dict de siempre cuando la capa está apagada. Cualquier excepción de
+  la capa se ignora y la consulta real sigue.
+- **Invalidación por época**: `epoch` vive en Redis; `invalidar_cache` genera
+  una época nueva, de modo que todas las llaves viejas dejan de encontrarse sin
+  borrar filas en el acto. Se invalida al completar (y fallar) una
+  sincronización, por hooks `doc_events` `on_update`/`on_trash` de
+  `Pieza`/`Recoleccion`/`Taller`, y por endpoint admin. Barrido diario
+  `agregados.tarea_mantenimiento` borra agregados de épocas viejas o expirados
+  (también en `scheduler_events.daily`).
+- **Ojo con la caché local de Frappe**: `RedisWrapper.get_value` guarda también
+  los misses (`None`) en `frappe.local.cache`, mientras que `set_value` con
+  `expires_in_sec` solo escribe Redis. La capa lee con `get_value(..., expires=True)`
+  y escribe borrando primero la llave local (`_cache_leer`/`_cache_escribir`)
+  para que una primera lectura fallida no deje invisible el valor recién
+  escrito en el mismo proceso (detectado en pruebas).
+- **Configuración** (`Molduplastic IA Settings`): sección “Caché semántica y
+  agregados materializados” con `cache_agregados_activa`,
+  `materializacion_activa`, sus TTL (validados: caché 30–604800 s,
+  materializado 60–2592000 s) y `max_limit` incluido en la llave.
+  `configurar_evaluacion_continua` siembra los defaults (activo 1, TTL 600/3600).
+  En pruebas la capa está apagada salvo `frappe.flags.ia_cache_agregados = True`.
+- **Endpoints admin** (whitelisteados): `api.cache_agregados_estado`
+  (configuración, época, hits semánticos/materializados, misses, escrituras,
+  invalidaciones, ahorro ms, hit rate, agregados vigentes/expirados/hits) ,
+  `api.invalidar_cache_agregados(motivo)` y
+  `api.limpiar_agregados_materializados(conservar_vigentes)`. La Page
+  `evaluacion-ia` muestra estas métricas y botones Invalidar/Limpiar.
+- **Pruebas**: `tests/test_cache_agregados.py` (8: normalización/clave
+  semántica por tenant y grupo, estado, capa apagada en pruebas sin bandera,
+  acierto semántico y materializado tras limpiar Redis, invalidación fuerza
+  reconsulta y limpieza, listados no se materializan, endpoints/permisos y hooks
+  de invalidación/mantenimiento).
+- **Migración**: `bench migrate` creó `IA Evaluacion Corrida`,
+  `IA Evaluacion Resultado` y `IA Agregado` (app `Molduplastic IA`: 27
+  DocTypes; app hermana sigue en 19), la Page `evaluacion-ia`, actualizó
+  `IA Evaluacion`/Settings/`IA Pregunta No Entendida` y ejecutó parches
+  `sembrar_evaluacion_continua`, `configurar_evaluacion_continua` y
+  `agregar_acceso_evaluacion` (11 filas golden cargadas).
+
+## Punto 6 (alcance parcial): drill-down multinivel y escenarios (2026-12-19)
+
+A pedido del dueño se implementaron solo dos bloques del punto 6: **drill-down
+multinivel con breadcrumbs** y **escenarios hipotéticos**. No se agregaron
+tableros, exportación PDF/Excel, enlaces compartidos ni envíos programados.
+
+### Drill-down multinivel con breadcrumbs
+
+- **Pila en contexto**: el turno guarda `drilldown` (lista de pasos
+  `{campo, etiqueta, valor}`) en `contexto`, en la metodología y en la raíz de
+  la respuesta (`ask(...).drilldown`). Cada paso creado con un clic en una
+  celda guarda además el estado anterior del spec: `filtro_anterior`,
+  `group_by_anterior`, `order_by_anterior` y `limit_anterior`.
+- **Acción `navegar`**: `_normalizar_accion_contextual` acepta
+  `{"tipo": "navegar", "nivel": N}` (N >= 0). `_navegar_drilldown` recorta la
+  pila a N pasos y restaura del primer paso eliminado la agrupación, el orden,
+  el límite y los filtros anteriores; `nivel=0` vuelve a Inicio. Los filtros
+  que ya venían en la pregunta original se conservan si el paso no los había
+  reemplazado (`filtro_anterior`).
+- **Filtros y acciones**: `_preparar_drilldown_accion` / `_registrar_paso_drilldown`
+  agregan un paso antes de `_aplicar_accion_contextual` cuando la acción es
+  `filtrar`; si se vuelve a filtrar una dimensión ya presente, se recorta esa
+  rama y se reemplaza el nivel. `_reconciliar_drilldown` elimina pasos cuyo
+  filtro ya no existe en el spec (p. ej. “quita el filtro de región”). Las
+  acciones `dimension` y `medida` conservan la pila. El período y el universo
+  del selector no se tocan (igual que antes).
+- **UI (`asistente_ia.js`)**: nueva barra `#ia-drill-bar` con chips
+  `Inicio › Región: Norte › Estado: Nuevo León` y chip de agrupación actual
+  `Por Taller`; hacer clic en un chip anterior envía la acción `navegar` con su
+  nivel. La barra se oculta cuando no hay pasos o en la vista de reportes. La
+  recuperación del contexto al abrir una conversación guardada lee
+  `metodologia.drilldown`.
+- **Pruebas**: `tests/test_drilldown_escenarios.py` (normalización de
+  `navegar`, pila de dos niveles, restauración a nivel 1 y a Inicio,
+  reemplazo de rama al re-filtrar, `ask` con navegación y nuevo clic).
+
+### Escenarios hipotéticos (“¿qué pasa si…?”)
+
+- **Módulo puro `escenarios.py`**:
+  - `detectar(pregunta)` reconoce triggers (`qué pasa si`, `qué pasaría si`,
+    `simula`, `escenario`, `hipotético`, `supongamos que`, o inicio con `si` +
+    verbo de cambio), la medida (`efectividad`, `recolectadas`,
+    `no_recolectadas`, `pendientes`, `siniestros`, `precio_promedio`,
+    `precio_total`, `ingresadas`), la dirección (sube/baja/aumenta/disminuye…)
+    y la magnitud en **puntos porcentuales (`pp`)**, **porcentaje (`pct`)** o
+    **valor absoluto (`abs`**, piezas/siniestros/pesos/`$`).
+  - `calcular(plan, base)` aplica el cambio:
+    - en efectividad: `+X pp` o `+X%` sobre el porcentaje base; recalcula
+      `recolectadas = round(ingresadas × nueva_efectividad)`, acota 0–100 y
+      reporta diferencia en piezas y puntos porcentuales;
+    - en conteos/montos: `+X%` relativo o `+X` absoluto (los conteos se
+      redondean a enteros, el dinero a 2 decimales); acota a 0 si es negativo.
+  - Devuelve `base`, `simulado`, `diferencia`, `ajustado`, `supuestos`,
+    `resumen` y la tabla `Concepto | Base | Escenario | Diferencia`.
+- **Integración en `ask`**: `_plan_escenario` se detecta antes del modelo;
+  `_spec_escenario` arma en código el spec base con
+  `_aggs_genericas_de_medida` del alcance y el período (texto de la pregunta o
+  selector) y los filtros de alcance (`_completar_valor_especifico` sobre la
+  pregunta sin la frase del cambio). `_base_de_escenario` extrae el valor base
+  de la primera fila (para efectividad usa `total` y
+  `recolectadas + recolectadas_inconsistentes`). La rama final reemplaza la
+  respuesta por título “Escenario hipotético: …”, período, resumen,
+  `**Supuestos**`, `**Simulación**` (aviso de que no modifica la base ni es un
+  hecho histórico) y la tabla; no llama al modelo (`_explicacion_en_codigo`,
+  sin lectura analítica adicional), no aplica el fallback al año, no ejecuta
+  veredicto de efectividad y no muestra fila de Total. La intención es
+  `escenario`; la ficha viaja en `metodologia["escenario"]` y en
+  `ask(...).escenario`.
+- **Verificado contra la base** (Afirme, septiembre 2026, Norte):
+  “¿Qué pasa si la efectividad sube 10 puntos en la región Norte en
+  septiembre?” → Ingresadas 3,264; Recolectadas 1,068 → 1,394 (+326);
+  Efectividad 32.7% → 42.7% (+10.0 pp), con supuestos y tabla.
+- **Pruebas**: `tests/test_drilldown_escenarios.py` (9 en total: detección de
+  medidas/unidades y no confusión con preguntas normales; efectividad en pp y
+  relativo con tope; conteos, precios y absolutos con acotado; pila de
+  breadcrumbs; integración de `ask` de navegación/filtrado y de escenarios de
+  efectividad/conteo/sin datos sin modelo).
+
+## Lectura analítica en 3 bloques (2026-12-19)
+
+La lectura analítica se simplificó de cinco secciones a **tres bloques** porque
+“Qué infiero” y “Qué conclusión saco” repetían lo que ya decían “Lo que veo” y
+“Ojo con esto”:
+
+1. **Lo que veo**: hechos y cifras relevantes (comparativos, brecha, extremos,
+   concentración).
+2. **Ojo con esto**: solo si hay algo que amerite atención. Incluye los hallazgos
+   de severidad media/alta y, dentro del mismo bloque, hasta dos hipótesis
+   posibles (“Podría…”, “Es probable que…”, “Sugiere que…”), sin cifras nuevas.
+   Si no hay datos para atribuir una causa, lo dice una sola vez. Ya no existe el
+   bloque independiente “Qué infiero”.
+3. **Qué te sugiero**: solo con sugerencias validadas; si no hay, se omite.
+
+Se conserva un bloque final **“En palabras simples”** después de “Ojo con esto” y
+antes de “Qué te sugiero”: 2–3 frases llanas que explican el significado práctico
+del resultado, sin cifras/rangos repetidos ni nuevas cifras; reemplazó al cierre
+“En resumen”. Ya no existe el bloque “Qué conclusión saco”.
+
+- `SYSTEM_EXPLAIN_ANALITICO` (`llm_factory.py`) pide exactamente los títulos
+  “Lo que veo”, “Ojo con esto”, “En palabras simples” y “Qué te sugiero”, prohíbe
+  “Qué infiero” y “Qué conclusión saco”, y mantiene las reglas de cifras, tono
+  formal/cercano y glosario validado.
+- `api._lectura_en_codigo` arma la misma estructura: `Lo que veo` con los puntos
+  del paquete, `Ojo con esto` con hallazgos + `_inferencias_code` (máx. 2+2),
+  `En palabras simples` con `_en_palabras_simples_code` y `Qué te sugiero` solo
+  si hay acciones. Sigue sin llamar al modelo.
+- La UI (`separarAnalisis` en `asistente_ia.js`) no necesitó cambios de
+  encabezados: el primer título sigue siendo “Lo que veo”.
+- Pruebas actualizadas: `tests/test_lectura_codigo.py` y
+  `tests/test_analisis.py` (prompt analítico en 3 bloques; sin “Qué infiero” ni
+  “Qué conclusión saco”).
+
+## Lectura del resumen de piezas (2026-12-20)
+
+El dueño pidió que "resumen de piezas" también muestre las secciones de lectura
+en modo Analítico. Se quitó el resumen de las exclusiones de
+`_permite_lectura_en_codigo`: ahora la variante corta calcula un paquete real
+(`_analisis_completo`, tipo `recolectadas`, con el total de la fila
+Recolectadas y sus comparativos); `_spec_de_analisis_resumen` reduce la copia
+del spec a las dos agregaciones de `recolectadas` (`recolectadas` e
+`inconsistentes`) para que las consultas complementarias no calculen las otras
+ocho categorías. `_lectura_en_codigo` inserta la lectura determinista debajo de
+la tabla, sin llamar al modelo. El resumen detallado y
+el agrupado la agregan con el modelo; `SYSTEM_EXPLAIN` aclara que la regla de
+solo tablas sin análisis es del modo Breve y que en Analítico se agrega la
+estructura de tres bloques después de las tablas. En Breve no se calcula nada
+extra ni aparecen secciones. `evaluacion/set_dorado.csv` (G01 y G08) exige
+análisis y sugerencias en Analítico; pruebas en `test_resumen_filtrado.py`,
+`test_lectura_codigo.py` y `test_llm.py`.
+
+## Aviso para pasar de la tabla al análisis (2026-12-20)
+
+Las respuestas que se quedan en tabla (familias sin lectura) ya no terminan
+mudas: el servidor manda un campo aparte `sugerencia_analisis` (y lo guarda en
+`datos_json` como `sugerencia_analisis`) con `tipo`, `motivo`, `mensaje` y una
+`pregunta` de ejemplo que sí produce lectura analítica.
+
+- **Modo Breve (`modo_pedido == "Breve"`)**: si hay tabla con filas, el aviso es
+  `tipo: "modo_breve"` y dice que el administrador debe activar el modo
+  Analítico; no sugiere una pregunta que tampoco daría secciones.
+- **Modo Analítico, familia excluida** (`_permite_lectura_en_codigo` falso y sin
+  `**Lo que veo**`): `tipo: "familia"`, con mensaje y ejemplo adaptados a
+  listados, varias medidas, **conteo + valor** (`motivo: "medida_valor"`,
+  p. ej. “¿Cuántas piezas tengo pendientes y cuánto valen?”), ficha de taller
+  (incluye el nombre del taller), porcentajes, recolección por bloque, tabla
+  cruzada, semanas, anomalías, crecimiento o preferencia por región. Además,
+  `_sugerencia_analisis` recibe `lectura_producida`; cuando en `ask` no se
+  produjo `**Lo que veo**` y una spec no analizable deja `_motivo` en None, se
+  usa el aviso genérico `motivo: "otro"` en vez de dejar la tabla muda. Las
+  familias que ya traen conclusión propia (escenario, fórmula, métrica), las
+  que tienen `analisis_omitido` o las comparaciones “A contra B” no llevan aviso.
+- **No entra en `respuesta`**: viaja aparte para no afectar la verificación de
+  cifras ni la evaluación; el chat (`asistente_ia.js::pintarSugerenciaAnalisis`)
+  lo pinta debajo de la tabla como bloque con la pregunta como chip clicable que
+  envía la consulta. Al reabrir la conversación se restaura desde `datos_json`;
+  si la pregunta coincide con un chip de `preguntas_sugeridas`, se evita el
+  duplicado.
+- **Ejemplos**: “¿Cuál es la efectividad por taller en este período?”,
+  “¿Cómo va la recolección en este período?”, “¿Cuál es el precio promedio por
+  marca en este período?”, “¿Qué marcas tienen más siniestros en este
+  período?”, “¿Qué talleres concentran las piezas no recolectadas en este
+  período?” o “¿Cuál es la efectividad de CELLINI en este período?” para la
+  ficha del taller.
+- **Pruebas**: `tests/test_sugerencia_analisis.py` (unidades del aviso, sus
+  motivos, `medida_valor` y respaldo genérico con `lectura_producida=False`),
+  `test_medida_con_valor.py` («¿Cuántas piezas tengo pendientes y cuánto
+  valen?» en Analítico incluye el aviso), `test_resumen_filtrado.py` (Breve
+  guarda el aviso en `datos_json`; Analítico con lectura no lo manda) y
+  `test_lectura_codigo.py` (ficha de taller con aviso y resumen sin aviso). Ver `AGENTS.md > Chat de la app` para subir
+  `tabPage.modified` de `asistente-ia` después de tocar el JS.
+
+## Alias administrables de valores de datos (2026-12-20)
+
+Se creó el DocType `IA Alias Dato` para administrar variantes de datos sin
+depender de mapas en código: `campo` (`estadolocalidad`, `region_pais`,
+`pais_origen`, etc.), `alias`, `alias_normalizado` (calculado), `valor_canonico`,
+`universo` opcional (Link `Aseguradora`), `estado` (`Propuesto`/`Validado`/
+`Ignorado`), `activo`, `origen`, `validado_por`, `fecha_validacion` y `notas`.
+Solo las filas `Validado` + `activo` se aplican en runtime. La validación exige
+un canónico del catálogo para estados/regiones/países, rechaza alias iguales al
+canónico y duplicados por `(campo, alias_normalizado)`. Tiene shortcut “Alias de
+valores” en el Workspace `Administración Molduplastic IA`.
+
+- `alias_valores.py`: normalización (sin acentos, minúsculas, espacios simples),
+  `alias_conocidos()`, `resolver_valor()`, `variantes_de_valor()` y caché 10 min
+  invalidada por el DocType. Si la tabla no existe aún, cae a los alias de código;
+  si existe, la tabla es la fuente de verdad.
+- `patches/sembrar_alias_datos_ia`: siembra idempotente de los alias que ya
+  estaban en código: `ALIAS_ESTADO` (incluye `MEXICO`→`Estado de México`,
+  `EDO MEX`, `EDOMEX`, `CDMX`, `DISTRITO FEDERAL`…), `VARIANTES_CDMX_PIEZA` y
+  `CD DE MEXICO`, `REGIONES_ALIAS` y `ALIAS_PAIS` (23 filas en el site).
+- `patches/agregar_acceso_alias_datos`: shortcut del Workspace.
+- Integración: `_condicion_de_estado` y `_claves_del_estado` expanden un estado a
+  `IN` con canónico + alias validados (arregla `lista los talleres del estado de
+  mexico` en Afirme, que guarda `México` y antes daba 0 filas); `_pais_canonico`
+  y `_canonico_de_catalogo("region")` consultan la misma tabla. La comparación
+  “A contra B” indexa valores normalizados para empatar variantes con acento.
+- Pruebas: `tests/test_alias_datos.py` (semilla, validación, caché, universo,
+  condición de Estado de México y filtro de listado) y
+  `test_api.py::TestEstadosPlazasRegiones.test_estado_con_alias_cdmx`.
+
+## Chips de contexto retirados de la parte superior (2026-12-20)
+
+Por pedido del dueño se quitaron los chips de `#ia-contexto-bar` (Período,
+Universo y filtros con `×`) de la parte superior del chat: se eliminó el
+contenedor del HTML y `pintarContexto()` solo repinta la barra de drill-down
+(`#ia-drill-bar`). `guardarContextoDesde()` conserva `state.contexto_actual`
+porque alimenta el drill-down; no cambia el API ni los chips de sugerencias del
+pie. Hay que subir `tabPage.modified` de `asistente-ia` y limpiar caché para que
+el navegador cargue el JS nuevo.
+
+## Acciones contextuales relevantes y unificadas (2026-12-20)
+
+Se rehízo `_acciones_contextuales(spec, resultado, mostrar, pregunta, intencion,
+sugeridas, explicacion, modo_pedido)` para que los botones no sean una plantilla
+fija:
+
+- **Sin datos, fuera de alcance o respuesta directa**: no devuelve acciones.
+- **Listados con dimensión** (p. ej. “lista los talleres del estado de México”):
+  ofrece sobre la misma dimensión y filtros `Ver efectividad de estos talleres`
+  (`medida: efectividad`) y `Ver piezas por Taller` (`medida: piezas`), sin
+  “Por Región/Plaza/Estado” ni “Ver en pesos”. `_aplicar_accion_contextual`
+  soporta las nuevas medidas y `_preparar_spec` rearma la efectividad con el
+  período del selector; `_normalizar_accion_contextual` ya aceptaba `medida`.
+- **Resto**: elige dimensiones relacionadas con la agrupación actual o el tema de
+  la pregunta (`RELACION_DIMENSIONES_ACCION`), excluyendo las ya agrupadas o
+  filtradas; las etiquetas dicen “Efectividad por X” cuando la medida es
+  efectividad.
+- **Cambiar**: “Valor en pesos” solo aparece en Pieza con agregaciones `count`
+  aditivas, sin campos crudos, sin efectividad/promedios/porcentajes/mezcla/
+  ficha/por qué y sin ser ya dinero. Se quitó el grupo fijo si no aplica.
+- **Más simple**: se retiró como acción/enlace el 2026-12-20; la explicación llana
+  vive ahora en la sección “En palabras simples” de la lectura analítica.
+- **Techo y deduplicación**: máximo 3 acciones por respuesta; se deduplican
+  contra `preguntas_sugeridas` por pregunta y etiqueta. En el chat
+  (`pintarSiguientesPasos` en `asistente_ia.js`) acciones y chips de sugerencias
+  se pintan en un solo bloque `.ia-siguientes-pasos`, sin títulos de grupos
+  vacíos; se ocultan si no hay ninguno y las sugerencias repetidas con una acción
+  no se duplican.
+- Pruebas: `tests/test_acciones_contextuales.py` (listado, sin filas, relevancia,
+  condiciones de precio, enlace secundario, deduplicación y nuevas medidas), más
+  `test_conversacion_fases.py::TestCorreccionYAacciones` actualizado.
+
+## Mes en curso parcial: comparación contra mes completo y casos cero (2026-12-20)
+
+Cuando el rango consultado es el **mes calendario en curso aún parcial** (empieza
+el día 1 y termina hoy antes del último día del mes), `_periodo_anterior()` ahora
+devuelve el **mes anterior completo** (día 1 al último día). Los meses/trimestres
+completos conservan el retroceso por calendario y los rangos parciales que no son
+el mes en curso conservan la ventana de días inmediatamente anterior.
+
+- Helpers nuevos: `_es_mes_en_curso_parcial(rango)`, `_rango_texto_code(rango)`
+  (“Del 1 de noviembre de 2026 al 30 de noviembre de 2026”) y
+  `_frase_periodo_parcial_code(analisis)`.
+- Los análisis (`_calcular_medida`, `_calcular_efectividad`,
+  `_analisis_compuesto_en_codigo`) llevan `periodo_parcial`; los comparativos
+  (`_comparativo_de_medida`, `_comparativo` de efectividad y el local de
+  fórmulas/métricas) llevan `rango` y `rango_texto`.
+- Las lecturas de código muestran el aviso “El período actual es parcial (…); se
+  compara contra el mes anterior completo (…).” y usan el rango real en cada
+  comparativo (`_referencia_comparativa_code`). Aplica a `_lectura_medida_code`,
+  `_lectura_efectividad_code`, `_lectura_compuesta_code`, la revisión general de
+  anomalías y el veredicto de efectividad.
+- **Casos cero** en `_frase_comparativo_code`: actual y anterior 0 → “se mantuvo
+  igual” (nunca “0 menos”); base 0 con actual positivo → “aumentó N (sin base
+  porcentual)”; actual 0 con anterior positivo conserva la caída del 100% pero
+  mostrando el rango real.
+- `SYSTEM_EXPLAIN_ANALITICO` indica al modelo mencionar que el período es parcial,
+  usar `rango_texto`/`rango` y manejar ceros sin decir “0 menos”.
+- Pruebas: `tests/test_periodo_parcial.py` y `test_api.py::test_periodo_anterior`.
+  Verificado con Afirme, “Resumen de piezas” del 1–19 de diciembre: compara contra
+  noviembre completo (1–30) y la lectura muestra 1,611 como valor anterior.
+
+## En palabras simples, sin “En resumen” y sin enlace “Más simple” (2026-12-20)
+
+- `_lectura_en_codigo` reemplazó `_conclusion_code`/`En resumen:` por el bloque
+  `**En palabras simples**` después de `**Ojo con esto**` y antes de
+  `**Qué te sugiero**`. `_en_palabras_simples_code(analisis)` escribe 2–3 frases
+  llanas según el tipo (efectividad, recolectadas, no recolectadas, dinero,
+  promedio, fórmula/métrica), sin cifras ni rangos nuevos, sin repetir columnas y
+  sin afirmar causas; si `periodo_parcial` es true, explica que es un avance y no
+  un cierre sin repetir el rango. Para recolectadas en cero aclara que es un dato
+  válido y no que falten datos.
+- `SYSTEM_EXPLAIN_ANALITICO` pide el mismo bloque `**En palabras simples**`
+  después de “Ojo con esto”, con 2–3 frases, sin cifras/rangos/definiciones
+  repetidas ni cierre aparte; se eliminó la regla de “En resumen: ...”.
+  `SYSTEM_EXPLAIN` (resumen en Analítico) también lo menciona.
+- Se eliminó la acción `explicar_simple` (“Más simple”) de
+  `_acciones_contextuales`; el frontend (`pintarSiguientesPasos`) ya no pinta
+  enlaces secundarios (`ia-accion-enlace`), solo botones de acción y chips de
+  sugerencias. El seguimiento de texto si alguien escribe “explícamelo más
+  simple” sigue existiendo en `_texto_explicacion_seguimiento` para
+  compatibilidad.
+- Pruebas: `tests/test_lectura_codigo.py` (bloques nuevos y sin “En resumen”),
+  `tests/test_periodo_parcial.py` (bloque sin dígitos y orden Lo que veo → Ojo →
+  En palabras simples), `tests/test_acciones_contextuales.py`,
+  `test_conversacion_fases.py` y `test_analisis.py` (prompt con “En palabras
+  simples” y sin “En resumen”).
+
+## Causas operativas con la misma base de la app operativa (2026-12-20)
+
+- **Módulo `causas_operativas.py`**: consulta agregada, parametrizada y con el mismo `get_tenant_scope` del asistente sobre `tabPieza`, `tabRecoleccion`, `tabRecolector` y `tabRecolector-Talleres`. Solo corre en modo con análisis, para specs `Pieza` con rango de fechas (respeta si el período es por `fecha_hora_carga`, `fecha_hora_recoleccion` o `fechaingreso`); no trae piezas individuales y cachea 300 s fuera de pruebas. Evita consultas cuando la regla operativa no está en el catálogo validado o no hay rango.
+- **Evidencias agregadas**:
+  - integridad `Pieza`/`Recoleccion` dentro del universo BI (`recolectable = 1`, `rutas_validas = '1'`): piezas con `id_estatus='100'` sin `id_recoleccion` o enlace inexistente, piezas `100` sin `fecha_hora_recoleccion`, piezas en `Recoleccion 302` incompletas, y desalineación de `recolector` o `taller_asignado` contra `Recoleccion.id_recolector`/`id_taller`; fuera de universo cuenta piezas liberadas/recolectables sin recolector o con `rutas_validas` 0/vacío (no `id_ruta`, que está en desuso en la app operativa);
+  - ciclo de `Recoleccion`: sin ninguna pieza enlazada en `tabPieza` (cualquier fecha de carga), abiertas `301` sin cierre con más de 24 h, recolector inactivo/inexistente y recolector sin fila en `Recolector-Talleres` para el taller;
+  - cobertura: talleres con recolecciones del período sin recolectores activos en `Recolector-Talleres`. El alcance de aseguradora se aplica con la condición propia de `Pieza` en el conteo de piezas y la de `Recoleccion` en las recolecciones/talleres.
+- **Catálogo**: `causas.py` suma 9 reglas operativas (`pieza_sin_recoleccion`, `pieza_estado_inconsistente`, `desalineacion_recolector_taller`, `pieza_sin_ruta`, `recoleccion_sin_piezas`, `recoleccion_estancada`, `recolector_inactivo_con_carga`, `recolector_sin_ruta_en_taller`, `taller_sin_cobertura`) y 9 causas validadas en `CAUSAS_DEFECTO`; se actualizaron las opciones de `IA Causa.regla` y el parche idempotente `sembrar_causas_operativas_ia` las sembró sin tocar las existentes. `api._evaluar_causas_del_analisis` adjunta `analisis["operativo"]` y evalúa el catálogo; las causas aparecen en `Ojo con esto` con su confianza y acción.
+- **Pruebas**: `tests/test_causas.py` (17: reglas puras de análisis, reglas operativas con evidencia, consultas agregadas mockeadas, alcance y campo de fecha, integración de evidencia operativa en causas y catálogo/lectura/prompt). Verificación real con `causas_operativas.evidencias` sobre diciembre 1–19: 50,903 piezas del universo BI, 66 recolecciones, 11 recolecciones sin piezas, 61 abiertas >24 h, 33 con recolector sin ruta en el taller, 11 talleres sin recolector activo y 1 pieza en recolección cerrada incompleta; con `alcance="1"` el filtro de tenant devolvió 3,717 piezas del universo y 2 recolecciones. `bench migrate` actualizó `IA Causa` y ejecutó la semilla; `bench restart` se ejecutó.
+
+## Causas gobernadas: catálogo, reglas de evidencia e integración (2026-12-20)
+
+- **Módulo puro `causas.py`**: `evaluar(analisis, catalogo, hoy)` evalúa reglas deterministas sobre el paquete de análisis y devuelve hasta 3 causas candidatas con `clave`, `titulo`, `categoria`, `confianza` (`Hipotesis`/`Evidencia parcial`/`Confirmada`), `explicacion`, `evidencia` y `accion`. No inventa causas: sin regla, evidencia, estado `Validada`, vigencia o compatibilidad de tipo devuelve `[]`; respeta `confianza_maxima` y `parametros` JSON. Reglas iniciales: `efectividad_tasa` y `efectividad_mezcla` (descomposición de efectividad), `efectividad_concentracion`, `cambio_concentrado` (drivers), `calidad_corte`, `calidad_base`, `calidad_restatement`, `meta_brecha`, `presupuesto_desviacion` y `tendencia_cambio`.
+- **Catálogo editable (`IA Causa`)**: DocType administrado por System Manager con `clave`, `titulo`, `descripcion`, `categoria`, `analisis_tipo` (`General`/`efectividad`/`volumen`), `regla`, `confianza_maxima`, `estado` (`Propuesta`/`En revision`/`Validada`/`Retirada`), `activo`, `aseguradora`, `accion_recomendada`, `playbook`, `responsable`, `version`, vigencia, `parametros` JSON y `alcance` por dimensión (`IA Meta Alcance`). `catalogo_causas.py` cachea solo causas `Validada` + activas y su alcance; el controller valida clave normalizada, regla conocida, parámetros, vigencias, alcance y duplicados por clave. El parche idempotente `sembrar_causas_ia` cargó las 10 causas iniciales validadas y `agregar_acceso_causas` agregó el shortcut “Causas de negocio” al Workspace.
+- **Integración con el análisis**: `_calcular_efectividad` ahora calcula `descomposicion` (tasa vs mezcla) usando los grupos del período anterior y agrega `min_base`; `_calcular_medida` agrega `min_base`. `_analisis_completo` y `_analisis_compuesto_en_codigo` agregan `causas` al paquete usando `_catalogo_causas_para(universo, spec)` (filtra aseguradora y alcance). `_lectura_en_codigo` usa `pack["causas"]` en `**Ojo con esto**` con su confianza y solo cae a `_inferencias_code` legado cuando el paquete no trae la clave; si no hay causas y hay movimiento escribe “Con estos datos no se puede afirmar una causa…”. Las acciones de causas alimentan `**Qué te sugiero**` si no hay sugerencias del glosario. `SYSTEM_EXPLAIN_ANALITICO` recibe `datos["causas"]` y exige respetar su confianza y no inventar causas nuevas.
+- **Pruebas**: `tests/test_causas.py` (13: reglas puras de tasa/mezcla, concentración, drivers, calidad, metas/presupuesto/tendencia, catálogo con estado/vigencia/tope de confianza, parámetros inválidos, lectura con causas y sin causas, prompt y DocType/caché/integración). `test_analisis_ask` actualizado a 5 consultas complementarias por la descomposición; `test_sugerencia_analisis` y `test_análisis` de prompt en verde. `bench migrate` aplicó DocType, semilla y shortcut; `bench restart` se ejecuta al desplegar.
+
+## Ayuda de la nueva arquitectura y variantes de explicación (2026-12-20)
+
+- **Nueva intención de ayuda `arquitectura`**: `ayuda.detectar_tipo` reconoce peticiones de explicación con señal explícita (`qué es`, `qué significa`, `cómo funciona`, `cómo se calcula`, `explícame`, `detállame`, `para qué sirve`, `diferencia entre`, `en qué consiste`, `quiero entender`, `me explicas`, etc.) combinadas con términos de la nueva arquitectura (arquitectura/capa semántica, seguimiento/cierre/proyección, meta/objetivo/brecha/cumplimiento, presupuesto/desviación/esperado a la fecha, alertas/digest, calidad/confianza/linaje/restatement/frescura/corte, pronóstico/tendencia/promedio móvil/estacionalidad/regresión/run-rate, métrica gobernada/motor semántico/glosario/vocabulario, evaluación continua/set dorado/gate/caché/agregados, drill-down/escenarios/simulación, alias/normalización). No confunde consultas de datos que solo mencionan una meta o un presupuesto.
+- **Conocimiento en código (primera capa del híbrido)**: `AYUDA_DEFECTO` concentra los 11 conceptos (`arquitectura_general`, `arquitectura_seguimiento`, `arquitectura_metas`, `arquitectura_presupuestos`, `arquitectura_alertas`, `arquitectura_calidad`, `arquitectura_pronostico`, `arquitectura_metricas`, `arquitectura_evaluacion`, `arquitectura_escenarios`, `arquitectura_alias`) con chips en `AVISO["arquitectura"]`. `ayuda.responder_arquitectura` responde variantes conocidas y combinaciones (p. ej. “diferencia entre meta y presupuesto”) **sin leer `IA Ayuda` ni la base**: `ayuda.responder` retorna antes de `_texto_de_catalogo()`. Las filas `IA Ayuda` que sembraron los parches anteriores quedan en Settings como registro histórico, pero ninguna respuesta de ayuda las consulta: todo sale de `AYUDA_DEFECTO` en código.
+- **Respaldo con modelo para explicaciones abiertas**: si una pregunta pide explicar el sistema/asistente (`explícame`, `cómo se conecta`, `qué papel juega`, `para qué sirve`, `cómo funciona`, `qué es`, etc.) sin coincidir con un concepto registrado y sin señales de consulta de datos (período, dimensión, conteo o fecha), `ayuda.detectar_tipo` la marca como `arquitectura` y `ayuda.responder_arquitectura` devuelve `None`. Entonces `api._responder_ayuda` llama a `llm_factory.explain_arquitectura`, que envía el conocimiento de arquitectura como `CONTEXTO DE LA NUEVA ARQUITECTURA` (sin datos de negocio ni SQL), con reglas de no inventar y no calcular. La respuesta viaja con `ayuda_origen="llm"`, `modo_respuesta="Breve"` y se registra como `operacion="explain"`. Si el modelo falla o no hay proveedor, se devuelve `ayuda.respuesta_general_arquitectura()` en código (`ayuda_origen="codigo_respaldo"`) y se registra el fallo, sin romper la respuesta.
+- **Integración con `ask`**: `arquitectura` está en `AYUDA_INTENCIONES` y `_reglas_de_intencion`; la rama de seguimiento explicativo no intercepta estas preguntas (`intencion not in ("definicion", "arquitectura")`). Se acotó `_RE_CAPACIDADES` para que “cómo funciona el presupuesto” no se confunda con “cómo funciona el asistente”. La respuesta de ayuda de arquitectura agrega `ayuda_origen` (`codigo`, `llm` o `codigo_respaldo`).
+- **Pruebas**: `tests/test_ayuda_arquitectura.py` (10: variantes generales, variantes por componente y clave, combinación meta+presupuesto, no confusión con datos/metodología/definición, arquitectura conocida sin leer `IA Ayuda` ni llamar al modelo, explicación abierta con modelo sin SQL ni `IA Ayuda`, respaldo en código si falla el modelo, prompt con contexto controlado, `ask` sin modelo/BD y entradas/sugerencias). `test_conversacion_fases` y `test_intencion` siguen en verde; `bench migrate` ya había aplicado el parche y el híbrido se desplegó con `bench restart`.
+
+## Todas las ayudas salen de código, sin leer `IA Ayuda` (2026-12-20)
+
+- `ayuda.responder` dejó de llamar a `_texto_de_catalogo()` en todos los tipos: saludos, agradecimiento, despedida, capacidades, ayuda de la aplicación, alcance, metodología, definiciones y arquitectura se arman desde `AYUDA_DEFECTO` en código con `_entrada_codigo()` y `sugerencias_defecto()`.
+- `sugerencias_de(clave)` devuelve chips de código para cualquier clave; **las respuestas de ayuda/explicativas no muestran chips** (`SUGERENCIAS_AYUDA=[]`) y `ayuda_inicio` conserva un único ejemplo «¿Qué puedes hacer?» (`SUGERENCIAS_INICIO`). Cada respuesta de ayuda incluye `origen: "codigo"`; las definiciones conservan el respaldo de glosario solo si no existiera la entrada de código y la metodología de efectividad sigue agregando el objetivo configurado del Settings (no lee `IA Ayuda`).
+- La tabla `IA Ayuda` y los parches `sembrar_ayuda_ia`/`sembrar_sugerencias_ayuda_ia`/`sembrar_ayuda_arquitectura_ia` permanecen por compatibilidad e histórico, pero ya no participan en las respuestas. `_texto_de_catalogo()` queda como utilidad legada sin llamadas en el flujo de ayuda.
+- Pruebas: `tests/test_conversacion_fases.py` (`test_todas_las_ayudas_salen_de_codigo_sin_leer_ia_ayuda`, variantes de capacidades, ayuda/`ask` y `ayuda_inicio`) y `tests/test_ayuda_arquitectura.py` (12 pruebas) en verde; se limpió caché y se reinició `bench`.
+
+## Capacidades dinámicas sin `IA Ayuda` (2026-12-20)
+
+- **“¿Qué puedes hacer?” y variantes** ya no leen la fila `capacidades` de `IA Ayuda`: `ayuda.responder` responde antes de `_texto_de_catalogo()` con `responder_capacidades`, que arma el texto en código desde `CAPACIDADES_SECCIONES` (medir/resumir, desglosar/comparar, analizar cierre/confianza y consultar/explicar) y agrega el alcance real del usuario. Los chips salen de `CAPACIDADES_SUGERENCIAS` (`sugerencias_capacidades()`), también en código.
+- **Variantes reconocidas** ampliadas en `_RE_CAPACIDADES`: `en qué me puedes ayudar`, `con qué puedes ayudarme`, `cómo me puedes ayudar`, `qué herramientas/servicios tienes`, `cuáles son tus funciones`, `qué puedo preguntar`, `para qué sirves`, `muéstrame lo que puedes hacer`, etc.; siguen cubriendo `qué puedes hacer`, `qué sabes hacer`, `qué puedes consultar/responder`, `ayuda/help` y `cómo funciona` solo/aplicación/asistente.
+- **Bienvenida**: `api.ayuda_inicio()` usa `ayuda.capacidades_contenido()` y `ayuda.sugerencias_capacidades()` sin leer `IA Ayuda`. `sugerencias_de(clave)` devuelve chips de código; **desde 2026-12-20 las respuestas de ayuda/explicativas no muestran chips** (`SUGERENCIAS_AYUDA=[]`, `AVISO` y `sugerencias_defecto` vacíos), mientras la bienvenida (`ayuda_inicio`) conserva un único ejemplo «¿Qué puedes hacer?» (`SUGERENCIAS_INICIO`).
+- **Pruebas**: `tests/test_ayuda_arquitectura.py` (12: suma variantes de capacidades y `ask` sin modelo/BD/`IA Ayuda`) y `tests/test_conversacion_fases.py` actualizado (`test_capacidades_son_dinamicas_y_no_lean_ia_ayuda`); también se verificaron respuestas formales, `ask` de ayuda y `ayuda_inicio`. Se limpió caché y se reinició `bench`.
+
+## Análisis de cierre tipo «Seguimiento» (2026-12-20)
+
+- **Módulo puro `seguimiento.py`**: `evaluar_corte(rango, hoy, fecha_corte)` calcula días del período, transcurridos, con datos, restantes, rezago y confianza (`Alta`/`Media`/`Baja`/`Sin datos`). `construir(...)` recibe el valor real, la meta/presupuesto que aplican (`IA Meta`/`IA Presupuesto`), la serie histórica y el corte real; devuelve `en_curso`, `corte`, `meta`, `presupuesto`, `proyeccion` (valor, rango, confiable, cumplimiento, alcanza), `ritmo` (faltante, requiere por día, ritmo actual), `tendencia`, `cierre` (restatement/sostenibilidad) y `riesgo`/`alertas`.
+- **Corte real**: la proyección usa los **días con datos** (`dias_con_datos`), no solo los días calendario. Con menos de 3 días con datos o base cero no hay proyección; con rezago del corte mayor a 7 días la proyección se calcula pero queda `confiable=False` y la lectura dice “Proyección no confiable” sin presentar el valor como cierre. `presupuestos.evaluar_presupuesto`/`pronosticar_presupuesto` aceptan `dias_con_datos` para que el esperado a la fecha y el forecast usen la misma fracción de datos (`avance_datos_pct`, conservando `avance_tiempo_pct`).
+- **Integración con el análisis**: `api._agregar_seguimiento_analisis` se llama al final de `_calcular_medida`, `_calcular_efectividad` y `_analisis_compuesto_en_codigo`; resuelve la métrica (`IA Metrica`), la meta activa por período/alcance (`IA Meta`; para efectividad reemplaza al objetivo de Settings cuando existe una meta), el presupuesto activo (`IA Presupuesto`, mismo período/alcance/aseguradora), el corte real (`_frescura_metodologia`), el último corte de cierre (`IA Corte Metrica` para restatements), alertas abiertas de la métrica y la concentración como riesgo. Los períodos cerrados no proyectan: leen resultado final contra meta/presupuesto, cumplimiento, restatement y sostenibilidad (sostenido/puntual); sin meta, presupuesto, historia ni restatement no se agrega el bloque.
+- **Lectura y orden**: `_lectura_en_codigo` inserta `**Seguimiento**` entre `**Lo que veo**` y `**Ojo con esto**`; `_seguimiento_code_bullets` arma los puntos. Si hay Seguimiento, `Lo que veo` ya no repite la proyección/tendencia; `En palabras simples` traduce si el objetivo se ve alcanzable o no. `TITULOS_DE_ANALISIS`, `_indice_del_analisis`, `RE_TITULO_ANALISIS` de `asistente_ia.js` y el prompt `SYSTEM_EXPLAIN_ANALITICO` (`**Seguimiento**` después de Lo que veo, con corte, confianza, meta/presupuesto, proyección, ritmo y cierre) se actualizaron; el prompt prohíbe presentar como segura una proyección no confiable.
+- **Pruebas**: `tests/test_seguimiento_analisis.py` (10: corte/proyección con días con datos, rango/ritmo/alcanza meta, base cero y período cerrado, presupuesto con días con datos, restatement/sostenibilidad, orden y contenido de la lectura, proyección no confiable y bloque de integración con meta+presupuesto). También se mantienen verdes `test_lectura_codigo`, `test_analisis_medidas`, `test_analisis_avanzado`, `test_presupuestos`, `test_periodo_parcial`, `test_acciones_contextuales` y `test_analisis` (prompt). Subir `tabPage.modified` de `asistente-ia`, limpiar caché y `bench restart` tras desplegar.
+
+## Cortes por dimensión y métricas de cohorte — Fase 1 (2026-12-21)
+
+- **DocTypes nuevos**: `IA Corte Dimension` (hijo lógico de `IA Corte Metrica`; guarda `corte`, métrica, aseguradora, período, dimensión, `valor_dimension`, `valor_legible`, `es_otros`, `orden`, valor, variación, participación, restatement, fecha_corte y origen) e `IA Corte Dimension Config` (configuración por dimensión: activo, frecuencia Cierre/Seguimiento/Ambos, incluir_todos, top_n, min_piezas, incluir_resto, métricas). Ambos solo System Manager. `patches/agregar_indices_corte_dimension` crea índices `idx_ia_corte_dim_hist`, `idx_ia_corte_dim_valor` e `idx_ia_corte_dim_corte`.
+- **Configuración inicial** (`patches/sembrar_cortes_dimension_ia`): plaza, region, estado, marca, tipo_carga, estatus y pais completos en `Ambos`; taller, submarca, modelo y parte con Top 50 + Otros en `Cierre`. Las métricas por defecto de las dimensiones son las 12 base; el administrador puede agregar claves de cohorte (vacío = todas las 18).
+- **Métricas de cohorte** (`calidad_datos.METRICAS_COHORTE`, definidas también en `medidas.py` y sembradas en `IA Metrica` por `patches/sembrar_metricas_cohorte_ia`): `cohorte_ingresadas`, `cohorte_recolectadas_en_periodo`, `cohorte_recolectadas_acumuladas`, `cohorte_pendientes`, `cohorte_no_recolectadas` y `cohorte_no_recolectadas_posteriores`. Se registran como `Seguimiento` en una ventana móvil de 6 meses (mes actual + 5 anteriores) con `fecha_corte` explícita; el valor acumulado usa la fecha de corte como tope de `fecha_hora_recoleccion`.
+- **`calidad_datos.py`**:
+  - `registrar_corte_dimension(...)` replica Cierre/Seguimiento: Cierre actualiza si no cambia dentro del mismo padre y marca restatement si cambia o si hay snapshot nuevo; Seguimiento siempre inserta fila con variación contra el seguimiento previo.
+  - `_valores_dimension_corte(...)` calcula por dimensión todas las métricas con dos SQL agregados (base ingreso y base recolección) sobre `tabPieza`, universo BI, alcance de aseguradora, `FORCE INDEX` analítico y corte `ahora`; no trae piezas. `_filas_dimension_para_metrica` aplica mínimo de piezas, Top N, `Otros` (con reparto de participación) y cálculo especial de efectividad; `reconciliar_dimension(...)` comprueba que las filas vigentes de un padre sumen su valor (excluye no aditivas `efectividad` y `siniestros`). En la corrida automática se valida contra el valor del padre antes de guardar y se omite la métrica si no reconcilia.
+  - `historial_corte(...)` devuelve la serie cronológica del total o de una dimensión; `historial_cohorte(...)` agrupa las métricas de cohorte en `Seguimiento`; `ultimo_corte_dimension(...)` consulta el último snapshot de una combinación.
+  - `registrar_cortes_quincenales(...)`: conserva las 12 métricas base (Cierre mes anterior + Seguimiento mes actual), agrega 6 métricas × 6 períodos de cohorte como Seguimiento, evita duplicados del mismo día y luego registra los cortes por dimensión según configuración. Resumen agrega `metricas_cohorte`, `cohortes`, `cohortes_omitidos`, `dimensiones`, `seguimientos_dimension`, `reconciliaciones_ok/fallidas/omitidas`; errores se registran sin abortar el resto.
+  - Se corrigió la definición SQL de `no_recolectadas` por dimensión para igualar la métrica oficial (estatus 200-206 y fecha de recolección ≥ carga, sin tope de período; la fecha posterior al período es la que reporta el corte oficial).
+- **Límite de esta fase**: la primera corrida real de cortes aún no se ha ejecutado (la semilla quedó lista y hay que forzar el barrido o esperar el día 1/16); no se modificaron todavía las preguntas del chat, ni las causas de rezago, ni las operaciones de suma/razón de la Fase 2. El bucket `Otros` no se crea para `siniestros` (métrica no aditiva con COUNT DISTINCT) y la reconciliación no aplica a efectividad/siniestros.
+- **Pruebas**: `tests/test_calidad_datos.py` ampliado a 21 (dimensiones Cierre/Seguimiento/restatement/historial/reconciliación, Top N + Otros + métricas de cohorte, costos por corte por dimensión con reconciliación, cohortes por dimensión en ventana móvil, configuración y semillas, más las pruebas previas de cortes). `bench migrate` creó DocTypes, sembró 6 métricas de cohorte y 11 configuraciones, y agregó índices; verificación real contra la BD (GNP noviembre 2026, dimensión `tipo_carga`) confirmó que la suma por dimensión coincide con el valor oficial para ingresadas, recolectadas, no recolectadas, pendientes, precio total, rezagadas y cohorte no recolectadas.
+
+## Rezago, maduración de cohortes y operaciones — Fase 2 (2026-12-21)
+
+- **Módulo puro `rezago.py`**: `puente_cohorte(...)` calcula `faltante_inicial = ingresadas - recolectadas`, `faltante_restante = max(0, faltante_inicial - recuperadas_posteriores)`, `rezago_neto = pendientes + no_recolectadas`, `efectividad_observada`, `efectividad_madura`, `puntos_recuperados` y `pct_faltante_recuperado` con redondeo a 1 decimal. `calcular_operacion(...)` soporta `suma`, `resta`, `razon`, `porcentaje`, `participacion` y `delta` (con `anterior`, `actual`, `variacion_pct`); devuelve `ok=False` y `motivo` (`sin_datos`, `denominador_cero`, `requiere_dos_operandos`, `operacion_desconocida`) sin inventar. `relacion_medidas(...)` y `transiciones_cortes(...)` completan relación entre medidas y deltas entre snapshots.
+- **Acceso a datos `rezago_datos.py`**: `medir_periodo(...)` mide las 18 métricas sobre `tabPieza` (universo BI, alcance por aseguradora; soporta varias aseguradoras del tenant y `TODAS` del admin) reutilizando las consultas raw de `calidad_datos`; `clave_periodo(...)` solo acepta meses calendario completos; `historial_cohorte_snapshots(...)` lee `IA Corte Metrica` (`Seguimiento`, métricas `cohorte_*`) y suma aseguradoras visibles; `ultimos_valores_snapshots(...)` usa el último corte donde estén todas las métricas pedidas; `historial_dimension_snapshots(...)` lee `IA Corte Dimension` (no suma porcentajes de varias aseguradoras) y `medir_dimension_actual(...)` reconstruye el valor actual por dimensión.
+- **Medidas y prompts**: `medidas.MEDIDAS` suma `recuperadas_posteriores`, `faltante_inicial`, `faltante_restante`, `efectividad_madura` y `rezago_neto` (con sus alias y definiciones); `metricas.py` registra `efectividad_madura` como Porcentaje y direcciones. `llm_factory` (`SYSTEM_SPEC` y `SYSTEM_EXPLAIN`) explica la diferencia entre rezago de arrastre y recuperación posterior de una cohorte, que no se suman a los totales oficiales y que una suma de recolectadas + rezagadas no es efectividad.
+- **Resolución en `api.py` (sin LLM)**:
+  - Se añadió `_detectar_consulta_rezago` con las familias `cohorte`, `operacion`, `evolucion` y `ambigua`; el bloque de ayuda se omite cuando la pregunta es una consulta de rezago (así "diferencia entre recolectadas y rezagadas en septiembre" no cae en definición), pero las definiciones sin período/datos siguen yendo a `AYUDA_DEFECTO`.
+  - El hook corre en `ask()` antes de la construcción del spec/LLM; responde en código con `modo_respuesta="Código"`, guarda mensaje con tabla y metodología, y devuelve `rezago` (evidencia numérica), `columnas`, `filas`, `fecha_corte` y tiempos. No llama a `generate_spec` ni `explain`.
+  - **Cohorte / puente**: `_datos_puente_cohorte` usa el último snapshot de `IA Corte Metrica` si contiene las 6 métricas de cohorte; si no, reconstruye con `medir_periodo` a la fecha de corte actual (`Reconstruido con datos actuales al corte ...`). Tabla `Concepto | Piezas | % sobre ingresadas` con Ingresadas, Recolectadas en período, Recuperadas posteriores, Faltante inicial, Faltante restante, Pendientes, No recolectadas y Rezago neto; texto con `**Ojo con esto**` (la efectividad oficial no cambia; fuente snapshot o reconstrucción) y `**En palabras simples**`; interpreta efectividad madura, faltante recuperado y piezas recuperadas después.
+  - **Operaciones**: pares `recolectadas`/`rezagadas_recolectadas` por defecto, `no_recolectadas`/`rezagadas_no_recolectadas` cuando la pregunta usa "no recolectadas" sin positivas; tabla `Concepto | Valor` con ingresadas, recolectadas, no recolectadas, rezagadas recolectadas y no recolectadas, más la operación (suma, resta, porcentaje/participación, razón o relación) con avisos de cohortes distintas; soporta también desglose por dimensión explícita ("por taller/plaza...") usando `medir_periodo(dimension=...)`.
+  - **Ambigua**: preguntas como "¿cuántas rezagadas de septiembre de 2026?" muestran dos lecturas etiquetadas: arrastre (rezagadas recolectadas/no recolectadas en el período) y cohorte (recuperadas posteriores, faltante inicial/restante).
+  - **Evolución por dimensión**: lee `IA Corte Dimension` para la métrica detectada (`rezagadas_recolectadas`, `pendientes`, `recolectadas`, `ingresadas`, `efectividad`, cohortes, etc.) y dimensión (`plaza`, `taller`, `marca`, ...), pivota los dos últimos cortes disponibles en columnas `Corte fecha1`, `Corte fecha2`, `Variación`, `Variación %`; con un solo corte muestra una columna; sin snapshots reconstruye el valor actual por dimensión y avisa que no hay variación histórica. Para `efectividad` formatea `%` y variación en `pp`.
+- **Pruebas**: nuevo `tests/test_rezago.py` (14: puente, operaciones y validaciones, relación/transiciones, medidas y prompts, clave de período, detector, chat de cohorte con reconstrucción y con snapshot, suma/porcentaje/resta/relación y par no recolectadas, ambigua, evolución con dos cortes y fallback actual). Verificación real de `rezago_datos.medir_periodo` para GNP noviembre 2026: ingresadas 38,821; recolectadas 8,274; no recolectadas 1,225; pendientes 29,205; rezagadas recolectadas 28,253; rezagadas no recolectadas 4,589; cohorte acumuladas 8,391 y posteriores no recolectadas 19. Regresiones OK: `test_conversacion_fases` (16), `test_ayuda_arquitectura` (13), `test_analisis_medidas` (19), `test_metodologia` (6), `test_llm` (115). `bench migrate` no requirió cambios de esquema; `clear-cache` y `bench restart` se ejecutan al desplegar.
+- **Pendiente**: la primera corrida real de cortes sigue sin ejecutarse; mientras no existan snapshots, las respuestas usan la reconstrucción etiquetada. Las operaciones por dimensión para relaciones usan consulta actual, no snapshots; la ambigüedad de "rezagadas" se acota a frases con `rezagadas de <mes/período>`.
+
+## Causas gobernadas de rezago y despliegue — Fases 3 y 4 (2026-12-21)
+
+- **`causas_rezago.py` (evidencia)**: `evidencias(spec, user, alcance, reglas, usa_cache)` lee el rango del spec, prefiere `IA Corte Metrica`/`IA Corte Dimension` y si no existe reconstruye con `rezago_datos.medir_periodo` (etiquetado como reconstruido). Produce:
+  - `cohorte`: puente completo (`faltante_inicial`, `recuperadas_posteriores`, `efectividad_observada`, `efectividad_madura`, `pct_faltante_recuperado`, fuente y corte) y `periodo_cerrado` / `madurez_dias` calculados contra la fecha de corte;
+  - `arrastre`: recolectadas, rezagadas recolectadas/no recolectadas, participación del arrastre sobre las recolecciones del período y fuente;
+  - `no_recolectado`: participación de `rezagadas_no_recolectadas` sobre las rezagadas gestionadas;
+  - `dimension`: recuperación posterior por dimensión (por defecto la primera dimensión configurada con métricas de cohorte o `plaza`), principal, total y participación; usa `IA Corte Dimension` si hay snapshots y si no reconstruye por dimensión;
+  - `restatement_dimension`: restatements de `Cierre` en `IA Corte Dimension` agrupados por dimensión/valor, principal, cambio absoluto/neto, participación y conteo. Respeta el alcance de aseguradora en todas las lecturas y cachea 300 s.
+- **Reglas new en `causas.py`** (evalúan `analisis["rezago"]`, con parámetros del catálogo y sin inventar si falta evidencia):
+  - `rezago_cohorte_explica_faltante` (`min_madurez_dias=30`, `min_faltante=20`, `umbral_pct=20`; confianza `Confirmada` para la descomposición aritmética).
+  - `cohorte_inmadura` (`min_madurez_dias=30`, `min_faltante=20`; `Evidencia parcial`, advierte que la efectividad aún no es comparable).
+  - `rezago_arrastre_alto` (`min_piezas=20`, `umbral_pct=40`; `Evidencia parcial`).
+  - `rezago_no_recolectado_alto` (`min_piezas=20`, `umbral_pct=30`; `Evidencia parcial`).
+  - `rezago_cohorte_concentrado_en_dimension` (`min_piezas=10`, `umbral_pct=60`; `Evidencia parcial`).
+  - `restatement_concentrado_en_dimension` (`min_cambio=1`, `umbral_pct=60`; `Evidencia parcial`).
+  - Las reglas toleran evidencia parcial y calculan porcentajes faltantes a partir de sus conteos.
+- **Catálogo y semilla**: las 6 causas quedaron en `CAUSAS_DEFECTO`, en las opciones de `IA Causa.regla` y el parche `sembrar_causas_rezago_ia` las insertó idempotentemente en `IA Causa` (`bench migrate` ejecutado). `api._evaluar_causas_del_analisis` adjunta `analisis["rezago"]` solo si el catálogo incluye reglas de rezago, antes de `causas.evaluar`; `_lectura_en_codigo` muestra las causas y su confianza en `**Ojo con esto**` y sus acciones en `**Qué te sugiero**`. En modo Breve no se ejecuta el análisis ni estas causas.
+- **Pruebas Fase 3-4**: `tests/test_causas_rezago.py` (8: reglas de cohorte madura/inmadura, arrastre/no recolectado con umbrales, concentración y restatement por dimensión, evidencia reconstruida mockeada, prioridad de snapshots de corte, integración en `_evaluar_causas_del_analisis`, lectura con causas y catálogo/semilla). Regresiones OK: `test_causas` (17), `test_rezago` (14), `test_llm` (115), `test_calidad_datos` (21). `bench migrate` ejecutó la semilla de causas; `clear-cache` y `bench restart` se ejecutan al cerrar.
+- **Pendiente operativo**: no se disparó la corrida real completa de cortes para no escribir snapshots parciales mientras corre; el botón/endpoint `ejecutar_cortes_quincenales(forzar=1, incluir_seguimiento=1, encolar=0)` queda listo. Hasta entonces las causas y respuestas de cohorte usan la evidencia reconstruida, y `cohorte_inmadura` / `restatement_concentrado_en_dimension` se comportan según esa fuente.
+
+## Arquitectura empresarial pendiente por implementar (referencia industria, 2026-12-19)
+
+Esta lista es un **backlog de referencia frente a arquitecturas BI/IA de
+industria** (Power BI Copilot, Tableau Pulse, Looker/Vertex, Databricks Genie,
+Snowflake Cortex, ThoughtSpot, dbt Semantic Layer, etc.). **Nada de esto se ha
+implementado**; se conserva como arquitectura empresarial pendiente para
+priorizar. El asistente ya cubre catálogo de métricas/metas, motor analítico,
+presupuestos/alertas, calidad/linaje/confianza, evaluación continua, caché,
+agregados materializados, escenarios básicos y drill-down multinivel.
+
+### P0 — mayor impacto para operar como BI empresarial
+
+1. **Modelo semántico administrable y multi-entidad**
+   - Dimensiones, jerarquías, relaciones, time intelligence, monedas y unidades
+     desde DocType/administración, no solo en `DIMENSION_A_CAMPO`/código.
+   - Cobertura analítica completa de `Recoleccion`, `Taller` y otras entidades.
+2. **Capa analítica/warehouse escalable**
+   - Esquema estrella/copo de nieve, tabla de hechos y dimensiones, transformaciones
+     versionadas y réplica/warehouse separado del transaccional.
+   - Tablas agregadas precalculadas por día/mes (la parte de `IA Agregado` actual es
+     caché materializada por consulta, no una malla histórica de agregados).
+3. **Dashboards, scorecards y distribución**
+   - Tableros con filtros globales, refresco programado y suscripciones.
+   - Exportación PDF/Excel, enlaces con permisos, envíos programados y embebido.
+4. **Seguridad y gobierno empresarial**
+   - Row/column-level security, enmascaramiento de datos sensibles/PII, SSO/OIDC,
+     data contracts, retención/exportación de auditoría y controles compliance.
+5. **Evaluación y CI/CD de IA**
+   - Set dorado más amplio y por dominio, evaluación de groundedness/tono/seguridad,
+     A/B de modelos/prompts, trazas OpenTelemetry, SLO y bloqueo automático en
+     pipelines.
+
+### P1 — diferenciadores
+
+6. **Escenarios avanzados**: simulación multivariable, Monte Carlo, sensibilidad,
+   optimización/goal seek y encadenamiento con metas/presupuestos.
+7. **RAG documental**: ingesta y búsqueda semántica sobre contratos, pólizas,
+   manuales, correos y documentos, con citas de fuente.
+8. **Acciones del agente con aprobación humana**: crear tareas, asignar seguimiento,
+   enviar correos, actualizar estatus e integrar ERP/CRM (write-back controlado).
+9. **Observabilidad y FinOps**: trazas distribuidas, SLO, presupuesto/cuota por
+   tenant y usuario, alertas de consumo, ruteo automático por costo y chargeback.
+10. **Conectores conversacionales y API pública**: Slack/Teams/correo, webhooks,
+    SDK, API versionada y widget embebible.
+
+### P2 — evolución
+
+11. **Analítica avanzada/ML**: forecasting ML, causalidad con cuidado metodológico,
+    cohortes/customer 360 y detección de anomalías continua.
+12. **Producto y colaboración**: comentarios/anotaciones, compartir conversaciones,
+    favoritos, notificaciones in-app, multi-idioma, voz y accesibilidad.
+13. **Catálogo de datos técnico**: owners, certificación, impacto y linaje técnico
+    desde el origen hasta la métrica.
+
+### Estado
+
+- **No implementado**: se deja explícitamente como arquitectura empresarial
+  pendiente por implementar.
+- La documentación de lo ya implementado (puntos 1–5, extensión de cortes, punto 6
+  parcial con drill-down y escenarios) permanece arriba en este archivo.

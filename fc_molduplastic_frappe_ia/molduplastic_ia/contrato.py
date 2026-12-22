@@ -25,44 +25,11 @@ evidencia base; se resuelven con la lectura elegida.
 import unicodedata
 
 from fc_molduplastic_frappe_ia.molduplastic_ia import medidas as _medidas
+from fc_molduplastic_frappe_ia.molduplastic_ia import reglas as _reglas
 
-CONCEPTO_A_CAMPO = {
-	"taller": "taller_asignado",
-	"plaza": "id_plaza",
-	"region": "region_pais",
-	"estado": "estadolocalidad",
-	"marca": "marca",
-	"submarca": "tipo",
-	"modelo": "modelo",
-	"parte": "parte_pieza",
-	"tipo_carga": "tipo_carga",
-	"estatus": "id_estatus",
-	"pais": "pais_origen",
-	"siniestro": "siniestro",
-	"mes": "mes",
-	"semana": "semana",
-	"anio": "modelo",
-}
-
-# Los campos de cada doctype son distintos: Recoleccion tiene `region`, `plaza`,
-# `estado` (virtuales), `id_taller` e `id_estatus`, no los de Pieza. Un contrato
-# que traduzca `region` a `region_pais` en una consulta de Recoleccion la vuelve
-# inválida (y antes pasaba: 2026-12-17).
-CONCEPTO_A_CAMPO_POR_DOCTYPE = {
-	"Pieza": CONCEPTO_A_CAMPO,
-	"Recoleccion": {
-		"taller": "id_taller",
-		"plaza": "plaza",
-		"region": "region",
-		"estado": "estado",
-		"estatus": "id_estatus",
-	},
-	"Taller": {
-		"taller": "nombre",
-		"estado": "estado",
-		"region": "region_molduplastic",
-	},
-}
+# Única fuente de verdad de conceptos y campos por DocType (reglas.py).
+CONCEPTO_A_CAMPO = _reglas.CONCEPTO_A_CAMPO
+CONCEPTO_A_CAMPO_POR_DOCTYPE = _reglas.CONCEPTO_A_CAMPO_POR_DOCTYPE
 
 
 def campo_de_concepto(concepto, doctype=None):
@@ -80,6 +47,14 @@ CAMPOS_DE_FECHA = (
 )
 
 MEDIDAS_RESUMEN = ("ingresadas", "recolectadas", "no_recolectadas", "pendientes")
+
+# Medidas que se calculan sobre el mismo campo que una dimensión del catálogo.
+# Si la pregunta pide la medida (p. ej. “siniestros” = COUNT DISTINCT siniestro)
+# no se exige agrupar además por ese campo: hacerlo parte cada grupo en uno y
+# repite el valor de la dimensión principal (bug de 534 filas por estado).
+CAMPO_DE_MEDIDA = {
+	"siniestros": "siniestro",
+}
 
 # Alternativas de alias que satisfacen cada medida en el resultado del SQL.
 ALIAS_MEDIDA = {
@@ -290,6 +265,19 @@ def construir_marco(
 			if medida not in medidas_explicitas:
 				medidas_resumen.append(medida)
 
+	# La dimensión que es el campo de una medida pedida no es una agrupación
+	# real (COUNT DISTINCT siniestro no se agrupa por siniestro).
+	campos_de_medida = {
+		CAMPO_DE_MEDIDA[m] for m in medidas if m in CAMPO_DE_MEDIDA
+	}
+	if campos_de_medida:
+		agrupacion = [
+			d for d in agrupacion if d not in campos_de_medida
+		]
+	dimensiones_marco = [
+		d for d in (des.get("dimensiones") or []) if d not in campos_de_medida
+	]
+
 	return {
 		"doctype": doctype or "Pieza",
 		"presentacion": presentacion,
@@ -300,7 +288,7 @@ def construir_marco(
 		"medidas": medidas,
 		"medidas_explicitas": medidas_explicitas,
 		"medidas_resumen": medidas_resumen,
-		"dimensiones": list(des.get("dimensiones") or []),
+		"dimensiones": dimensiones_marco,
 		"agrupacion": agrupacion,
 		"filtros": filtros,
 		"periodo": periodo,
@@ -370,10 +358,17 @@ def obligaciones(marco):
 				),
 			}
 		)
+	medidas_marco = set(marco.get("medidas") or [])
 	for dimension in marco.get("agrupacion") or []:
 		if doctype != "Pieza" and not campo_de_concepto(dimension, doctype):
 			# Dimensión de Pieza que no existe en este doctype: no se exige
 			# agrupar por un campo inexistente.
+			continue
+		if dimension in {
+			CAMPO_DE_MEDIDA[m] for m in medidas_marco if m in CAMPO_DE_MEDIDA
+		}:
+			# Es el campo de una medida pedida (p. ej. siniestros únicos):
+			# no es una agrupación que deba exigirse.
 			continue
 		salida.append(
 			{
@@ -711,6 +706,12 @@ def validar_spec(spec, lista_obligaciones, interpretacion=None):
 	filtros = spec.get("filters") or {}
 	periodo = spec.get("periodo") if isinstance(spec.get("periodo"), dict) else {}
 	cubiertas, faltantes, violaciones = [], [], []
+	campos_distintos = {
+		str(a.get("field") or "").lower()
+		for a in spec.get("aggregations") or []
+		if isinstance(a, dict)
+		and str(a.get("func") or "").lower() == "count_distinct"
+	}
 	for obligacion in lista:
 		if not isinstance(obligacion, dict):
 			continue
@@ -762,7 +763,11 @@ def validar_spec(spec, lista_obligaciones, interpretacion=None):
 			if campo == "preciovale":
 				ok = "preciovale" in campos or "precios" in aliases or "valor" in aliases
 			else:
-				ok = campo in campos or campo in agrupacion
+				ok = (
+					campo in campos
+					or campo in agrupacion
+					or campo in campos_distintos
+				)
 			if not ok:
 				motivo = f"el spec no incluye la columna {campo}"
 		elif tipo == "proyeccion":

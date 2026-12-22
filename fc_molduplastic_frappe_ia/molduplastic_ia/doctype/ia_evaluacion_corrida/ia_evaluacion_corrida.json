@@ -1,0 +1,304 @@
+{
+ "actions": [],
+ "autoname": "hash",
+ "creation": "2026-12-19 23:00:00.000000",
+ "doctype": "DocType",
+ "engine": "InnoDB",
+ "field_order": [
+  "fecha",
+  "estado",
+  "origen",
+  "column_break_eval1",
+  "usuario",
+  "version_app",
+  "modo_evaluacion",
+  "universo",
+  "column_break_eval2",
+  "comparada_con",
+  "apto",
+  "total",
+  "ok_count",
+  "fallidos",
+  "sec_metricas",
+  "exactitud_numerica_pct",
+  "fidelidad_intencion_pct",
+  "cobertura_respuesta_pct",
+  "analisis_pct",
+  "sugerencias_pct",
+  "column_break_eval3",
+  "latencia_promedio_ms",
+  "latencia_p95_ms",
+  "tokens_entrada",
+  "tokens_salida",
+  "costo_total_usd",
+  "fallbacks",
+  "column_break_eval4",
+  "regresiones",
+  "mejoras",
+  "correcciones_bien",
+  "correcciones_mal",
+  "precision_humana_pct",
+  "duracion_seg",
+  "sec_resumen",
+  "motivo_gate",
+  "resumen",
+  "metricas_json",
+  "comparativa_json",
+  "retroalimentacion_json",
+  "sec_resultados",
+  "resultados"
+ ],
+ "fields": [
+  {
+   "fieldname": "fecha",
+   "fieldtype": "Datetime",
+   "in_list_view": 1,
+   "label": "Fecha",
+   "reqd": 1
+  },
+  {
+   "default": "Completada",
+   "fieldname": "estado",
+   "fieldtype": "Select",
+   "in_list_view": 1,
+   "in_standard_filter": 1,
+   "label": "Estado",
+   "options": "Completada\nFallida"
+  },
+  {
+   "default": "Manual",
+   "fieldname": "origen",
+   "fieldtype": "Select",
+   "in_list_view": 1,
+   "in_standard_filter": 1,
+   "label": "Origen",
+   "options": "Manual\nProgramada\nEndpoint"
+  },
+  {
+   "fieldname": "column_break_eval1",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "usuario",
+   "fieldtype": "Link",
+   "label": "Usuario",
+   "options": "User"
+  },
+  {
+   "fieldname": "version_app",
+   "fieldtype": "Data",
+   "label": "Versión de la app"
+  },
+  {
+   "fieldname": "modo_evaluacion",
+   "fieldtype": "Data",
+   "label": "Modo de respuesta"
+  },
+  {
+   "fieldname": "universo",
+   "fieldtype": "Data",
+   "label": "Universo por defecto"
+  },
+  {
+   "fieldname": "column_break_eval2",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "comparada_con",
+   "fieldtype": "Link",
+   "label": "Comparada con",
+   "options": "IA Evaluacion Corrida"
+  },
+  {
+   "default": "0",
+   "fieldname": "apto",
+   "fieldtype": "Check",
+   "in_list_view": 1,
+   "in_standard_filter": 1,
+   "label": "Apta (gate)"
+  },
+  {
+   "fieldname": "total",
+   "fieldtype": "Int",
+   "in_list_view": 1,
+   "label": "Preguntas"
+  },
+  {
+   "fieldname": "ok_count",
+   "fieldtype": "Int",
+   "label": "Correctas"
+  },
+  {
+   "fieldname": "fallidos",
+   "fieldtype": "Int",
+   "in_list_view": 1,
+   "label": "Fallidas"
+  },
+  {
+   "fieldname": "sec_metricas",
+   "fieldtype": "Section Break",
+   "label": "Métricas de la corrida"
+  },
+  {
+   "fieldname": "exactitud_numerica_pct",
+   "fieldtype": "Float",
+   "in_list_view": 1,
+   "label": "Exactitud numérica %"
+  },
+  {
+   "fieldname": "fidelidad_intencion_pct",
+   "fieldtype": "Float",
+   "label": "Fidelidad de intención %"
+  },
+  {
+   "fieldname": "cobertura_respuesta_pct",
+   "fieldtype": "Float",
+   "label": "Cobertura de respuesta %"
+  },
+  {
+   "fieldname": "analisis_pct",
+   "fieldtype": "Float",
+   "label": "Análisis %"
+  },
+  {
+   "fieldname": "sugerencias_pct",
+   "fieldtype": "Float",
+   "label": "Sugerencias %"
+  },
+  {
+   "fieldname": "column_break_eval3",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "latencia_promedio_ms",
+   "fieldtype": "Int",
+   "label": "Latencia promedio ms"
+  },
+  {
+   "fieldname": "latencia_p95_ms",
+   "fieldtype": "Int",
+   "label": "Latencia p95 ms"
+  },
+  {
+   "fieldname": "tokens_entrada",
+   "fieldtype": "Int",
+   "label": "Tokens entrada"
+  },
+  {
+   "fieldname": "tokens_salida",
+   "fieldtype": "Int",
+   "label": "Tokens salida"
+  },
+  {
+   "fieldname": "costo_total_usd",
+   "fieldtype": "Float",
+   "label": "Costo total USD"
+  },
+  {
+   "fieldname": "fallbacks",
+   "fieldtype": "Int",
+   "label": "Fallbacks"
+  },
+  {
+   "fieldname": "column_break_eval4",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "regresiones",
+   "fieldtype": "Int",
+   "in_list_view": 1,
+   "label": "Regresiones"
+  },
+  {
+   "fieldname": "mejoras",
+   "fieldtype": "Int",
+   "label": "Mejoras"
+  },
+  {
+   "fieldname": "correcciones_bien",
+   "fieldtype": "Int",
+   "label": "Correcciones humanas Bien"
+  },
+  {
+   "fieldname": "correcciones_mal",
+   "fieldtype": "Int",
+   "label": "Correcciones humanas Mal"
+  },
+  {
+   "fieldname": "precision_humana_pct",
+   "fieldtype": "Float",
+   "label": "Precisión humana %"
+  },
+  {
+   "fieldname": "duracion_seg",
+   "fieldtype": "Float",
+   "label": "Duración (s)"
+  },
+  {
+   "fieldname": "sec_resumen",
+   "fieldtype": "Section Break",
+   "label": "Resumen y trazabilidad"
+  },
+  {
+   "fieldname": "motivo_gate",
+   "fieldtype": "Small Text",
+   "label": "Motivo del gate"
+  },
+  {
+   "fieldname": "resumen",
+   "fieldtype": "Long Text",
+   "label": "Resumen"
+  },
+  {
+   "fieldname": "metricas_json",
+   "fieldtype": "Long Text",
+   "label": "Métricas JSON"
+  },
+  {
+   "fieldname": "comparativa_json",
+   "fieldtype": "Long Text",
+   "label": "Comparativa JSON"
+  },
+  {
+   "fieldname": "retroalimentacion_json",
+   "fieldtype": "Long Text",
+   "label": "Retroalimentación JSON"
+  },
+  {
+   "fieldname": "sec_resultados",
+   "fieldtype": "Section Break",
+   "label": "Resultados por pregunta"
+  },
+  {
+   "fieldname": "resultados",
+   "fieldtype": "Table",
+   "label": "Resultados",
+   "options": "IA Evaluacion Resultado"
+  }
+ ],
+ "index_web_pages_for_search": 0,
+ "links": [],
+ "modified": "2026-12-19 23:00:00.000000",
+ "modified_by": "Administrator",
+ "module": "Molduplastic IA",
+ "name": "IA Evaluacion Corrida",
+ "owner": "Administrator",
+ "permissions": [
+  {
+   "create": 1,
+   "delete": 1,
+   "email": 1,
+   "export": 1,
+   "print": 1,
+   "read": 1,
+   "report": 1,
+   "role": "System Manager",
+   "share": 1,
+   "write": 1
+  }
+ ],
+ "sort_field": "fecha",
+ "sort_order": "DESC",
+ "states": [],
+ "track_changes": 1
+}

@@ -137,10 +137,17 @@ def validar_spec(spec):
 	if not isinstance(order_by, list) or len(order_by) > MAX_GROUP_BY:
 		raise SpecInvalida("order_by debe ser una lista de máximo 3.")
 	columnas_salida = set(fields) | set(group_by) | aliases
+	alias_aggs = {str(a["alias"]).lower() for a in aggs_norm}
+	puede_ordenar_efectividad = {
+		"total", "recolectadas", "recolectadas_inconsistentes",
+	} <= alias_aggs
 	for o in order_by:
 		if not isinstance(o, dict) or set(o) - {"field", "dir"}:
 			raise SpecInvalida("Cada order_by necesita field y dir.")
-		if o.get("field") not in columnas_salida:
+		campo_orden = o.get("field")
+		if campo_orden not in columnas_salida and not (
+			campo_orden == "efectividad" and puede_ordenar_efectividad
+		):
 			raise SpecInvalida(f"order_by sobre columna inexistente: {o.get('field')}")
 		if str(o.get("dir", "")).lower() not in ("asc", "desc"):
 			raise SpecInvalida("order_by dir debe ser asc o desc.")

@@ -1,0 +1,257 @@
+{
+ "actions": [],
+ "autoname": "hash",
+ "creation": "2026-12-18 00:00:00.000000",
+ "doctype": "DocType",
+ "engine": "InnoDB",
+ "field_order": [
+  "titulo",
+  "estado",
+  "severidad",
+  "column_break_alerta1",
+  "regla",
+  "regla_etiqueta",
+  "tipo_regla",
+  "fecha_hora",
+  "ultima_vez",
+  "veces",
+  "clave",
+  "column_break_alerta2",
+  "metrica",
+  "metrica_clave",
+  "aseguradora",
+  "periodo_desde",
+  "periodo_hasta",
+  "valor",
+  "valor_meta",
+  "umbral",
+  "diferencia",
+  "column_break_alerta3",
+  "indicador",
+  "conversacion",
+  "pregunta_sugerida",
+  "cerrada_en",
+  "notificada",
+  "notificada_en",
+  "mensaje",
+  "contexto_json"
+ ],
+ "fields": [
+  {
+   "fieldname": "titulo",
+   "fieldtype": "Data",
+   "in_list_view": 1,
+   "label": "Título",
+   "reqd": 1
+  },
+  {
+   "default": "Abierta",
+   "fieldname": "estado",
+   "fieldtype": "Select",
+   "in_list_view": 1,
+   "in_standard_filter": 1,
+   "label": "Estado",
+   "options": "Abierta\nReconocida\nCerrada"
+  },
+  {
+   "default": "Media",
+   "fieldname": "severidad",
+   "fieldtype": "Select",
+   "in_list_view": 1,
+   "in_standard_filter": 1,
+   "label": "Severidad",
+   "options": "Baja\nMedia\nAlta"
+  },
+  {
+   "fieldname": "column_break_alerta1",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "regla",
+   "fieldtype": "Link",
+   "label": "Regla",
+   "options": "IA Regla Alerta",
+   "read_only": 1
+  },
+  {
+   "fieldname": "regla_etiqueta",
+   "fieldtype": "Data",
+   "label": "Regla (etiqueta)",
+   "read_only": 1
+  },
+  {
+   "fieldname": "tipo_regla",
+   "fieldtype": "Data",
+   "label": "Tipo de regla",
+   "read_only": 1
+  },
+  {
+   "fieldname": "fecha_hora",
+   "fieldtype": "Datetime",
+   "in_list_view": 1,
+   "label": "Fecha y hora",
+   "read_only": 1
+  },
+  {
+   "fieldname": "ultima_vez",
+   "fieldtype": "Datetime",
+   "label": "Última vez",
+   "read_only": 1
+  },
+  {
+   "default": "1",
+   "fieldname": "veces",
+   "fieldtype": "Int",
+   "label": "Veces detectada",
+   "read_only": 1
+  },
+  {
+   "fieldname": "clave",
+   "fieldtype": "Data",
+   "label": "Clave de deduplicación",
+   "read_only": 1,
+   "search_index": 1
+  },
+  {
+   "fieldname": "column_break_alerta2",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "metrica",
+   "fieldtype": "Link",
+   "label": "Métrica",
+   "options": "IA Metrica",
+   "read_only": 1
+  },
+  {
+   "fieldname": "metrica_clave",
+   "fieldtype": "Data",
+   "label": "Clave de la métrica",
+   "read_only": 1
+  },
+  {
+   "fieldname": "aseguradora",
+   "fieldtype": "Link",
+   "label": "Aseguradora",
+   "options": "Aseguradora",
+   "read_only": 1
+  },
+  {
+   "fieldname": "periodo_desde",
+   "fieldtype": "Datetime",
+   "label": "Desde",
+   "read_only": 1
+  },
+  {
+   "fieldname": "periodo_hasta",
+   "fieldtype": "Datetime",
+   "label": "Hasta",
+   "read_only": 1
+  },
+  {
+   "fieldname": "valor",
+   "fieldtype": "Float",
+   "label": "Valor detectado",
+   "read_only": 1
+  },
+  {
+   "fieldname": "valor_meta",
+   "fieldtype": "Float",
+   "label": "Valor de referencia / meta",
+   "read_only": 1
+  },
+  {
+   "fieldname": "umbral",
+   "fieldtype": "Float",
+   "label": "Umbral",
+   "read_only": 1
+  },
+  {
+   "fieldname": "diferencia",
+   "fieldtype": "Float",
+   "label": "Diferencia",
+   "read_only": 1
+  },
+  {
+   "fieldname": "column_break_alerta3",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "indicador",
+   "fieldtype": "Link",
+   "label": "Indicador enlazado",
+   "options": "IA Indicador",
+   "read_only": 1
+  },
+  {
+   "fieldname": "conversacion",
+   "fieldtype": "Link",
+   "label": "Conversación que explica el hallazgo",
+   "options": "IA Conversacion",
+   "read_only": 1
+  },
+  {
+   "fieldname": "pregunta_sugerida",
+   "fieldtype": "Data",
+   "label": "Pregunta sugerida",
+   "read_only": 1
+  },
+  {
+   "fieldname": "cerrada_en",
+   "fieldtype": "Datetime",
+   "label": "Cerrada en",
+   "read_only": 1
+  },
+  {
+   "default": "0",
+   "fieldname": "notificada",
+   "fieldtype": "Check",
+   "label": "Notificada",
+   "read_only": 1
+  },
+  {
+   "fieldname": "notificada_en",
+   "fieldtype": "Datetime",
+   "label": "Notificada en",
+   "read_only": 1
+  },
+  {
+   "fieldname": "mensaje",
+   "fieldtype": "Long Text",
+   "label": "Mensaje"
+  },
+  {
+   "fieldname": "contexto_json",
+   "fieldtype": "Code",
+   "label": "Contexto (JSON)",
+   "options": "JSON",
+   "read_only": 1
+  }
+ ],
+ "index_web_pages_for_search": 0,
+ "links": [],
+ "modified": "2026-12-18 00:00:00.000000",
+ "modified_by": "Administrator",
+ "module": "Molduplastic IA",
+ "name": "IA Alerta",
+ "owner": "Administrator",
+ "permissions": [
+  {
+   "create": 1,
+   "delete": 1,
+   "email": 1,
+   "export": 1,
+   "print": 1,
+   "read": 1,
+   "report": 1,
+   "role": "System Manager",
+   "share": 1,
+   "write": 1
+  }
+ ],
+ "sort_field": "fecha_hora",
+ "sort_order": "DESC",
+ "states": [],
+ "title_field": "titulo",
+ "track_changes": 1
+}

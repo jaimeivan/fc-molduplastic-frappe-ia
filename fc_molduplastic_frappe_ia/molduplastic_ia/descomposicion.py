@@ -20,82 +20,18 @@ import unicodedata
 
 from fc_molduplastic_frappe_ia.molduplastic_ia import vocabulario as _vocabulario
 from fc_molduplastic_frappe_ia.molduplastic_ia import medidas as _medidas
+from fc_molduplastic_frappe_ia.molduplastic_ia import reglas as _reglas
 
-# (frases que se pueden escribir, concepto semántico)
-DIMENSIONES_TEXTO = (
-	("tipos de refacciones", "parte"),
-	("tipos de autopartes", "parte"),
-	("tipos de pieza", "parte"),
-	("tipo de refacciones", "parte"),
-	("tipo de refaccion", "parte"),
-	("tipo de autopartes", "parte"),
-	("tipo de autoparte", "parte"),
-	("tipo de piezas", "parte"),
-	("tipo de pieza", "parte"),
-	("misma pieza", "parte"),
-	("centros de reparacion", "taller"),
-	("centro de reparacion", "taller"),
-	("tipos de cdr", "tipo_carga"),
-	("tipo de cdr", "tipo_carga"),
-	("tipos de carga", "tipo_carga"),
-	("tipo de carga", "tipo_carga"),
-	("tipo cdr", "tipo_carga"),
-	("tipo carga", "tipo_carga"),
-	("paises de origen", "pais"),
-	("pais de origen", "pais"),
-	("autopartes", "parte"),
-	("autoparte", "parte"),
-	("refacciones", "parte"),
-	("refaccion", "parte"),
-	("sucursales", "plaza"),
-	("sucursal", "plaza"),
-	("fabricantes", "marca"),
-	("fabricante", "marca"),
-	("armadoras", "marca"),
-	("armadora", "marca"),
-	("submarcas", "submarca"),
-	("submarca", "submarca"),
-	("talleres", "taller"),
-	("taller", "taller"),
-	("cdrs", "taller"),
-	("cdr", "taller"),
-	("plazas", "plaza"),
-	("plaza", "plaza"),
-	("regiones", "region"),
-	("region", "region"),
-	("estados", "estado"),
-	("estado", "estado"),
-	("marcas", "marca"),
-	("marca", "marca"),
-	("modelos", "modelo"),
-	("modelo", "modelo"),
-	("paises", "pais"),
-	("pais", "pais"),
-	("partes", "parte"),
-	("parte", "parte"),
-	("estatus", "estatus"),
-	("status", "estatus"),
-	("siniestros", "siniestro"),
-	("siniestro", "siniestro"),
-	("semanas", "semana"),
-	("semana", "semana"),
-	("meses", "mes"),
-	("mes", "mes"),
-	("anios", "anio"),
-	("anio", "anio"),
-	("anos", "anio"),
-	("ano", "anio"),
-)
-
-_DIMENSIONES_POR_TEXTO = dict(DIMENSIONES_TEXTO)
+# (frases que se pueden escribir, concepto semántico): fuente única en reglas.
+DIMENSIONES_TEXTO = _reglas.DIMENSIONES_TEXTO
+_DIMENSIONES_POR_TEXTO = _reglas.DIMENSIONES_POR_TEXTO
 _DIMENSIONES_ORDENADAS = tuple(
-	texto for texto, _ in sorted(DIMENSIONES_TEXTO, key=lambda par: len(par[0]), reverse=True)
+	texto
+	for texto, _ in sorted(
+		DIMENSIONES_TEXTO, key=lambda par: len(par[0]), reverse=True
+	)
 )
-_RE_DIMENSION = re.compile(
-	r"(?<![a-z0-9])("
-	+ "|".join(re.escape(texto) for texto in _DIMENSIONES_ORDENADAS)
-	+ r")(?![a-z0-9])"
-)
+_RE_DIMENSION = _reglas._RE_DIMENSION
 
 MESES = (
 	"enero", "febrero", "marzo", "abril", "mayo", "junio",
@@ -183,17 +119,74 @@ def _dimensiones_en(texto_plano):
 	return hallados
 
 
+# Palabras que cortan la cláusula de agrupación: después de “por estado,
+# efectividad, … y siniestros” lo que sigue es una enumeración de medidas, no
+# más dimensiones. “siniestro” queda fuera a propósito porque también es una
+# dimensión válida (“por siniestro”); se resuelve por su posición (solo cuenta
+# si no hubo antes otra medida explícita).
+_RE_MEDIDA_NO_DIM = re.compile(
+	r"^(?:efectividad|rendimiento|eficiencia|recolect\w*|recuper\w*|entreg\w*"
+	r"|pendientes?|total|ingresad\w*|ingresos?|volumen|piezas?|"
+	r"agrega|agregar|agregale|anade|anadir|incluye|incluir|sumale|no"
+	r"|todas?|todos?|cada|cualquier|cualesquiera|ambos?|ambas?)$"
+)
+
+
+def _por_de_orden(plano, inicio):
+	"""True si el “por” es de una ordenación (“ordenado por siniestros”)."""
+	prefijo = (plano or "")[max(0, inicio - 40):inicio]
+	return bool(re.search(
+		r"(?:\borden\w*|\btop\s+\d+|"
+		r"\b(?:de\s+)?(?:mayor|menor)\s+a\s+(?:menor|mayor)|"
+		r"\bascendente|\bdescendente)\b[^.,;?]{0,30}$",
+		prefijo,
+	))
+
+
 def _agrupacion(plano, dimensiones):
-	"""Dimensiones después de “por …”, con o sin “por” repetido."""
+	"""Dimensiones después de “por …”, con o sin “por” repetido.
+
+	Solo se recorren las dimensiones que aparecen antes de que la cláusula pase
+	a enumerar medidas. Así “por estado, efectividad, no entregado, recolectado,
+	pendiente, total de piezas y siniestros” agrupa por estado y no confunde
+	“siniestros” (medida) con una segunda dimensión. Tampoco cuenta el “por” de
+	una ordenación explícita (“ordenado por siniestros”). Además reconoce
+	“de todas las plazas”, “todos los talleres”, “cada estado” y equivalentes
+	para cualquier dimensión.
+	"""
 	agrupacion = []
-	trozos = re.split(r"\bpor\b", plano)
-	for clausula in trozos[1:]:
+	menciones = list(re.finditer(r"\bpor\b", plano))
+	for indice, mencion in enumerate(menciones):
+		if _por_de_orden(plano, mencion.start()):
+			continue
+		fin = menciones[indice + 1].start() if indice + 1 < len(menciones) else len(plano)
+		clausula = plano[mencion.end():fin]
 		corte = re.split(
 			r"\b(?:en|con|que|para|entre|durante)\b|\bde\s+(?:la|el)\s+|\bdel\s+",
 			clausula,
 		)[0]
-		for concepto in _dimensiones_en(corte):
-			if concepto not in agrupacion:
+		saltar_hasta = -1
+		for token in re.finditer(r"[a-z0-9]+", corte):
+			if token.start() < saltar_hasta:
+				continue
+			dimension = _RE_DIMENSION.match(corte, token.start())
+			if dimension:
+				concepto = _DIMENSIONES_POR_TEXTO.get(dimension.group(1))
+				if concepto and concepto not in agrupacion:
+					agrupacion.append(concepto)
+				saltar_hasta = dimension.end()
+				continue
+			if _RE_MEDIDA_NO_DIM.match(token.group(0)):
+				break
+	# “de todas las plazas”, “todos los talleres”: solo fijan la dimensión
+	# cuando no hay un “por …” explícito y no es un “resumen de …” global.
+	if not agrupacion and not re.search(r"\bresumen\b", plano or ""):
+		for cuantificador in _reglas.RE_CUANTIFICADOR_DIMENSION.finditer(plano or ""):
+			dimension = _RE_DIMENSION.match(plano, cuantificador.end())
+			if not dimension:
+				continue
+			concepto = _DIMENSIONES_POR_TEXTO.get(dimension.group(1))
+			if concepto and concepto not in agrupacion:
 				agrupacion.append(concepto)
 	if not agrupacion and re.search(r"\bmisma\s+pieza\b", plano):
 		agrupacion.append("parte")
@@ -305,22 +298,8 @@ def _texto_sin_umbral(plano):
 
 
 def _orden(plano):
-	texto = _texto_sin_umbral(plano)
-	if re.search(r"\bde\s+mayor\s+a\s+menor\b", texto):
-		return "desc"
-	if re.search(r"\bde\s+menor\s+a\s+mayor\b", texto):
-		return "asc"
-	if re.search(
-		r"\b(?:menor|menores|menos|peor|peores|bajas?|bajos?|ascendente|asc|bottom)\b",
-		texto,
-	):
-		return "asc"
-	if re.search(
-		r"\b(?:mayor|mayores|mas|mejor|mejores|altas?|altos?|top|descendente|desc)\b",
-		texto,
-	):
-		return "desc"
-	return None
+	"""Dirección de orden en lenguaje natural (fuente única: reglas)."""
+	return _reglas.direccion_orden(plano)
 
 
 def _periodo(plano):
@@ -887,6 +866,11 @@ def descomponer(pregunta, normalizar=True, reglas=None):
 	proyeccion = _medidas.extraer_proyeccion(texto)
 	dimensiones = _dimensiones_en(plano)
 	agrupacion = _agrupacion(plano, dimensiones)
+	if "siniestro" in dimensiones and "siniestro" not in agrupacion:
+		# “siniestros” casi siempre es la medida (siniestros únicos), no una
+		# dimensión de agrupación. Solo se conserva como dimensión cuando la
+		# cláusula de agrupación lo pidió explícitamente.
+		dimensiones = [d for d in dimensiones if d != "siniestro"]
 	medida = _medida(plano)
 	if proyeccion:
 		# Una lista explícita de medidas (o un paraguas detectado) sustituye a

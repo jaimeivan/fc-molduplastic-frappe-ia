@@ -1,0 +1,308 @@
+{
+ "actions": [],
+ "creation": "2026-12-19 23:00:00.000000",
+ "doctype": "DocType",
+ "editable_grid": 1,
+ "engine": "InnoDB",
+ "field_order": [
+  "id_evaluacion",
+  "pregunta",
+  "intencion_esperada",
+  "intencion_obtenida",
+  "intencion_aplica",
+  "intencion_ok",
+  "valor_esperado",
+  "valor_obtenido",
+  "tolerancia",
+  "columna_esperada",
+  "fila_esperada",
+  "numerico_aplica",
+  "numerico_ok",
+  "exige_analisis",
+  "analisis_ok",
+  "exige_sugerencias",
+  "sugerencias_ok",
+  "sugerencias_count",
+  "cifras_ok",
+  "aclaracion",
+  "ok",
+  "error_principal",
+  "errores_json",
+  "modo",
+  "verificacion",
+  "proveedor",
+  "modelo",
+  "es_fallback",
+  "motivo_fallback",
+  "tokens_entrada",
+  "tokens_salida",
+  "costo_estimado_usd",
+  "latencia_total_ms",
+  "latencia_bd_ms",
+  "latencia_analisis_ms",
+  "consultas_complementarias",
+  "hallazgos",
+  "correccion_humana",
+  "consulta_id",
+  "pregunta_interpretada",
+  "respuesta",
+  "spec_json",
+  "tabla_json",
+  "retroalimentacion_json"
+ ],
+ "fields": [
+  {
+   "fieldname": "id_evaluacion",
+   "fieldtype": "Data",
+   "in_list_view": 1,
+   "label": "ID evaluación"
+  },
+  {
+   "fieldname": "pregunta",
+   "fieldtype": "Small Text",
+   "in_list_view": 1,
+   "label": "Pregunta"
+  },
+  {
+   "fieldname": "intencion_esperada",
+   "fieldtype": "Data",
+   "label": "Intención esperada"
+  },
+  {
+   "fieldname": "intencion_obtenida",
+   "fieldtype": "Data",
+   "in_list_view": 1,
+   "label": "Intención obtenida"
+  },
+  {
+   "default": "0",
+   "fieldname": "intencion_aplica",
+   "fieldtype": "Check",
+   "label": "Intención aplica"
+  },
+  {
+   "default": "0",
+   "fieldname": "intencion_ok",
+   "fieldtype": "Check",
+   "in_list_view": 1,
+   "label": "Intención OK"
+  },
+  {
+   "fieldname": "valor_esperado",
+   "fieldtype": "Float",
+   "label": "Valor esperado"
+  },
+  {
+   "fieldname": "valor_obtenido",
+   "fieldtype": "Float",
+   "in_list_view": 1,
+   "label": "Valor obtenido"
+  },
+  {
+   "fieldname": "tolerancia",
+   "fieldtype": "Float",
+   "label": "Tolerancia"
+  },
+  {
+   "fieldname": "columna_esperada",
+   "fieldtype": "Data",
+   "label": "Columna esperada"
+  },
+  {
+   "fieldname": "fila_esperada",
+   "fieldtype": "Data",
+   "label": "Fila esperada"
+  },
+  {
+   "default": "0",
+   "fieldname": "numerico_aplica",
+   "fieldtype": "Check",
+   "label": "Numérico aplica"
+  },
+  {
+   "default": "0",
+   "fieldname": "numerico_ok",
+   "fieldtype": "Check",
+   "in_list_view": 1,
+   "label": "Numérico OK"
+  },
+  {
+   "default": "0",
+   "fieldname": "exige_analisis",
+   "fieldtype": "Check",
+   "label": "Exige análisis"
+  },
+  {
+   "default": "0",
+   "fieldname": "analisis_ok",
+   "fieldtype": "Check",
+   "label": "Análisis OK"
+  },
+  {
+   "default": "0",
+   "fieldname": "exige_sugerencias",
+   "fieldtype": "Check",
+   "label": "Exige sugerencias"
+  },
+  {
+   "default": "0",
+   "fieldname": "sugerencias_ok",
+   "fieldtype": "Check",
+   "label": "Sugerencias OK"
+  },
+  {
+   "fieldname": "sugerencias_count",
+   "fieldtype": "Int",
+   "label": "Sugerencias ofrecidas"
+  },
+  {
+   "default": "0",
+   "fieldname": "cifras_ok",
+   "fieldtype": "Check",
+   "label": "Cifras verificadas"
+  },
+  {
+   "default": "0",
+   "fieldname": "aclaracion",
+   "fieldtype": "Check",
+   "label": "Pedido de aclaración"
+  },
+  {
+   "default": "0",
+   "fieldname": "ok",
+   "fieldtype": "Check",
+   "in_list_view": 1,
+   "label": "OK"
+  },
+  {
+   "fieldname": "error_principal",
+   "fieldtype": "Data",
+   "in_list_view": 1,
+   "label": "Error principal"
+  },
+  {
+   "fieldname": "errores_json",
+   "fieldtype": "Small Text",
+   "label": "Errores"
+  },
+  {
+   "fieldname": "modo",
+   "fieldtype": "Data",
+   "label": "Modo"
+  },
+  {
+   "fieldname": "verificacion",
+   "fieldtype": "Data",
+   "label": "Verificación"
+  },
+  {
+   "fieldname": "proveedor",
+   "fieldtype": "Data",
+   "label": "Proveedor"
+  },
+  {
+   "fieldname": "modelo",
+   "fieldtype": "Data",
+   "label": "Modelo"
+  },
+  {
+   "default": "0",
+   "fieldname": "es_fallback",
+   "fieldtype": "Check",
+   "label": "Fallback"
+  },
+  {
+   "fieldname": "motivo_fallback",
+   "fieldtype": "Small Text",
+   "label": "Motivo del fallback"
+  },
+  {
+   "fieldname": "tokens_entrada",
+   "fieldtype": "Int",
+   "label": "Tokens entrada"
+  },
+  {
+   "fieldname": "tokens_salida",
+   "fieldtype": "Int",
+   "label": "Tokens salida"
+  },
+  {
+   "fieldname": "costo_estimado_usd",
+   "fieldtype": "Float",
+   "label": "Costo USD"
+  },
+  {
+   "fieldname": "latencia_total_ms",
+   "fieldtype": "Int",
+   "in_list_view": 1,
+   "label": "Latencia total ms"
+  },
+  {
+   "fieldname": "latencia_bd_ms",
+   "fieldtype": "Int",
+   "label": "Latencia BD ms"
+  },
+  {
+   "fieldname": "latencia_analisis_ms",
+   "fieldtype": "Int",
+   "label": "Latencia análisis ms"
+  },
+  {
+   "fieldname": "consultas_complementarias",
+   "fieldtype": "Int",
+   "label": "Consultas complementarias"
+  },
+  {
+   "fieldname": "hallazgos",
+   "fieldtype": "Small Text",
+   "label": "Hallazgos"
+  },
+  {
+   "fieldname": "correccion_humana",
+   "fieldtype": "Small Text",
+   "label": "Corrección humana"
+  },
+  {
+   "fieldname": "consulta_id",
+   "fieldtype": "Data",
+   "label": "Consulta ID"
+  },
+  {
+   "fieldname": "pregunta_interpretada",
+   "fieldtype": "Small Text",
+   "label": "Pregunta interpretada"
+  },
+  {
+   "fieldname": "respuesta",
+   "fieldtype": "Long Text",
+   "label": "Respuesta"
+  },
+  {
+   "fieldname": "spec_json",
+   "fieldtype": "Long Text",
+   "label": "Spec JSON"
+  },
+  {
+   "fieldname": "tabla_json",
+   "fieldtype": "Long Text",
+   "label": "Tabla JSON"
+  },
+  {
+   "fieldname": "retroalimentacion_json",
+   "fieldtype": "Long Text",
+   "label": "Retroalimentación JSON"
+  }
+ ],
+ "index_web_pages_for_search": 0,
+ "istable": 1,
+ "links": [],
+ "modified": "2026-12-19 23:00:00.000000",
+ "modified_by": "Administrator",
+ "module": "Molduplastic IA",
+ "name": "IA Evaluacion Resultado",
+ "owner": "Administrator",
+ "permissions": [],
+ "sort_field": "modified",
+ "sort_order": "DESC",
+ "states": []
+}

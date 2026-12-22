@@ -1,0 +1,142 @@
+{
+ "actions": [],
+ "creation": "2026-12-21 00:00:00.000000",
+ "doctype": "DocType",
+ "editable_grid": 1,
+ "engine": "InnoDB",
+ "field_order": [
+  "paso",
+  "agente",
+  "herramienta",
+  "estado",
+  "column_break_paso1",
+  "proveedor",
+  "modelo",
+  "es_fallback",
+  "motivo_fallback",
+  "metricas_section",
+  "duracion_ms",
+  "tokens_entrada",
+  "tokens_salida",
+  "column_break_paso2",
+  "costo_estimado_usd",
+  "canal",
+  "argumentos_section",
+  "argumentos",
+  "error"
+ ],
+ "fields": [
+  {
+   "fieldname": "paso",
+   "fieldtype": "Int",
+   "in_list_view": 1,
+   "label": "Paso"
+  },
+  {
+   "fieldname": "agente",
+   "fieldtype": "Data",
+   "in_list_view": 1,
+   "label": "Agente"
+  },
+  {
+   "fieldname": "herramienta",
+   "fieldtype": "Data",
+   "in_list_view": 1,
+   "label": "Herramienta"
+  },
+  {
+   "default": "ok",
+   "fieldname": "estado",
+   "fieldtype": "Data",
+   "in_list_view": 1,
+   "label": "Estado"
+  },
+  {
+   "fieldname": "column_break_paso1",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "proveedor",
+   "fieldtype": "Data",
+   "label": "Proveedor"
+  },
+  {
+   "fieldname": "modelo",
+   "fieldtype": "Data",
+   "label": "Modelo"
+  },
+  {
+   "default": "0",
+   "fieldname": "es_fallback",
+   "fieldtype": "Check",
+   "label": "Fallback"
+  },
+  {
+   "fieldname": "motivo_fallback",
+   "fieldtype": "Small Text",
+   "label": "Motivo del fallback"
+  },
+  {
+   "fieldname": "metricas_section",
+   "fieldtype": "Section Break",
+   "label": "Métricas del paso"
+  },
+  {
+   "default": "0",
+   "fieldname": "duracion_ms",
+   "fieldtype": "Int",
+   "label": "Duración (ms)"
+  },
+  {
+   "default": "0",
+   "fieldname": "tokens_entrada",
+   "fieldtype": "Int",
+   "label": "Tokens de entrada"
+  },
+  {
+   "default": "0",
+   "fieldname": "tokens_salida",
+   "fieldtype": "Int",
+   "label": "Tokens de salida"
+  },
+  {
+   "fieldname": "column_break_paso2",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "costo_estimado_usd",
+   "fieldtype": "Float",
+   "label": "Costo estimado (USD)",
+   "precision": "6"
+  },
+  {
+   "fieldname": "canal",
+   "fieldtype": "Data",
+   "label": "Canal"
+  },
+  {
+   "fieldname": "argumentos_section",
+   "fieldtype": "Section Break",
+   "label": "Argumentos y error"
+  },
+  {
+   "fieldname": "argumentos",
+   "fieldtype": "Small Text",
+   "label": "Argumentos resumidos"
+  },
+  {
+   "fieldname": "error",
+   "fieldtype": "Small Text",
+   "label": "Error"
+  }
+ ],
+ "index_web_pages_for_search": 0,
+ "istable": 1,
+ "links": [],
+ "modified": "2026-12-21 00:00:00.000000",
+ "modified_by": "Administrator",
+ "module": "Molduplastic IA",
+ "name": "IA Agente Paso",
+ "owner": "Administrator",
+ "permissions": []
+}

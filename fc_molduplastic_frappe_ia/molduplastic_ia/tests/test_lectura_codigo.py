@@ -97,17 +97,54 @@ class TestLecturaEnCodigo(FrappeTestCase):
 		self.assertIn("Frente al período anterior (120), subió 25.0%.", texto)
 		self.assertIn("A, B y C concentran el 66.7% del total.", texto)
 		self.assertIn("El grupo con más piezas fue A (100)", texto)
-		self.assertIn("**Qué infiero**", texto)
-		self.assertIn("**Qué conclusión saco**", texto)
+		# Tres bloques: Lo que veo / Ojo con esto / Qué te sugiero.
+		# La hipótesis vive dentro de Ojo con esto y la conclusión es una sola frase.
+		self.assertIn("**Ojo con esto**", texto)
+		self.assertNotIn("**Qué infiero**", texto)
+		self.assertNotIn("**Qué conclusión saco**", texto)
+		self.assertNotIn("**En palabras simples**", texto)
+		self.assertNotIn("En resumen", texto)
+		self.assertIn("sugiere que el cambio", texto)
 
 	def test_efectividad_sin_comparativo_no_repite_el_veredicto(self):
 		texto = api._lectura_en_codigo(_pack_efectividad(), con_comparativo=False)
 		self.assertIn("La efectividad del período fue 29.7% (1,206 de 4,064 piezas).", texto)
 		self.assertIn("45.3 pp por debajo del objetivo de 75%", texto)
 		self.assertNotIn("Frente al período anterior", texto)
-		self.assertIn("**Qué infiero**", texto)
-		self.assertIn("**Qué conclusión saco**", texto)
-		self.assertIn("por debajo de la meta", texto)
+		self.assertIn("**Ojo con esto**", texto)
+		self.assertNotIn("**Qué infiero**", texto)
+		self.assertNotIn("**Qué conclusión saco**", texto)
+		self.assertNotIn("**En palabras simples**", texto)
+		self.assertNotIn("En resumen", texto)
+		self.assertIn("La brecha con la meta sugiere", texto)
+
+	def test_depura_secciones_repetidas_y_quita_en_palabras_simples(self):
+		texto = (
+			"Efectividad por Plaza\n\n"
+			"Del 1 de noviembre de 2026 al 30 de noviembre de 2026\n\n"
+			"**Lo que veo**\n"
+			"- La efectividad del período fue 28.0% (1,611 de 5,753 piezas).\n"
+			"- Frente al período anterior (2.6%), subió 25.4 pp.\n"
+			"- Las no recolectadas se concentran: X y Y explican el 60.0%.\n\n"
+			"**Seguimiento**\n"
+			"- Meta: 75%; la efectividad de 28.0% quedó debajo de la meta.\n"
+			"- Corte de datos al 18 de diciembre de 2026; confianza: Alta.\n\n"
+			"**Ojo con esto**\n"
+			"- La efectividad de 28.0% subió 25.4 pp contra el período anterior.\n"
+			"- Podría tratarse de un rezago en el registro de las recolecciones.\n\n"
+			"**En palabras simples**\n"
+			"La efectividad mide qué proporción de las piezas se recolectó.\n\n"
+			"**Qué te sugiero**\n"
+			"- Revisa las plazas con menor recolección."
+		)
+		salida = api._depurar_lectura_analitica(texto)
+		self.assertNotIn("**En palabras simples**", salida)
+		self.assertNotIn("La efectividad mide qué proporción", salida)
+		self.assertEqual(salida.count("28.0%"), 1)
+		self.assertEqual(salida.count("25.4 pp"), 1)
+		self.assertIn("Corte de datos al 18 de diciembre de 2026", salida)
+		self.assertIn("Podría tratarse de un rezago", salida)
+		self.assertIn("Revisa las plazas con menor recolección", salida)
 
 	def test_sin_total_no_hay_lectura(self):
 		self.assertEqual(api._lectura_en_codigo({"analisis": {"tipo": "efectividad"}}), "")
@@ -123,6 +160,92 @@ class TestLecturaEnCodigo(FrappeTestCase):
 		self.assertIn("La marca A concentra el 70%.", texto)
 		self.assertIn("**Qué te sugiero**", texto)
 		self.assertIn("Revisa la marca A.", texto)
+
+	def test_ojo_no_repite_cifras_ya_dichas(self):
+		pack = _pack_conteo()
+		pack["causas"] = [
+			{
+				"explicacion": "El total de 150 piezas ya se dijo en Lo que veo.",
+				"confianza": "Hipotesis",
+			}
+		]
+		texto = api._lectura_en_codigo(pack)
+		self.assertEqual(texto.count("150"), 1)
+		self.assertNotIn("ya se dijo en Lo que veo", texto)
+
+	def test_causa_con_cifra_repetida_y_evidencia_nueva_se_muestra(self):
+		pack = _pack_conteo()
+		pack["causas"] = [
+			{
+				"clave": "efectividad_concentracion",
+				"titulo": "No recolectadas concentradas en pocos grupos",
+				"explicacion": (
+					"Del total de 150 piezas, 70 no recolectadas se concentran "
+					"en dos grupos."
+				),
+				"confianza": "Evidencia parcial",
+			}
+		]
+		texto = api._lectura_en_codigo(pack)
+		self.assertIn("No recolectadas concentradas en pocos grupos", texto)
+		self.assertIn("70 no recolectadas", texto)
+		self.assertIn("confianza: evidencia parcial", texto)
+
+	def test_depura_conserva_causas_y_agrega_las_que_el_modelo_omite(self):
+		texto = (
+			"Efectividad por Plaza\n\n"
+			"Del 1 de noviembre de 2026 al 30 de noviembre de 2026\n\n"
+			"**Lo que veo**\n"
+			"- La efectividad del período fue 28.0%.\n\n"
+			"**Ojo con esto**\n"
+			"- La efectividad de 28.0% ya se dijo.\n\n"
+			"**En palabras simples**\n"
+			"La efectividad mide la proporción recolectada.\n\n"
+			"**Qué te sugiero**\n"
+			"- Revisar las plazas."
+		)
+		pack = {
+			"causas": [
+				{
+					"clave": "efectividad_concentracion",
+					"titulo": "No recolectadas concentradas en pocos grupos",
+					"explicacion": (
+						"La mayor parte de las piezas no recolectadas se concentra "
+						"en pocos grupos; el resultado depende de ellos."
+					),
+					"confianza": "Evidencia parcial",
+				}
+			]
+		}
+		salida = api._depurar_lectura_analitica(texto)
+		salida = api._agregar_causas_a_lectura(salida, pack)
+		self.assertNotIn("**En palabras simples**", salida)
+		self.assertNotIn("ya se dijo", salida)
+		self.assertIn("**Ojo con esto**", salida)
+		self.assertIn("No recolectadas concentradas en pocos grupos", salida)
+		self.assertIn("confianza: evidencia parcial", salida)
+		self.assertLess(salida.index("**Ojo con esto**"), salida.index("**Qué te sugiero**"))
+
+	def test_seguimiento_no_repite_resultado_ni_meta_de_lo_que_veo(self):
+		pack = _pack_efectividad()
+		pack["analisis"]["seguimiento"] = {
+			"en_curso": False, "unidad": "Porcentaje",
+			"meta": {
+				"valor_meta": 75, "cumplimiento": "No cumple",
+				"brecha": -45.3, "etiqueta": "Meta",
+			},
+			"proyeccion": {}, "corte": {},
+		}
+		texto = api._lectura_en_codigo(pack)
+		self.assertNotIn("Meta (", texto)
+		self.assertNotIn("resultado:", texto)
+		self.assertNotIn("**En palabras simples**", texto)
+
+	def test_periodo_parcial_no_duplica_la_lectura(self):
+		pack = _pack_conteo()
+		pack["analisis"]["periodo_parcial"] = True
+		texto = api._lectura_en_codigo(pack)
+		self.assertNotIn("El período actual es parcial", texto)
 
 	def test_una_seccion_de_sugerencias_vacia_se_quita(self):
 		texto = api._sin_sugerencias_vacias(
@@ -153,6 +276,7 @@ class TestLecturaEnCodigo(FrappeTestCase):
 		)
 		self.assertFalse(api._permite_lectura_en_codigo(spec, "lista los talleres"))
 		self.assertTrue(api._permite_lectura_en_codigo(spec, "marcas con más siniestros"))
+		self.assertTrue(api._permite_lectura_en_codigo(spec, "dame el resumen de piezas"))
 
 
 class ConfigAnalisis(FrappeTestCase):
@@ -211,6 +335,18 @@ class TestLecturaEnRespuestasDeCodigo(ConfigAnalisis):
 			res = api.ask("ficha del taller CELLINI en septiembre")
 		self.assertTrue(res["ok"], res)
 		self.assertNotIn("**Lo que veo**", res["respuesta"])
+		aviso = res["sugerencia_analisis"]
+		self.assertEqual(aviso["motivo"], "ficha_taller")
+		self.assertIn("CELLINI", aviso["pregunta"])
+		explain.assert_not_called()
+
+	def test_el_resumen_corto_trae_lectura_sin_llamar_al_modelo(self):
+		with patch.object(api, "explain") as explain:
+			res = api.ask("muestra el resumen de piezas en septiembre")
+		self.assertTrue(res["ok"], res)
+		self.assertIn("**Lo que veo**", res["respuesta"])
+		self.assertIn("El total de recolectadas del período fue", res["respuesta"])
+		self.assertIsNone(res["sugerencia_analisis"])
 		explain.assert_not_called()
 
 

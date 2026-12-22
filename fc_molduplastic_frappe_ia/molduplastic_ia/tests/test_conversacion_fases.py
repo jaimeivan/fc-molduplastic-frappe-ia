@@ -42,7 +42,7 @@ class TestAyudaTextual(FrappeTestCase):
 		self.assertEqual(res["tipo"], "capacidades")
 		self.assertIn("Puedo ayudarle", res["texto"])
 		self.assertIn("administrador", res["texto"].lower())
-		self.assertTrue(res["sugerencias"])
+		self.assertEqual(res["sugerencias"], [])
 
 		definicion = ayuda.responder("¿Qué es efectividad?", user="Administrator")
 		self.assertIn("**Efectividad**", definicion["texto"])
@@ -53,7 +53,9 @@ class TestAyudaTextual(FrappeTestCase):
 		self.assertIn("Efectividad =", metodologia["texto"])
 		self.assertIn("Objetivo configurado", metodologia["texto"])
 
-	def test_texto_de_ayuda_lo_edita_el_administrador(self):
+	def test_todas_las_ayudas_salen_de_codigo_sin_leer_ia_ayuda(self):
+		# La tabla IA Ayuda sigue existiendo como configuración histórica, pero
+		# ninguna respuesta de ayuda la consulta: todo sale de AYUDA_DEFECTO.
 		meta = frappe.get_meta("Molduplastic IA Settings")
 		campo = meta.get_field("ayuda")
 		self.assertIsNotNone(campo)
@@ -63,15 +65,32 @@ class TestAyudaTextual(FrappeTestCase):
 			get=lambda campo: [
 				frappe._dict(
 					clave="saludo", activo=1, contenido="Saludo editado por el administrador.",
-					titulo="Saludo", sugerencias="",
+					titulo="Saludo", sugerencias="Chip editado",
 				)
 			]
 		)
-		with patch.object(ayuda.frappe, "get_cached_doc", return_value=fake):
-			res = ayuda.responder("hola", user="Administrator")
-		self.assertIn("Saludo editado por el administrador.", res["texto"])
+		with patch.object(ayuda.frappe, "get_cached_doc", return_value=fake), \
+			patch.object(ayuda, "_texto_de_catalogo", side_effect=AssertionError("no debe leer IA Ayuda")):
+			for pregunta, tipo in (
+				("hola", "saludo"),
+				("muchas gracias", "agradecimiento"),
+				("hasta luego", "despedida"),
+				("¿Qué puedes hacer?", "capacidades"),
+				("¿Cómo cambio el período?", "ayuda_app"),
+				("¿Puedo ver otra aseguradora?", "alcance"),
+				("¿Cómo se calcula la efectividad?", "metodologia"),
+				("¿Qué es efectividad?", "definicion"),
+				("¿Qué es una meta?", "arquitectura"),
+			):
+				with self.subTest(pregunta=pregunta):
+					res = ayuda.responder(pregunta, user="Administrator")
+					self.assertEqual(res["tipo"], tipo)
+					self.assertEqual(res["origen"], "codigo")
+					self.assertTrue(res["texto"])
+					self.assertNotIn("Saludo editado por el administrador.", res["texto"])
+			self.assertEqual(ayuda.sugerencias_de("saludo"), ayuda.AVISO["saludo"])
 
-	def test_chips_de_capacidades_salen_de_ia_ayuda(self):
+	def test_capacidades_son_dinamicas_y_no_lean_ia_ayuda(self):
 		self.assertIsNotNone(frappe.get_meta("IA Ayuda").get_field("sugerencias"))
 		fake = SimpleNamespace(
 			get=lambda campo: [
@@ -82,23 +101,28 @@ class TestAyudaTextual(FrappeTestCase):
 				)
 			]
 		)
-		with patch.object(ayuda.frappe, "get_cached_doc", return_value=fake):
+		with patch.object(ayuda.frappe, "get_cached_doc", return_value=fake), \
+			patch.object(ayuda, "_texto_de_catalogo", side_effect=AssertionError("no debe leer IA Ayuda")):
 			res = ayuda.responder("¿Qué puedes hacer?", user="Administrator")
 			ejemplos = ayuda.sugerencias_de("capacidades")
-		self.assertEqual(res["sugerencias"], ["Chip A", "Chip B"])
-		self.assertEqual(ejemplos, ["Chip A", "Chip B"])
+		self.assertNotIn("Capacidades editadas.", res["texto"])
+		self.assertIn("Medir y resumir", res["texto"])
+		self.assertIn("Seguimiento de cierre", res["texto"])
+		self.assertEqual(res["sugerencias"], ayuda.sugerencias_capacidades())
+		self.assertEqual(ejemplos, ayuda.sugerencias_capacidades())
 
 	def test_ask_responde_ayuda_sin_modelo_ni_bd(self):
 		frappe.set_user("Administrator")
 		self.addCleanup(frappe.set_user, "Administrator")
 		with patch.object(api, "generate_spec") as generar, \
-			patch.object(api, "ejecutar") as ejecutar:
+			patch.object(api, "ejecutar") as ejecutar, \
+			patch.object(ayuda, "_texto_de_catalogo", side_effect=AssertionError("no debe leer IA Ayuda")):
 			res = api.ask("¿Qué puedes hacer?", universo="TODAS")
 		self.assertTrue(res.get("ok"), res)
 		self.assertTrue(res.get("sin_consulta"))
 		self.assertEqual(res.get("intencion"), "capacidades")
 		self.assertIn("Medir y resumir", res["respuesta"])
-		self.assertTrue(res.get("preguntas_sugeridas"))
+		self.assertEqual(res.get("preguntas_sugeridas"), [])
 		generar.assert_not_called()
 		ejecutar.assert_not_called()
 
@@ -119,8 +143,8 @@ class TestAyudaTextual(FrappeTestCase):
 		self.assertIn("titulo", d)
 		self.assertTrue(d.get("texto"))
 		self.assertTrue(d.get("ejemplos"))
-		self.assertEqual(d["ejemplos"], ayuda.sugerencias_de("capacidades"))
-		# Los chips iniciales quedaron sembrados en IA Ayuda (editables).
+		self.assertEqual(d["ejemplos"], ayuda.sugerencias_inicio())
+		# El endpoint usa los chips de código aunque IA Ayuda exista como legado.
 		filas = frappe.get_all(
 			"IA Ayuda", filters={"parent": "Molduplastic IA Settings"},
 			fields=["sugerencias"],
@@ -166,7 +190,7 @@ class TestCorreccionYAacciones(FrappeTestCase):
 		self.assertIn("dim_region", ids)
 		self.assertIn("medida_valor", ids)
 		self.assertNotIn("explicar_como", ids)
-		self.assertIn("explicar_simple", ids)
+		self.assertNotIn("explicar_simple", ids)
 		for accion in acciones:
 			self.assertFalse(
 				str(accion.get("pregunta") or "").lower().startswith("ver "),
@@ -188,7 +212,7 @@ class TestCorreccionYAacciones(FrappeTestCase):
 		ids_rec = {a["id"] for a in acciones_rec}
 		self.assertIn("dim_taller", ids_rec)
 		self.assertIn("dim_plaza", ids_rec)
-		self.assertIn("dim_estado", ids_rec)
+		self.assertLessEqual(len(acciones_rec), 3)
 		self.assertNotIn("medida_valor", ids_rec)
 
 	def test_aplicar_accion_dimension_filtrar_y_medida(self):

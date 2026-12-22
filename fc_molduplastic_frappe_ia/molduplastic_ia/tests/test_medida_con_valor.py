@@ -175,7 +175,8 @@ class TestMedidaConValor(FrappeTestCase):
 			"limit": 1,
 			"out_of_scope": False,
 		}
-		with patch.object(api, "_aclaracion_necesaria", return_value=None), \
+		with patch.object(api, "_modo_de_respuesta", return_value="Analítico"), \
+			patch.object(api, "_aclaracion_necesaria", return_value=None), \
 			patch.object(
 				api, "generate_spec", return_value=(base_spec, dict(INFO))
 			), \
@@ -192,6 +193,10 @@ class TestMedidaConValor(FrappeTestCase):
 		self.assertEqual(alias, {"pendientes", "valor"})
 		self.assertEqual(res.get("columnas"), ["Pendientes", "Valor"])
 		self.assertEqual(res.get("filas"), [["3,990", "$12,345.67"]])
+		aviso = res.get("sugerencia_analisis")
+		self.assertTrue(aviso, res)
+		self.assertEqual(aviso["tipo"], "familia")
+		self.assertEqual(aviso["motivo"], "medida_valor")
 
 	def test_catalogo_reconoce_valen_como_precio_total(self):
 		self.assertEqual(medidas.resolver_expresion("cuanto valen"), "precio_total")

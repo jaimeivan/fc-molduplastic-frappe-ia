@@ -7,11 +7,20 @@
  "field_order": [
   "id",
   "intencion",
+  "intencion_esperada",
   "estado",
   "cb1",
   "universo",
   "pregunta",
   "que_se_espera",
+  "sec_golden",
+  "golden",
+  "columna_esperada",
+  "fila_esperada",
+  "valor_esperado",
+  "tolerancia",
+  "exige_analisis",
+  "exige_sugerencias",
   "sec_respuesta",
   "respuesta",
   "preguntas_sugeridas",
@@ -44,6 +53,12 @@
    "read_only": 1
   },
   {
+   "fieldname": "intencion_esperada",
+   "fieldtype": "Data",
+   "label": "Intención esperada",
+   "description": "Intención que debe reconocer el asistente en el set dorado."
+  },
+  {
    "fieldname": "estado",
    "fieldtype": "Select",
    "label": "Estado",
@@ -73,6 +88,55 @@
    "fieldtype": "Small Text",
    "label": "Qué se espera",
    "read_only": 1
+  },
+  {
+   "fieldname": "sec_golden",
+   "fieldtype": "Section Break",
+   "label": "Set dorado (evaluación automática continua)"
+  },
+  {
+   "default": "0",
+   "fieldname": "golden",
+   "fieldtype": "Check",
+   "in_list_view": 1,
+   "in_standard_filter": 1,
+   "label": "Incluir en la corrida automática",
+   "description": "Si está marcada, la fila se incluye en cada corrida de evaluación continua y en la tarea semanal."
+  },
+  {
+   "fieldname": "columna_esperada",
+   "fieldtype": "Data",
+   "label": "Columna esperada",
+   "description": "Encabezado de la columna de la tabla que contiene el valor esperado (p. ej. Ingresadas, Efectividad, % no entregadas)."
+  },
+  {
+   "fieldname": "fila_esperada",
+   "fieldtype": "Data",
+   "label": "Fila esperada",
+   "description": "Valor de la primera columna de la fila esperada (p. ej. Nissan, Pendientes). Vacío = primera fila."
+  },
+  {
+   "fieldname": "valor_esperado",
+   "fieldtype": "Float",
+   "label": "Valor numérico esperado"
+  },
+  {
+   "default": "0.01",
+   "fieldname": "tolerancia",
+   "fieldtype": "Float",
+   "label": "Tolerancia absoluta"
+  },
+  {
+   "default": "0",
+   "fieldname": "exige_analisis",
+   "fieldtype": "Check",
+   "label": "Exige lectura analítica"
+  },
+  {
+   "default": "0",
+   "fieldname": "exige_sugerencias",
+   "fieldtype": "Check",
+   "label": "Exige preguntas sugeridas"
   },
   {
    "fieldname": "sec_respuesta",
@@ -157,7 +221,7 @@
  ],
  "index_web_pages_for_search": 0,
  "links": [],
- "modified": "2026-11-11 00:00:00.000000",
+ "modified": "2026-12-19 23:00:00.000000",
  "modified_by": "Administrator",
  "module": "Molduplastic IA",
  "name": "IA Evaluacion",

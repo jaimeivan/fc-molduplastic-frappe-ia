@@ -10,6 +10,8 @@ Se usa SQL directo (en lugar del ORM) porque tabPieza tiene 3M+ filas y las
 agregaciones GROUP BY no son viables en Python.
 """
 
+import time
+
 import frappe
 
 from fc_molduplastic_frappe_ia.molduplastic_ia.campos import UNIVERSO_PIEZA
@@ -47,9 +49,45 @@ def ejecutar(spec, user=None, alcance=None):
 			)
 		spec = _sin_filtro_aseguradora(spec)
 	spec = _spec_con_aseguradora(spec)
+	# Punto 5: caché semántica (Redis) y capa agregada materializada. Ambas se
+	# desactivan solas en pruebas salvo bandera explícita; un fallo de la capa
+	# nunca impide ejecutar la consulta real.
+	agregados = None
+	try:
+		from fc_molduplastic_frappe_ia.molduplastic_ia import agregados as _agregados
+
+		agregados = _agregados
+		cacheado = agregados.obtener(spec, user, alcance)
+	except Exception:
+		cacheado = None
+	if cacheado:
+		resultado = cacheado["resultado"]
+		resultado["cache"] = {
+			"hit": True,
+			"capa": cacheado.get("capa") or "",
+			"clave": cacheado.get("clave") or "",
+		}
+		return resultado
+	inicio = time.perf_counter()
 	if _lleva_dos_bases(spec):
-		return _ejecutar_dos_bases(spec, user, alcance)
-	return _ejecutar_spec(spec, user, alcance)
+		resultado = _ejecutar_dos_bases(spec, user, alcance)
+	else:
+		resultado = _ejecutar_spec(spec, user, alcance)
+	latencia_ms = int((time.perf_counter() - inicio) * 1000)
+	if agregados is not None:
+		try:
+			meta = agregados.guardar(
+				spec, user, alcance, resultado, latencia_ms=latencia_ms
+			)
+			if meta:
+				resultado["cache"] = {
+					"hit": False,
+					"capa": meta.get("capa") or "consulta",
+					"clave": meta.get("clave") or "",
+				}
+		except Exception:
+			pass
+	return resultado
 
 
 def _un_solo_tenant(user, alcance):
@@ -571,13 +609,11 @@ def _limite_sql(spec):
 		# Efectividad y la unión de recolectadas se ordenan/recortan en Python
 		# (`explain`): se necesitan todos los grupos para no perder los mejores.
 		return max(spec["limit"], _max_limit())
-	if {
-		"no_recolectadas",
-		"inconsistentes_no_recolectadas",
-		"rezagadas_no_recolectadas",
-	} <= alias:
+	if _medidas.es_spec_solo_no_recolectadas(spec):
 		# No recolectadas también se ordena en Python por la suma de las tres
 		# categorías: con el limit del modelo se perdían grupos antes de sumar.
+		# Solo cuando la spec mide únicamente esa familia; una tabla mixta que
+		# incluya las tres categorías entre otras medidas respeta su limit.
 		return max(spec["limit"], _max_limit())
 	# Ranking con filtro de UNA sola medida (p. ej. "piezas no localizadas por
 	# taller"): el COUNT da 0 en los grupos sin ninguna y `explain` descarta esos
@@ -591,11 +627,18 @@ def _limite_sql(spec):
 def _sql_de_consulta(tabla, spec, where, params):
 	"""Arma el SQL y sus parámetros sin ejecutarlo (también sirve al preview)."""
 	forzado = _indice_forzado(tabla, spec, spec.get("filters"))
+	aggs_sql = {}
 	if spec["aggregations"]:
 		select = [_select(tabla, g) for g in spec["group_by"]]
 		agg_params = []
 		for agg in spec["aggregations"]:
-			select.append(_agregacion(tabla, agg, agg_params))
+			params_agg = []
+			expresion = _agregacion(tabla, agg, params_agg)
+			alias = str(agg.get("alias") or "").lower()
+			if alias:
+				aggs_sql[alias] = (expresion, params_agg)
+			agg_params.extend(params_agg)
+			select.append(expresion)
 		sql = f"SELECT {', '.join(select)} FROM `{tabla}`{forzado} WHERE {where}"
 		if spec["group_by"]:
 			sql += f" GROUP BY {', '.join(_col(tabla, g) for g in spec['group_by'])}"
@@ -604,13 +647,32 @@ def _sql_de_consulta(tabla, spec, where, params):
 	else:
 		select = [_select(tabla, f) for f in spec["fields"]]
 		sql = f"SELECT {', '.join(select)} FROM `{tabla}`{forzado} WHERE {where}"
+	params_orden = []
 	if spec["order_by"]:
 		orden = []
 		for o in spec["order_by"]:
-			orden.append(f"`{o['field']}` {o['dir'].upper()}")
+			campo_orden = str(o.get("field") or "")
+			if campo_orden == "efectividad" and {
+				"total", "recolectadas", "recolectadas_inconsistentes"
+			} <= set(aggs_sql):
+				total_sql, total_params = aggs_sql["total"]
+				rec_sql, rec_params = aggs_sql["recolectadas"]
+				inc_sql, inc_params = aggs_sql["recolectadas_inconsistentes"]
+				expresion = (
+					f"(CASE WHEN ({total_sql}) = 0 THEN 0 ELSE 100.0 * "
+					f"(({rec_sql}) + ({inc_sql})) / ({total_sql}) END)"
+				)
+				# Orden textual de los parámetros en la expresión: total,
+				# recolectadas, inconsistentes y total otra vez.
+				params_orden.extend(
+					total_params + rec_params + inc_params + total_params
+				)
+				orden.append(f"{expresion} {str(o['dir']).upper()}")
+			else:
+				orden.append(f"`{o['field']}` {str(o['dir']).upper()}")
 		sql += f" ORDER BY {', '.join(orden)}"
 	sql += " LIMIT %s"
-	return sql, params + [_limite_sql(spec)]
+	return sql, params + params_orden + [_limite_sql(spec)]
 
 
 def _consultar(tabla, spec, where, params):

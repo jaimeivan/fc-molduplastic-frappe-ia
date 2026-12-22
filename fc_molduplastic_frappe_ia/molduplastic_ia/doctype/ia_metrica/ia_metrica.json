@@ -1,0 +1,193 @@
+{
+ "actions": [],
+ "autoname": "hash",
+ "creation": "2026-12-18 00:00:00.000000",
+ "doctype": "DocType",
+ "engine": "InnoDB",
+ "field_order": [
+  "clave",
+  "etiqueta",
+  "expresion",
+  "column_break_met1",
+  "tipo",
+  "estado",
+  "version",
+  "origen",
+  "unidad",
+  "direccion",
+  "definicion",
+  "sinonimos",
+  "column_break_met2",
+  "dimensiones_permitidas",
+  "granularidad_minima",
+  "minimo_base",
+  "meta_por_defecto",
+  "responsable",
+  "dependencias",
+  "notas"
+ ],
+ "fields": [
+  {
+   "description": "Identificador estable en minúsculas (ej. porcentaje_pendientes). No se puede repetir.",
+   "fieldname": "clave",
+   "fieldtype": "Data",
+   "in_list_view": 1,
+   "label": "Clave",
+   "reqd": 1,
+   "unique": 1
+  },
+  {
+   "fieldname": "etiqueta",
+   "fieldtype": "Data",
+   "in_list_view": 1,
+   "label": "Etiqueta visible",
+   "reqd": 1
+  },
+  {
+   "description": "Operación declarativa: porcentaje(a, b), razon(a, b), diferencia(a, b), suma(a, b) o promedio(a, b). Los operandos son medidas del catálogo (ingresadas, recolectadas, pendientes, no_localizadas, siniestros, efectividad, precio_total…) u otras métricas validadas.",
+   "fieldname": "expresion",
+   "fieldtype": "Small Text",
+   "label": "Expresión",
+   "reqd": 1
+  },
+  {
+   "fieldname": "column_break_met1",
+   "fieldtype": "Column Break"
+  },
+  {
+   "description": "Se calcula al validar la expresión.",
+   "fieldname": "tipo",
+   "fieldtype": "Select",
+   "in_list_view": 1,
+   "in_standard_filter": 1,
+   "label": "Tipo",
+   "options": "Medida base\nFórmula",
+   "read_only": 1
+  },
+  {
+   "default": "Borrador",
+   "description": "Solo las métricas Validadas se usan en el asistente y en el catálogo.",
+   "fieldname": "estado",
+   "fieldtype": "Select",
+   "in_list_view": 1,
+   "in_standard_filter": 1,
+   "label": "Estado",
+   "options": "Borrador\nValidado",
+   "reqd": 1
+  },
+  {
+   "default": "1",
+   "fieldname": "version",
+   "fieldtype": "Int",
+   "label": "Versión",
+   "read_only": 1
+  },
+  {
+   "default": "Administrador",
+   "fieldname": "origen",
+   "fieldtype": "Select",
+   "label": "Origen",
+   "options": "Código\nAdministrador",
+   "read_only": 1
+  },
+  {
+   "description": "Cómo se formatea la cifra. Si se deja vacío se infiere de la expresión.",
+   "fieldname": "unidad",
+   "fieldtype": "Select",
+   "label": "Unidad",
+   "options": "\nNúmero\nPorcentaje\nMoneda\nTexto"
+  },
+  {
+   "default": "Neutral",
+   "description": "Dirección de negocio: sirve para leer hallazgos y semáforos.",
+   "fieldname": "direccion",
+   "fieldtype": "Select",
+   "label": "Dirección",
+   "options": "Mayor es mejor\nMenor es mejor\nNeutral"
+  },
+  {
+   "fieldname": "definicion",
+   "fieldtype": "Small Text",
+   "label": "Definición de negocio"
+  },
+  {
+   "description": "Palabras o frases separadas por coma con las que la persona puede nombrar esta métrica en el chat.",
+   "fieldname": "sinonimos",
+   "fieldtype": "Small Text",
+   "label": "Sinónimos de la pregunta"
+  },
+  {
+   "fieldname": "column_break_met2",
+   "fieldtype": "Column Break"
+  },
+  {
+   "description": "Conceptos permitidos para agrupar (marca, submarca, taller, plaza, region, estado, parte, tipo_carga, estatus, pais, siniestro, modelo, mes, semana). Vacío = todas.",
+   "fieldname": "dimensiones_permitidas",
+   "fieldtype": "Small Text",
+   "label": "Dimensiones permitidas"
+  },
+  {
+   "default": "Mes",
+   "fieldname": "granularidad_minima",
+   "fieldtype": "Select",
+   "label": "Granularidad mínima",
+   "options": "Día\nSemana\nMes\nTrimestre\nAño"
+  },
+  {
+   "description": "Corte mínimo de base para leer porcentajes de esta métrica (0 = usa el piso general).",
+   "fieldname": "minimo_base",
+   "fieldtype": "Int",
+   "label": "Mínimo de base"
+  },
+  {
+   "description": "Objetivo por defecto de la métrica (opcional).",
+   "fieldname": "meta_por_defecto",
+   "fieldtype": "Float",
+   "label": "Meta por defecto"
+  },
+  {
+   "fieldname": "responsable",
+   "fieldtype": "Link",
+   "label": "Responsable",
+   "options": "User"
+  },
+  {
+   "description": "Medidas base que consulta la expresión (calculado).",
+   "fieldname": "dependencias",
+   "fieldtype": "Small Text",
+   "label": "Dependencias",
+   "read_only": 1
+  },
+  {
+   "fieldname": "notas",
+   "fieldtype": "Small Text",
+   "label": "Notas"
+  }
+ ],
+ "index_web_pages_for_search": 0,
+ "links": [],
+ "modified": "2026-12-18 00:00:00.000000",
+ "modified_by": "Administrator",
+ "module": "Molduplastic IA",
+ "name": "IA Metrica",
+ "owner": "Administrator",
+ "permissions": [
+  {
+   "create": 1,
+   "delete": 1,
+   "email": 1,
+   "export": 1,
+   "print": 1,
+   "read": 1,
+   "report": 1,
+   "role": "System Manager",
+   "share": 1,
+   "write": 1
+  }
+ ],
+ "sort_field": "modified",
+ "sort_order": "DESC",
+ "states": [],
+ "title_field": "etiqueta",
+ "track_changes": 1
+}

@@ -26,9 +26,26 @@ DEFAULTS_EN_PARCHE = {
 	"max_chars_contexto": 400,
 	"modo_respuesta": "Breve",
 	"modo_sugerencias": "Modelo libre",
+	"alertas_frecuencia": "Diario",
+	"alertas_frescura_horas": 36,
+	"cache_agregados_ttl_seg": 600,
+	"materializacion_ttl_seg": 3600,
+	"evaluacion_universo": "TODAS",
+	"evaluacion_min_exactitud": 90,
+	"evaluacion_min_ok": 90,
+	"agente_max_pasos": 6,
+	"agente_max_consultas": 3,
+	"agente_presupuesto_seg": 120,
+	"agente_max_tokens": 16000,
 }
 # Estos Check sin valor guardado se leen como apagados; el default es encendido.
-CHECKS_EN_PARCHE = ("comparar_ano_anterior", "verificacion_cifras", "preguntas_sugeridas_activas")
+CHECKS_EN_PARCHE = (
+	"comparar_ano_anterior", "verificacion_cifras", "preguntas_sugeridas_activas",
+	"alertas_activas", "alertas_crear_conversacion",
+	"cache_agregados_activa", "materializacion_activa", "evaluacion_activa",
+)
+# Checks cuyo default es apagado: durante un parche se dejan en 0 si no existen.
+CHECKS_APAGADOS_EN_PARCHE = ("alertas_enviar_correo", "modo_agente")
 # Único campo donde 0 es un valor de negocio y no "sin sembrar".
 CERO_VALIDO = {"tendencia_periodos"}
 
@@ -51,9 +68,34 @@ class MolduplasticIASettings(Document):
 		for campo in CHECKS_EN_PARCHE:
 			if self.get(campo) is None:
 				self.set(campo, 1)
+		for campo in CHECKS_APAGADOS_EN_PARCHE:
+			if self.get(campo) is None:
+				self.set(campo, 0)
 
 	def validate(self):
 		self._validar_analisis()
+		self._validar_agente()
+
+	def _validar_agente(self):
+		"""Límites del bucle de agente (Fase 1): 0/vacío usa el respaldo en código."""
+		for campo, etiqueta, minimo, maximo in (
+			("agente_max_pasos", _("Los pasos del agente"), 1, 12),
+			("agente_max_consultas", _("Las consultas exploratorias del agente"), 1, 10),
+			("agente_presupuesto_seg", _("El presupuesto del agente"), 5, PRESUPUESTO_MAXIMO_SEG),
+			("agente_max_tokens", _("Los tokens máximos del agente"), 500, 100000),
+		):
+			valor = self.get(campo)
+			if valor in (None, ""):
+				continue
+			try:
+				numero = int(valor)
+			except (TypeError, ValueError):
+				frappe.throw(_("{0} debe ser un número entre {1} y {2}.").format(etiqueta, minimo, maximo))
+			if numero == 0:
+				# 0 usa el respaldo en código (mismo criterio que vacío).
+				continue
+			if not minimo <= numero <= maximo:
+				frappe.throw(_("{0} debe estar entre {1} y {2}.").format(etiqueta, minimo, maximo))
 
 	def _validar_analisis(self):
 		from fc_molduplastic_frappe_ia.molduplastic_ia.api import intenciones_conocidas
@@ -114,6 +156,42 @@ class MolduplasticIASettings(Document):
 					INTENTOS_MAXIMOS
 				)
 			)
+		if self.alertas_frecuencia not in ("Diario", "Semanal"):
+			frappe.throw(_("La frecuencia del digest debe ser Diario o Semanal."))
+		frescura = int(self.alertas_frescura_horas or 0)
+		if not 1 <= frescura <= 8760:
+			frappe.throw(
+				_("Las horas máximas de frescura deben estar entre 1 y 8760.")
+			)
+		if len(str(self.alertas_destinatarios or "")) > 2000:
+			frappe.throw(_("La lista de destinatarios es demasiado larga."))
+		self._validar_punto5()
+
+	def _validar_punto5(self):
+		"""TTL de caché/materialización y umbrales de la evaluación continua."""
+		cache_ttl = int(self.cache_agregados_ttl_seg or 0)
+		if cache_ttl and not 30 <= cache_ttl <= 604800:
+			frappe.throw(_("El TTL de la caché semántica debe estar entre 30 y 604800 segundos."))
+		mat_ttl = int(self.materializacion_ttl_seg or 0)
+		if mat_ttl and not 60 <= mat_ttl <= 2592000:
+			frappe.throw(
+				_("El TTL de los agregados materializados debe estar entre 60 y 2592000 segundos.")
+			)
+		for campo, etiqueta in (
+			("evaluacion_min_exactitud", "La exactitud numérica mínima"),
+			("evaluacion_min_ok", "La tasa de éxito mínima"),
+		):
+			valor = self.get(campo)
+			if valor not in (None, ""):
+				try:
+					numero = float(valor)
+				except (TypeError, ValueError):
+					frappe.throw(_("{0} debe ser un número entre 0 y 100.").format(etiqueta))
+				if not 0 <= numero <= 100:
+					frappe.throw(_("{0} debe estar entre 0 y 100.").format(etiqueta))
+		universo = str(self.evaluacion_universo or "").strip()
+		if len(universo) > 140:
+			frappe.throw(_("El universo de evaluación es demasiado largo."))
 
 	def _rechazar_validado_sin_contenido(self, fila):
 		"""Marcar Validado sin escribir el contenido no es validar (2026-11-17).

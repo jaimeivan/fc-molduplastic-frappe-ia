@@ -1,0 +1,133 @@
+{
+ "actions": [],
+ "autoname": "field:clave",
+ "creation": "2026-12-19 23:00:00.000000",
+ "doctype": "DocType",
+ "engine": "InnoDB",
+ "field_order": [
+  "clave",
+  "ambito",
+  "doctype",
+  "column_break_agr1",
+  "epoch",
+  "generado_en",
+  "expira_en",
+  "column_break_agr2",
+  "latencia_ms",
+  "hits",
+  "ultimo_acceso",
+  "origen",
+  "sec_consulta",
+  "spec_json",
+  "resultado_json"
+ ],
+ "fields": [
+  {
+   "fieldname": "clave",
+   "fieldtype": "Data",
+   "in_list_view": 1,
+   "label": "Clave semántica",
+   "reqd": 1,
+   "unique": 1
+  },
+  {
+   "fieldname": "ambito",
+   "fieldtype": "Data",
+   "in_list_view": 1,
+   "label": "Ámbito (hash)"
+  },
+  {
+   "fieldname": "doctype",
+   "fieldtype": "Data",
+   "label": "DocType"
+  },
+  {
+   "fieldname": "column_break_agr1",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "epoch",
+   "fieldtype": "Data",
+   "in_list_view": 1,
+   "label": "Época"
+  },
+  {
+   "fieldname": "generado_en",
+   "fieldtype": "Datetime",
+   "in_list_view": 1,
+   "label": "Generado en"
+  },
+  {
+   "fieldname": "expira_en",
+   "fieldtype": "Datetime",
+   "in_list_view": 1,
+   "label": "Expira en"
+  },
+  {
+   "fieldname": "column_break_agr2",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "latencia_ms",
+   "fieldtype": "Int",
+   "label": "Latencia original ms"
+  },
+  {
+   "fieldname": "hits",
+   "fieldtype": "Int",
+   "in_list_view": 1,
+   "label": "Aciertos"
+  },
+  {
+   "fieldname": "ultimo_acceso",
+   "fieldtype": "Datetime",
+   "label": "Último acceso"
+  },
+  {
+   "fieldname": "origen",
+   "fieldtype": "Data",
+   "label": "Origen"
+  },
+  {
+   "fieldname": "sec_consulta",
+   "fieldtype": "Section Break",
+   "label": "Consulta y resultado materializado"
+  },
+  {
+   "fieldname": "spec_json",
+   "fieldtype": "Long Text",
+   "label": "Spec normalizado JSON"
+  },
+  {
+   "fieldname": "resultado_json",
+   "fieldtype": "Long Text",
+   "label": "Resultado JSON"
+  }
+ ],
+ "index_web_pages_for_search": 0,
+ "links": [],
+ "modified": "2026-12-19 23:00:00.000000",
+ "modified_by": "Administrator",
+ "module": "Molduplastic IA",
+ "name": "IA Agregado",
+ "owner": "Administrator",
+ "permissions": [
+  {
+   "create": 1,
+   "delete": 1,
+   "email": 1,
+   "export": 1,
+   "print": 1,
+   "read": 1,
+   "report": 1,
+   "role": "System Manager",
+   "share": 1,
+   "write": 1
+  }
+ ],
+ "sort_field": "expira_en",
+ "sort_order": "DESC",
+ "states": [],
+ "title_field": "clave",
+ "track_changes": 0
+}

@@ -316,9 +316,9 @@ población
 (piezas que INGRESARON en meses anteriores, no las que ingresaron en el
 período). Reportadas junto al resto van como cifra aparte y con su propio
 rótulo; nunca las uses para cuadrar el total ni las metas en la suma de
-categorías que cierra en ingresadas. La ÚNICA excepción es la efectividad: su
-numerador sí las suma (recolectadas + inconsistentes recolectadas + rezagadas
-recolectadas), porque así lo definió el dueño.
+categorías que cierra en ingresadas. En la efectividad actual el numerador NO las suma:
+son recolectadas en periodo + inconsistentes recolectadas; las rezagadas se
+miden aparte (dueño, 2026-11-21).
 
 Definición de REZAGADA NO RECOLECTADA ("rezagadas no recolectadas"): la
 misma forma que la rezagada recolectada, pero con id_estatus en 200 a 206. La
@@ -560,6 +560,25 @@ la excepción, no para lo normal.
 "Volumen" es sinónimo de "piezas ingresadas": "volumen por marca" = count(*) de
 las piezas que ingresaron en el período (recolectable = 1), agrupado por marca.
 {vocabulario}
+Medidas de cohorte y rezago (las calcula el servidor en código; no las
+inventes ni las sumes al total oficial):
+- "recuperadas posteriores" / "recolectadas posteriores": piezas de la
+  cohorte del período (fecha_hora_carga dentro del período) recolectadas
+  después del cierre hasta la fecha de corte.
+- "faltante inicial": ingresadas de la cohorte menos recolectadas dentro del
+  período. "faltante restante": faltante inicial menos recuperadas posteriores.
+- "efectividad madura": (recolectadas en el período + recuperadas posteriores) /
+  ingresadas × 100. No sustituye a la efectividad oficial del período.
+- "rezago neto": piezas de la cohorte pendientes más no recolectadas al corte.
+- "rezagadas recolectadas" y "rezagadas no recolectadas" son de ARRASTRE:
+  ingresaron antes del período y se recolectaron o gestionaron en el período.
+  No son piezas de la cohorte del período. "rezagadas" como paraguas es la suma
+  de ambas; no la sumes a recolectadas del período salvo que la pregunta pida
+  explícitamente una suma, y en ese caso es una suma de cohortes distintas, no
+  una efectividad.
+- Si una pregunta es ambigua entre arrastre y cohorte, el servidor debe mostrar
+  ambas lecturas etiquetadas; no elijas una en silencio.
+
 Sinónimos: CDR es taller. "No recolectadas" (el total) es la suma de no
 recolectadas en periodo + inconsistentes no recolectadas + rezagadas no
 recolectadas; "no recuperadas" y "no entregadas" son sinónimos de ese total. Si preguntan por CDR, usa taller_asignado
@@ -867,6 +886,15 @@ inconsistentes recolectadas; las rezagadas no se suman). No uses las columnas
 recolectadas / recolectadas_inconsistentes / recolectadas_periodo por separado
 ni las sumes.
 
+Reglas de rezago y cohortes: "rezagadas recolectadas" y "rezagadas no
+recolectadas" son piezas de ingresos anteriores y NO se suman a las recolectadas
+ni a las no recolectadas del período; "recuperadas posteriores", "faltante
+inicial", "faltante restante", "efectividad madura" y "rezago neto" son medidas
+de la cohorte del período calculadas por el servidor. Cuando dos cifras vengan
+de cohortes distintas (por ejemplo una suma de recolectadas + rezagadas), dilo
+explícitamente y aclara que no es una tasa de efectividad. No inventes ninguna
+de estas cifras ni las calcules a mano.
+
 No recolectadas: si los datos traen "no_recuperadas" (o
 "no_recuperadas_por_fila"), NO sumes: esa cifra es no recolectadas en periodo
 (dueño, 2026-12-07). Las inconsistentes no recolectadas y las rezagadas no
@@ -944,9 +972,12 @@ Pendientes. Nada de "No recolectadas en periodo", nada de inconsistentes, nada
 de la tabla de recolección y nada de línea final.
 
 Tabla corta: dos columnas, "Categoría" y "Piezas", esas cuatro filas, después
-del encabezado (título + período), sin preámbulo, sin frases de entrada, sin
-comentarios de análisis y sin párrafo de cierre: nada de "aquí va", "ojo con",
-"llama la atención" ni explicaciones de lo que significan las cifras.
+del encabezado (título + período), sin preámbulo y sin frases de entrada: nada
+de "aquí va". En modo Breve no agregues comentarios de análisis ni párrafo de
+cierre: nada de "ojo con", "llama la atención" ni explicaciones de lo que
+significan las cifras. En modo Analítico, después de la tabla agrega la lectura
+analítica de arriba ("**Lo que veo**", "**Seguimiento**" si aplica,
+"**Ojo con esto**" si aplica y "**Qué te sugiero**" solo si hay sugerencias).
 
 Si los Datos traen "periodo" y la pregunta pedía dos meses ("entre el mes
 anterior y el mes actual"), ese rango YA cubre los dos meses en una sola
@@ -982,6 +1013,12 @@ No agregues ninguna línea de cierre después de las tablas: nada de
 "No recolectadas: N" ni de totales al pie. El total agregado ya está en la tabla
 corta, y en las dos tablas largas no se repite fuera de las filas. No hagas la
 suma tú.
+
+Esa regla de solo tablas es del modo Breve. En modo Analítico, después de la
+tabla corta o de las dos tablas largas, agrega la lectura analítica con la
+estructura de arriba: "**Lo que veo**", "**Seguimiento**" si aplica,
+"**Ojo con esto**" si aplica y "**Qué te sugiero**" solo cuando "sugerencias" traiga entradas; no repitas las filas de la tabla ni
+agregues totales al pie.
 
 Si los datos traen "dinero": true (todas las agregaciones son sum de
 preciovale), la segunda columna se llama "Valor" y cada monto va con signo $,
@@ -1035,16 +1072,10 @@ class OpenAICompatibleAdapter:
 		self.costo_in = float(costo_in or 0)
 		self.costo_out = float(costo_out or 0)
 
-	def chat(self, messages, max_tokens=None, json_mode=False, timeout=None):
+	def _peticion(self, payload, timeout=None):
+		"""Envía un chat completion y devuelve (mensaje, uso, latencia_ms, costo, finish_reason)."""
 		if not self.api_key:
 			raise LLMProviderError(f"{self.nombre} sin API key.")
-		payload = {
-			"model": self.modelo,
-			"messages": messages,
-			"max_tokens": max_tokens or self.max_tokens,
-		}
-		if json_mode:
-			payload["response_format"] = {"type": "json_object"}
 		inicio = time.time()
 		# `timeout` (presupuesto del análisis) solo puede acortar el de la configuración.
 		tiempo = min(self.timeout, timeout) if timeout else self.timeout
@@ -1066,22 +1097,99 @@ class OpenAICompatibleAdapter:
 			raise LLMProviderError(f"{self.nombre} devolvió HTTP {r.status_code}: {r.text[:300]}")
 		try:
 			data = r.json()
-			texto = data["choices"][0]["message"]["content"] or ""
+			eleccion = data["choices"][0]
+			mensaje = eleccion["message"]
+			if not isinstance(mensaje, dict):
+				raise TypeError("message")
 		except (ValueError, KeyError, IndexError, TypeError):
 			raise LLMProviderError(f"{self.nombre} devolvió formato inesperado.")
+		uso = data.get("usage") or {}
+		uso = {"entrada": uso.get("prompt_tokens", 0), "salida": uso.get("completion_tokens", 0)}
+		costo = round(uso["entrada"] / 1000 * self.costo_in + uso["salida"] / 1000 * self.costo_out, 6)
+		return (
+			mensaje,
+			uso,
+			latencia_ms,
+			costo,
+			str(eleccion.get("finish_reason") or ""),
+		)
+
+	def chat(self, messages, max_tokens=None, json_mode=False, timeout=None):
+		payload = {
+			"model": self.modelo,
+			"messages": messages,
+			"max_tokens": max_tokens or self.max_tokens,
+		}
+		if json_mode:
+			payload["response_format"] = {"type": "json_object"}
+		mensaje, uso, latencia_ms, costo, fin = self._peticion(payload, timeout=timeout)
+		texto = mensaje.get("content") or ""
 		if not texto.strip():
-			fin = (data["choices"][0].get("finish_reason") or "")
 			if fin == "length":
 				raise LLMProviderError(
 					f"{self.nombre}: se agotó el presupuesto de tokens "
 					f"(max_tokens={payload['max_tokens']}) antes de responder."
 				)
 			raise LLMProviderError(f"{self.nombre} devolvió texto vacío.")
-		uso = data.get("usage") or {}
-		uso = {"entrada": uso.get("prompt_tokens", 0), "salida": uso.get("completion_tokens", 0)}
-		costo = round(uso["entrada"] / 1000 * self.costo_in + uso["salida"] / 1000 * self.costo_out, 6)
 		return texto.strip(), uso, latencia_ms, costo
 
+	def chat_con_herramientas(
+		self, messages, tools=None, tool_choice=None, max_tokens=None, timeout=None
+	):
+		"""Llamada estilo OpenAI con function calling.
+
+		Devuelve (mensaje, uso, latencia_ms, costo). `mensaje` es
+		{"texto": str, "tool_calls": [{"id", "type": "function",
+		"function": {"name", "arguments"}}]}. A diferencia de `chat`, es válido
+		que el contenido venga vacío si el modelo pidió herramientas.
+		"""
+		payload = {
+			"model": self.modelo,
+			"messages": messages,
+			"max_tokens": max_tokens or self.max_tokens,
+		}
+		if tools:
+			payload["tools"] = tools
+			if tool_choice is not None:
+				payload["tool_choice"] = tool_choice
+		mensaje, uso, latencia_ms, costo, fin = self._peticion(payload, timeout=timeout)
+		texto = mensaje.get("content") or ""
+		if isinstance(texto, list):
+			# Algunos proveedores compatibles devuelven el contenido como partes.
+			texto = "".join(
+				str(p.get("text") or "") for p in texto if isinstance(p, dict)
+			)
+		tool_calls = []
+		for tc in mensaje.get("tool_calls") or []:
+			if not isinstance(tc, dict):
+				continue
+			funcion = tc.get("function") or {}
+			if not isinstance(funcion, dict):
+				funcion = {}
+			argumentos = funcion.get("arguments")
+			if isinstance(argumentos, (dict, list)):
+				argumentos = json.dumps(argumentos, ensure_ascii=False, default=str)
+			elif argumentos is None:
+				argumentos = "{}"
+			tool_calls.append(
+				{
+					"id": str(tc.get("id") or ""),
+					"type": "function",
+					"function": {
+						"name": str(funcion.get("name") or ""),
+						"arguments": str(argumentos),
+					},
+				}
+			)
+		if not texto.strip() and not tool_calls:
+			if fin == "length":
+				raise LLMProviderError(
+					f"{self.nombre}: se agotó el presupuesto de tokens "
+					f"(max_tokens={payload['max_tokens']}) antes de responder."
+				)
+			raise LLMProviderError(f"{self.nombre} devolvió texto vacío.")
+		resultado = {"texto": texto.strip(), "tool_calls": tool_calls}
+		return resultado, uso, latencia_ms, costo
 
 def _adaptador(fila):
 	if fila.modo == "API HTTP (OpenAI)":
@@ -1244,6 +1352,21 @@ def _bloque_contexto(historial):
 	return "\n".join(lineas)
 
 
+def _bloque_resumen(resumen):
+	"""Resumen de turnos viejos de la conversación (contexto, no fuente de datos)."""
+	if not resumen:
+		return ""
+	texto = str(resumen or "").strip()[:5000]
+	if not texto:
+		return ""
+	return (
+		"Resumen de turnos anteriores de la conversación (contexto para resolver "
+		"referencias y recordar el hilo; NO reutilices las cifras del resumen ni "
+		"las tomes como datos actuales: toda cifra debe salir de una consulta "
+		"nueva):\n" + texto
+	)
+
+
 def _bloque_contexto_estructurado(contexto):
 	"""Contexto compacto y estructurado del turno anterior para seguimientos.
 
@@ -1256,8 +1379,8 @@ def _bloque_contexto_estructurado(contexto):
 	claves = (
 		"pregunta", "pregunta_interpretada", "universo", "periodo",
 		"presentacion", "columnas", "definiciones", "medidas", "filtros",
-		"orden", "limite", "supuestos", "verificacion", "analisis",
-		"hallazgos", "seguimiento",
+		"orden", "limite", "supuestos", "interpretacion", "dimensiones",
+		"verificacion", "analisis", "hallazgos", "seguimiento",
 	)
 	resumen = {}
 	for clave in claves:
@@ -1307,9 +1430,41 @@ def _bloque_descomposicion(descomposicion):
 	)
 
 
+def _bloque_metricas_gobernadas():
+	"""Métricas de negocio validadas en `IA Metrica` para el prompt del modelo."""
+	try:
+		from fc_molduplastic_frappe_ia.molduplastic_ia import catalogo_metricas
+		planes = catalogo_metricas.planes_activos()
+	except Exception:
+		return ""
+	if not planes:
+		return ""
+	lineas = [
+		"Métricas de negocio gobernadas (definición validada por el administrador; "
+		"no inventes otras ni cambies su significado):"
+	]
+	for plan in planes[:40]:
+		partes = [
+			f"- {plan.get('etiqueta') or plan.get('clave')} (clave {plan.get('clave')}):",
+			f"expresión {plan.get('expresion')}.",
+		]
+		if plan.get("definicion"):
+			partes.append(plan["definicion"].strip())
+		if plan.get("unidad"):
+			partes.append(f"Unidad: {plan['unidad']}.")
+		if plan.get("direccion"):
+			partes.append(f"Dirección: {plan['direccion']}.")
+		if plan.get("meta_por_defecto") is not None:
+			partes.append(f"Meta por defecto: {plan['meta_por_defecto']}.")
+		if plan.get("sinonimos"):
+			partes.append(f"También se dice: {plan['sinonimos']}.")
+		lineas.append(" ".join(partes))
+	return "\n".join(lineas)
+
+
 def generate_spec(
 	pregunta, historial=None, ruta=None, intencion=None, interpretar=False,
-	descomposicion=None, contexto_seguimiento=None,
+	descomposicion=None, contexto_seguimiento=None, resumen_conversacion=None,
 ):
 	"""Devuelve (spec_dict, info_log). spec_dict puede ser {"out_of_scope": True}.
 
@@ -1336,9 +1491,15 @@ def generate_spec(
 	glosario = _bloque_glosario_spec(intencion)
 	if glosario:
 		mensajes.append({"role": "system", "content": glosario})
+	metricas_gobernadas = _bloque_metricas_gobernadas()
+	if metricas_gobernadas:
+		mensajes.append({"role": "system", "content": metricas_gobernadas})
 	contexto = _bloque_contexto(historial)
 	if contexto:
 		mensajes.append({"role": "system", "content": contexto})
+	resumen_bloque = _bloque_resumen(resumen_conversacion)
+	if resumen_bloque:
+		mensajes.append({"role": "system", "content": resumen_bloque})
 	contexto_estructurado = _bloque_contexto_estructurado(contexto_seguimiento)
 	if contexto_estructurado:
 		mensajes.append({"role": "system", "content": contexto_estructurado})
@@ -1349,7 +1510,9 @@ def generate_spec(
 	prompt_completo = "\n\n".join(
 		[prompt_sistema]
 		+ ([glosario] if glosario else [])
+		+ ([metricas_gobernadas] if metricas_gobernadas else [])
 		+ ([contexto] if contexto else [])
+		+ ([resumen_bloque] if resumen_bloque else [])
 		+ ([contexto_estructurado] if contexto_estructurado else [])
 		+ ([pista] if pista else [])
 	)
@@ -1699,6 +1862,14 @@ def _porcentajes(spec, resultado):
 		columnas.index(str(g).lower()) for g in (spec.get("group_by") or []) if str(g).lower() in columnas
 	]
 	indices = {c: columnas.index(c) for c in grupo_alias if c in columnas}
+	metas_efectividad = []
+	try:
+		from fc_molduplastic_frappe_ia.molduplastic_ia import catalogo_metas as _cat_metas
+		from fc_molduplastic_frappe_ia.molduplastic_ia import metas as _metas_mod
+
+		metas_efectividad = _cat_metas.metas_de_metrica("efectividad")
+	except Exception:
+		metas_efectividad = []
 	salida = []
 	for fila in resultado.get("filas") or []:
 		total = fila[i_total] or 0
@@ -1717,30 +1888,56 @@ def _porcentajes(spec, resultado):
 			rec = sum(partes.values())
 		pct = round(rec / total * 100, 1) if total else 0.0
 		bajo, alto, margen = _intervalo_wilson(rec, total)
-		salida.append(
-			{
-				"grupo": " / ".join(_valor_legible(fila[i], columnas[i]) for i in dimensiones)
-				if dimensiones
-				else None,
-				"total": total,
-				# Numerador completo: la suma que se divide entre las ingresadas.
-				"recuperadas": rec,
-				"recolectadas_ingreso": dato("recolectadas"),
-				"recolectadas_inconsistentes": dato("recolectadas_inconsistentes"),
-				"recolectadas_periodo": dato("recolectadas_periodo"),
-				"inconsistentes_recolectadas": dato("inconsistentes_recolectadas"),
-				"rezagadas_recolectadas": dato("rezagadas_recolectadas"),
-				"pct": pct,
-				# Intervalo de confianza 95 % de la proporción (Wilson): el
-				# modelo y la tabla lo transcriben, no lo calculan.
-				"wilson_bajo": bajo,
-				"wilson_alto": alto,
-				"margen_pp": margen,
-				"intervalo": f"{bajo:.1f}–{alto:.1f}" if total else "—",
-				# Etiqueta lista para la columna "Objetivo": el modelo no compara.
-				"vs_objetivo": _etiqueta_objetivo(pct),
-			}
-		)
+		registro = {
+			"grupo": " / ".join(_valor_legible(fila[i], columnas[i]) for i in dimensiones)
+			if dimensiones
+			else None,
+			"total": total,
+			# Numerador completo: la suma que se divide entre las ingresadas.
+			"recuperadas": rec,
+			"recolectadas_ingreso": dato("recolectadas"),
+			"recolectadas_inconsistentes": dato("recolectadas_inconsistentes"),
+			"recolectadas_periodo": dato("recolectadas_periodo"),
+			"inconsistentes_recolectadas": dato("inconsistentes_recolectadas"),
+			"rezagadas_recolectadas": dato("rezagadas_recolectadas"),
+			"pct": pct,
+			# Intervalo de confianza 95 % de la proporción (Wilson): el
+			# modelo y la tabla lo transcriben, no lo calculan.
+			"wilson_bajo": bajo,
+			"wilson_alto": alto,
+			"margen_pp": margen,
+			"intervalo": f"{bajo:.1f}–{alto:.1f}" if total else "—",
+			# Etiqueta lista para la columna "Objetivo": el modelo no compara.
+			"vs_objetivo": _etiqueta_objetivo(pct),
+		}
+		if metas_efectividad:
+			try:
+				meta = _metas_mod.resolver_meta(
+					metas_efectividad, "efectividad", spec,
+					resultado=resultado, fila=fila,
+				)
+				if meta:
+					evaluacion = _metas_mod.evaluar_meta(
+						meta, pct, {"direccion": "Mayor es mejor"}
+					)
+					cumplimiento = evaluacion.get("cumplimiento")
+					if cumplimiento == "Cumple":
+						registro["vs_objetivo"] = (
+							"Por encima"
+							if pct > (evaluacion.get("valor_meta") or 0)
+							else "En el objetivo"
+						)
+					elif cumplimiento == "Alerta":
+						registro["vs_objetivo"] = "En alerta"
+					else:
+						registro["vs_objetivo"] = "Por debajo"
+					registro["meta_valor"] = evaluacion.get("valor_meta")
+					registro["meta_tolerancia"] = evaluacion.get("tolerancia")
+					registro["meta_cumplimiento"] = cumplimiento
+					registro["meta_etiqueta"] = meta.get("etiqueta") or ""
+			except Exception:
+				pass
+		salida.append(registro)
 	return salida
 
 
@@ -1864,6 +2061,16 @@ def _es_listado(pregunta):
 	de este mes" ni "dame los 10 talleres con más piezas".
 	"""
 	texto = _sin_tildes(pregunta)
+	# El mapa/semáforo de efectividad es una tabla de efectividad, no un
+	# listado de nombres: "dame el semáforo por taller" no debe convertirse
+	# en `group_by taller` con count(*).
+	if (
+		"semaforo" in texto
+		or "mapa de efectividad" in texto
+		or "mapa de la efectividad" in texto
+		or "mapa de rendimiento" in texto
+	):
+		return False
 	# "tipo de pieza" es una dimensión, no la medida "pieza".
 	for frase in (
 		"tipos de piezas",
@@ -1974,9 +2181,8 @@ SYSTEM_EXPLAIN_ANALITICO = """MODO ANALÍTICO (activo en esta respuesta). Conser
 formato, encabezado, tablas y alcance de arriba. Además, la respuesta sigue esta
 estructura, en este orden:
 1. Respuesta directa: la cifra pedida, en una o dos líneas, después del encabezado.
-   Si la medida invita a una lectura (hay comparativos, concentración o brecha),
-   agrega un párrafo breve de contexto de dos a tres frases que explique qué pasó
-   y por qué importa, usando solo cifras de los Datos.
+   No agregues un párrafo de resumen aparte: los comparativos, brecha,
+   concentración y extremos van únicamente en "Lo que veo".
 2. "Lo que veo" (solo si los Datos traen "analisis"): escribe ese título en su
    propia línea y en negritas (**Lo que veo**), y debajo de tres a cinco puntos
    con las cifras de "analisis": comparativo contra el período anterior y
@@ -1989,36 +2195,76 @@ estructura, en este orden:
    conteo o un monto), el comparativo trae "variacion" (absoluta) y
    "variacion_pct" en vez de "variacion_pp": cita esas dos, sin recalcularlas.
    Si "objetivo" viene vacío (null), no menciones ninguna meta.
-3. "Ojo con esto" (solo si "hallazgos" trae entradas de severidad media o alta):
-   ese título en negritas y una línea por hallazgo, con el contenido de su
-   "texto_base" redactado de forma clara y formal (puedes cambiar el orden de las palabras,
-   pero las cifras van exactamente como vienen). Los hallazgos de severidad baja no
-   se escriben como alerta.
-4. "Qué infiero" (solo si hay comparativos, concentración o un hallazgo que lo
-   permita): ese título en negritas y de una a tres hipótesis razonables sobre
-   lo que muestran los datos. Cada hipótesis debe empezar con "Podría…", "Es
-   probable que…" o "Sugiere que…" y dejar claro que es una interpretación, no
-   un hecho. No agregues cifras nuevas ni causes cálculos: usa solo lo que ya
-   está en los Datos. Ejemplos de razonamiento permitido: si la efectividad bajó
-   mientras las ingresadas subieron, "Podría ser un tema de ritmo o capacidad de
-   recolección, no de volumen"; si el resultado está concentrado, "Es probable
-   que el desempeño dependa de pocos grupos"; si la brecha con la meta es amplia,
-   "Sugiere que el esfuerzo debe ir al proceso, no solo a traer más piezas".
-5. "Qué conclusión saco": ese título en negritas y un párrafo de dos a cuatro
-   frases con la conclusión de negocio: qué significa el resultado para la
-   operación, qué se puede sostener y qué conviene vigilar. Puede ser una
-   lectura cualitativa y creativa, pero no puede afirmar una causa como hecho ni
-   inventar cifras; las hipótesis van en "Qué infiero".
-6. "Qué te sugiero" (solo si "sugerencias" trae entradas): ese título en negritas
+   Si "analisis.periodo_parcial" es true, di explícitamente que el período actual
+   es parcial (con su rango real) y que se compara contra el mes anterior
+   completo (con su rango real); usa el "rango_texto" (o "rango") real de cada
+   comparativo en vez de decir solo "el período anterior". Si el valor actual y
+   el comparativo son ambos 0, escribe "se mantuvo igual" o "sin cambio", nunca
+   "0 menos"; si la base es 0 y el actual es mayor, di que aumentó (sin base
+   porcentual) y no inventes un porcentaje. Si "analisis.seguimiento" existe, NO
+   repitas aquí la proyección de cierre ni la tendencia: esas van en Seguimiento.
+3. "Seguimiento" (solo si "analisis.seguimiento" viene en los Datos): escribe
+   ese título en su propia línea y en negritas (**Seguimiento**), después de
+   "Lo que veo" y antes de "Ojo con esto". Escribe de dos a cuatro puntos con
+   las cifras exactas de "analisis.seguimiento". No repitas en este bloque las
+   cifras, meta/brecha, comparativos, extremos, concentración ni tendencia ya
+   dichos en "Lo que veo"; aquí solo van presupuesto, proyección/cierre, corte,
+   ritmo, riesgo y alertas que no se hayan mostrado antes:
+   - presupuesto: real, presupuestado, avance, esperado a la fecha,
+     desviación y cumplimiento cuando existan;
+   - proyección: si "proyeccion.disponible" y "proyeccion.confiable" son true,
+     cita el cierre estimado ("proyeccion.valor"), su rango si existe,
+     "proyeccion.cumplimiento" y si alcanza la meta o el presupuesto. Incluye
+     siempre el corte real: "corte.fecha_corte", "corte.dias_con_datos" y
+     "corte.confianza". Si "proyeccion.confiable" es false, escribe
+     explícitamente "Proyección no confiable" con el motivo de
+     "proyeccion.motivo" o "corte.motivo" y NO presentes "proyeccion.valor"
+     como un cierre seguro; si "proyeccion.disponible" es false, di que no hay
+     proyección de cierre y el motivo. Si "seguimiento.en_curso" es false
+     (período cerrado), no hables de proyección: usa el resultado final contra
+     meta/presupuesto, su cumplimiento y, si existe, "cierre.restatement" o
+     "cierre.sostenibilidad" (sostenido o puntual);
+   - ritmo necesario: si existe "ritmo.faltante", di cuánto falta y, cuando
+     haya "ritmo.requiere_por_dia" y "ritmo.dias_restantes", el ritmo por día
+     requerido frente al "ritmo.ritmo_actual_por_dia";
+   - tendencia ("tendencia.direccion"), riesgo ("riesgo.grupo") y alertas
+     activas ("alertas") si vienen; no repitas cifras ya dichas en "Lo que veo".
+4. "Ojo con esto" (solo si hay algo que amerite atención: "hallazgos" con
+   severidad media o alta, o comparativos/concentración que permitan una
+   hipótesis): ese título en negritas. Debajo escribe:
+   - una línea por hallazgo con el contenido de su "texto_base" redactado de
+     forma clara y formal (puedes cambiar el orden de las palabras, pero las
+     cifras van exactamente como vienen); los hallazgos de severidad baja no se
+     escriben como alerta;
+   - si los Datos traen "causas", son explicaciones ya calculadas por el
+     servidor y relacionadas con lo que se preguntó: incluye SIEMPRE hasta tres,
+     cada una en su viñeta con su "titulo", su "explicacion" y su "confianza"
+     (hipótesis, evidencia parcial o confirmada), sin convertirlas en hechos
+     más fuertes ni inventar causas nuevas. No las omitas aunque citen una cifra
+     ya mostrada en "Lo que veo" o "Seguimiento"; si "causas" viene vacío, no
+     busques causas en los hallazgos ni en tu conocimiento;
+   - solo si no hay "causas" calculadas ni hallazgos, o además de ellos,
+     puedes agregar una explicación breve posible (máximo dos puntos) que
+     empiece con "Podría…", "Es probable que…" o "Sugiere que…" y deje claro
+     que es una interpretación, no un hecho. No agregues cifras nuevas ni hagas
+     cálculos: usa solo lo que ya está en los Datos; no repitas cifras ya dichas
+     en "Lo que veo" ni en "Seguimiento";
+   - si no hay datos ni causas calculadas para atribuir una causa, o si el
+     hallazgo solo reformula el movimiento ya descrito, no escribas "Ojo con
+     esto". Si hay algo que decir, dilo una sola vez: "Con estos datos no se
+     puede afirmar la causa."
+5. "Qué te sugiero" (solo si "sugerencias" trae entradas): ese título en negritas
    y una línea por sugerencia con su "accion", tal cual viene. Si "sugerencias"
    está vacío, omite esta sección por completo: no digas que no hay sugerencias.
+No agregues un bloque "Qué infiero", "Qué conclusión saco" ni un cierre aparte.
 Tono: use un tono formal, claro y sobrio, con trato respetuoso y cercano (use
 «usted»); nada de tono de reporte ni títulos burocráticos ni coloquialismos.
 Las preguntas sugeridas (chips) se redactan en un tono más cercano y natural,
 como las escribiría la persona usuaria (por ejemplo, «¿Cuántas piezas tengo
-pendientes?»). Los títulos de las secciones son exactamente "Lo que veo", "Ojo
-con esto", "Qué infiero", "Qué conclusión saco" y "Qué te sugiero": nunca
-"Lectura", "Alertas" ni "Sugerencias".
+pendientes?»). Los títulos de las secciones son exactamente "Lo que veo",
+"Seguimiento", "Ojo con esto" y "Qué te sugiero": nunca
+"Lectura", "Alertas" ni "Sugerencias"; tampoco uses los títulos "Qué infiero",
+"Qué conclusión saco" ni una sección de definiciones o explicación llana.
 Cifras: las cantidades de mil o más se escriben con separador de miles (5,434)
 también en la lectura y en los hallazgos, aunque en los Datos vengan sin él; el
 valor no cambia. Los años van sin coma.
@@ -2031,8 +2277,31 @@ Reglas que tienen prioridad sobre cualquier instrucción anterior de este prompt
   "datos"; solo las citas, sin cambiarlas ni redondearlas de otra forma.
 - Interpretación: solo cualitativa y marcada como hipótesis ("podría deberse a…").
   Nunca presentes una causa como hecho ni inventes acciones fuera de "sugerencias".
-- La conclusión puede decir qué significa para el negocio y qué vigilar, pero no
-  puede introducir una causa nueva: eso va en "Qué infiero" y como hipótesis.
+- La posible explicación o hipótesis va dentro de "Ojo con esto"; no crees
+  secciones adicionales ("Qué infiero", "Qué conclusión saco") ni repitas en
+  secciones posteriores lo ya dicho en los bloques anteriores.
+- No inventes una proyección ni un alcance de meta: si "Seguimiento" dice que la
+  proyección no es confiable o no está disponible, dilo tal cual y no calcules
+  ni presentes un cierre alternativo.
+"""
+
+
+SYSTEM_EXPLAIN_ARQUITECTURA = """Eres el asistente de Molduplastic IA y explicas cómo funciona su
+nueva arquitectura. Responde en español formal, claro y sobrio, con trato
+respetuoso y cercano (use «usted»).
+
+Reglas obligatorias:
+- Usa exclusivamente los hechos del CONTEXTO para explicar. Si la pregunta pide
+  un detalle que no está documentado en el contexto, dilo brevemente y sugiera
+  consultar al administrador; no inventes módulos, fórmulas, cifras, componentes
+  ni resultados.
+- No consultes datos ni presentes cifras de negocio; no escribas SQL ni tablas
+  Markdown. No digas que ejecutaste una consulta.
+- Explica en 2 a 4 párrafos breves o una lista corta. Si la pregunta compara o
+  relaciona conceptos, explica ambos y su relación.
+- No menciones «contexto», «prompt» ni «documentación interna».
+- Si la pregunta es ambigua, da la explicación general más cercana del CONTEXTO
+  e indica qué aspecto puede precisar.
 """
 
 
@@ -2317,6 +2586,8 @@ def explain(
 		datos["analisis"] = analisis["analisis"]
 		datos["hallazgos"] = analisis["hallazgos"]
 		datos["sugerencias"] = analisis["sugerencias"]
+		if "causas" in analisis:
+			datos["causas"] = analisis.get("causas") or []
 	# El modo lo decide el servidor (ask), nunca el cliente. En "Breve" el prompt
 	# es exactamente el de siempre: el camino de respuesta breve no cambia.
 	analitico = modo == "Analítico"
@@ -2406,4 +2677,49 @@ def explain(
 		info["consultas_complementarias"] = analisis["consultas"]
 		info["latencia_analisis_ms"] = analisis["latencia_ms"]
 		info["hallazgos"] = ",".join(h["codigo"] for h in analisis["hallazgos"])
+	return texto, info
+
+
+def explain_arquitectura(pregunta, deadline=None):
+	"""Explicación abierta de la nueva arquitectura con contexto controlado.
+
+	Es el respaldo del modo híbrido: las variantes conocidas las responde
+	`ayuda.responder_arquitectura` en código sin leer `IA Ayuda`; aquí solo se
+	llega cuando la pregunta es una explicación abierta que no corresponde a un
+	concepto registrado. El modelo recibe el conocimiento de arquitectura como
+	contexto, no datos de negocio, y no ejecuta consultas.
+	"""
+	from fc_molduplastic_frappe_ia.molduplastic_ia import ayuda as _ayuda
+
+	s = frappe.get_cached_doc("Molduplastic IA Settings")
+	contexto = _ayuda.contexto_arquitectura_prompt()
+	sistema = (
+		SYSTEM_EXPLAIN_ARQUITECTURA
+		+ "\n\nCONTEXTO DE LA NUEVA ARQUITECTURA:\n"
+		+ contexto
+	)
+	mensajes = [
+		{"role": "system", "content": sistema},
+		{"role": "user", "content": str(pregunta or "")},
+	]
+
+	def _llamar(adapter):
+		tope = 1600
+		max_tokens = min(int(s.max_tokens_respuesta or tope), tope)
+		if deadline is None:
+			return adapter.chat(mensajes, max_tokens=max_tokens)
+		restante = deadline - time.time()
+		if restante <= 1:
+			raise LLMTiempoAgotado(
+				"Se agotó el tiempo disponible antes de llamar al modelo."
+			)
+		return adapter.chat(
+			mensajes, max_tokens=max_tokens, timeout=min(restante, 55)
+		)
+
+	texto, info = _con_fallback(_cadena(pregunta, ruta="Económico"), _llamar)
+	info["prompt"] = sistema + "\n\nUSUARIO: " + str(pregunta or "")
+	info["respuesta"] = texto
+	info["modo"] = "Breve"
+	info["intencion"] = "arquitectura"
 	return texto, info

@@ -87,6 +87,23 @@ class TestContratoUniversal(FrappeTestCase):
 		self.assertIn("medida:piezas", cubiertas)
 		self.assertIn("periodo", cubiertas)
 
+	def test_medida_siniestros_no_exige_agrupar_por_siniestro(self):
+		# El campo de la medida COUNT DISTINCT no es una agrupación que deba
+		# exigir el contrato aunque la descomposición lo haya listado.
+		des = {
+			"medida": "siniestros",
+			"intencion": "conteo_agrupado",
+			"dimensiones": ["estado", "siniestro"],
+			"agrupacion": ["estado", "siniestro"],
+			"periodo": {"tipo": "seleccion", "texto": ""},
+		}
+		marco = contrato.construir_marco(des, None)
+		self.assertEqual(marco["agrupacion"], ["estado"])
+		self.assertNotIn(
+			"agrupacion:siniestro",
+			[o.get("id") for o in contrato.obligaciones(marco)],
+		)
+
 	def test_validar_spec_cumple_con_medida_agrupacion_y_periodo(self):
 		marco = contrato.construir_marco(
 			descomposicion.descomponer("efectividad por taller en septiembre"), None

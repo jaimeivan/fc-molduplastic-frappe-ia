@@ -100,14 +100,16 @@ def extremos(filas, min_base=0):
 	peor = min(elegibles, key=lambda f: f["pct"])
 	atipicos = []
 	if len(elegibles) >= 5:
-		valores = [f["pct"] for f in elegibles]
-		media = sum(valores) / len(valores)
-		desv = math.sqrt(sum((v - media) ** 2 for v in valores) / len(valores))
-		if desv > 0:
-			for f in elegibles:
-				z = (f["pct"] - media) / desv
-				if abs(z) >= 2:
-					atipicos.append({**resumen(f), "z": round(z, 2)})
+		muestras = [{"grupo": f["grupo"], "valor": f["pct"]} for f in elegibles]
+		for hallado in anomalias_robustas(muestras, campo="valor", min_grupos=5):
+			fuente = next(f for f in elegibles if f["grupo"] == hallado["grupo"])
+			atipicos.append(
+				{
+					**resumen(fuente),
+					"z": hallado["z_robusto"],
+					"criterio": hallado["criterio"],
+				}
+			)
 	return {"mejor": resumen(mejor), "peor": resumen(peor), "atipicos": atipicos}
 
 
@@ -132,14 +134,16 @@ def extremos_de_valores(filas, min_base=0):
 	peor = min(elegibles, key=lambda f: f["valor"])
 	atipicos = []
 	if len(elegibles) >= 5:
-		valores = [f["valor"] for f in elegibles]
-		media = sum(valores) / len(valores)
-		desv = math.sqrt(sum((v - media) ** 2 for v in valores) / len(valores))
-		if desv > 0:
-			for f in elegibles:
-				z = (f["valor"] - media) / desv
-				if abs(z) >= 2:
-					atipicos.append({**resumen(f), "z": round(z, 2)})
+		muestras = [{"grupo": f["grupo"], "valor": f["valor"]} for f in elegibles]
+		for hallado in anomalias_robustas(muestras, campo="valor", min_grupos=5):
+			fuente = next(f for f in elegibles if f["grupo"] == hallado["grupo"])
+			atipicos.append(
+				{
+					**resumen(fuente),
+					"z": hallado["z_robusto"],
+					"criterio": hallado["criterio"],
+				}
+			)
 	return {"mejor": resumen(mejor), "peor": resumen(peor), "atipicos": atipicos}
 
 
@@ -155,3 +159,484 @@ def tendencia(serie):
 		salida.append({"periodo": etiqueta, "valor": valor, "diferencia": absoluta})
 		previo = valor
 	return salida
+
+
+# --- Estadística robusta y pronóstico (punto 2 de la arquitectura) ---------
+
+def mediana(valores):
+	limpios = sorted(float(v) for v in valores if v is not None)
+	n = len(limpios)
+	if not n:
+		return None
+	medio = n // 2
+	if n % 2:
+		return limpios[medio]
+	return (limpios[medio - 1] + limpios[medio]) / 2.0
+
+
+def mad(valores):
+	"""Desviación absoluta mediana (MAD) de una lista de valores."""
+	centro = mediana(valores)
+	if centro is None:
+		return None
+	desviaciones = [abs(float(v) - centro) for v in valores if v is not None]
+	return mediana(desviaciones)
+
+
+def cuartiles(valores):
+	"""(Q1, Q3) con interpolación lineal tipo percentil (R type 7)."""
+	limpios = sorted(float(v) for v in valores if v is not None)
+	if not limpios:
+		return None, None
+
+	def _p(q):
+		pos = (len(limpios) - 1) * q
+		base = int(math.floor(pos))
+		resto = pos - base
+		if base + 1 >= len(limpios):
+			return limpios[-1]
+		return limpios[base] * (1 - resto) + limpios[base + 1] * resto
+
+	return _p(0.25), _p(0.75)
+
+
+def anomalias_robustas(filas, campo="valor", min_grupos=5, umbral=3.5):
+	"""Valores atípicos con MAD/IQR y respaldo clásico cuando no hay dispersión.
+
+	Cada fila es un dict con `grupo` y `campo` (numérico). Con al menos
+	`min_grupos` valores devuelve los atípicos con `criterio` mad/iqr/clasico.
+	Si MAD e IQR son cero (mayoría constante) usa media/desviación como
+	respaldo para no perder un valor claramente fuera de patrón.
+	"""
+	elegibles = [
+		f for f in (filas or [])
+		if isinstance(f, dict) and f.get(campo) is not None
+	]
+	if len(elegibles) < int(min_grupos or 5):
+		return []
+	valores = [float(f[campo]) for f in elegibles]
+	centro = mediana(valores)
+	desv_mediana = mad(valores)
+	q1, q3 = cuartiles(valores)
+	iqr = (q3 - q1) if q1 is not None and q3 is not None else 0.0
+	hallazgos = []
+	if desv_mediana and desv_mediana > 0:
+		for fila, valor in zip(elegibles, valores):
+			z = 0.6745 * (valor - centro) / desv_mediana
+			if abs(z) >= umbral:
+				hallazgos.append({
+					"grupo": fila.get("grupo"), campo: fila.get(campo),
+					"z_robusto": round(z, 2), "criterio": "mad",
+					"mediana": centro, "mad": desv_mediana, "iqr": iqr,
+				})
+		return hallazgos
+	if iqr > 0:
+		limite_inf = q1 - 1.5 * iqr
+		limite_sup = q3 + 1.5 * iqr
+		for fila, valor in zip(elegibles, valores):
+			if valor < limite_inf or valor > limite_sup:
+				z = (valor - centro) / (iqr / 1.349)
+				hallazgos.append({
+					"grupo": fila.get("grupo"), campo: fila.get(campo),
+					"z_robusto": round(z, 2), "criterio": "iqr",
+					"mediana": centro, "mad": desv_mediana, "iqr": iqr,
+				})
+		return hallazgos
+	# Sin dispersión robusta (p. ej. mayoría exactamente igual): respaldo clásico.
+	media = sum(valores) / len(valores)
+	desv = math.sqrt(sum((v - media) ** 2 for v in valores) / len(valores))
+	if desv <= 0:
+		return []
+	for fila, valor in zip(elegibles, valores):
+		z = (valor - media) / desv
+		if abs(z) >= 2:
+			hallazgos.append({
+				"grupo": fila.get("grupo"), campo: fila.get(campo),
+				"z_robusto": round(z, 2), "criterio": "clasico",
+				"mediana": centro, "mad": desv_mediana, "iqr": iqr,
+			})
+	return hallazgos
+
+
+def drivers_de_cambio(actuales, anteriores):
+	"""Aporte de cada grupo a la variación total entre dos períodos.
+
+	`actuales` y `anteriores` son mapas {grupo: valor}. Devuelve el delta total,
+	los grupos ordenados por aporte absoluto, la contribución al cambio y el peso
+	del cambio absoluto (útil cuando los deltas se cancelan).
+	"""
+	actuales = actuales if isinstance(actuales, dict) else {}
+	anteriores = anteriores if isinstance(anteriores, dict) else {}
+	claves = list(actuales.keys()) + [k for k in anteriores if k not in actuales]
+	drivers = []
+	total_delta = 0.0
+	total_abs = 0.0
+	for grupo in claves:
+		actual = actuales.get(grupo) or 0
+		anterior = anteriores.get(grupo) or 0
+		try:
+			actual = float(actual)
+			anterior = float(anterior)
+		except (TypeError, ValueError):
+			continue
+		delta = actual - anterior
+		total_delta += delta
+		total_abs += abs(delta)
+		drivers.append({
+			"grupo": grupo, "valor": actual, "anterior": anterior,
+			"delta": round(delta, 4),
+		})
+	for driver in drivers:
+		driver["contribucion_pct"] = (
+			round(driver["delta"] / total_delta * 100, 1) if total_delta else None
+		)
+		driver["peso_cambio_pct"] = (
+			round(abs(driver["delta"]) / total_abs * 100, 1) if total_abs else 0
+		)
+	drivers.sort(key=lambda d: abs(d["delta"]), reverse=True)
+	return {
+		"delta_total": round(total_delta, 4),
+		"drivers": drivers,
+		"principales": [d["grupo"] for d in drivers[:3]],
+	}
+
+
+def descomposicion_tasa(actuales, anteriores):
+	"""Efecto tasa vs efecto mezcla al comparar dos períodos de una razón.
+
+	`actuales` y `anteriores`: {grupo: {"numerador": n, "denominador": d}}.
+	La identidad usada es:
+	  tasa_actual − tasa_anterior = efecto_tasa + efecto_mezcla + interacción
+	con la mezcla como peso del denominador de cada grupo.
+	"""
+	actuales = actuales if isinstance(actuales, dict) else {}
+	anteriores = anteriores if isinstance(anteriores, dict) else {}
+	grupos = list(actuales.keys()) + [g for g in anteriores if g not in actuales]
+	total_num_a = total_den_a = 0.0
+	total_num_p = total_den_p = 0.0
+	datos = {}
+	for grupo in grupos:
+		a = actuales.get(grupo) or {}
+		p = anteriores.get(grupo) or {}
+		try:
+			na, da = float(a.get("numerador") or 0), float(a.get("denominador") or 0)
+			np_, dp = float(p.get("numerador") or 0), float(p.get("denominador") or 0)
+		except (TypeError, ValueError):
+			continue
+		total_num_a += na
+		total_den_a += da
+		total_num_p += np_
+		total_den_p += dp
+		datos[grupo] = (na, da, np_, dp)
+	if not total_den_a or not total_den_p:
+		return None
+	tasa_a = total_num_a / total_den_a
+	tasa_p = total_num_p / total_den_p
+	efecto_tasa = efecto_mezcla = interaccion = 0.0
+	detalle = []
+	for grupo, (na, da, np_, dp) in datos.items():
+		rate_a = (na / da) if da else 0.0
+		rate_p = (np_ / dp) if dp else 0.0
+		wa = (da / total_den_a) if total_den_a else 0.0
+		wp = (dp / total_den_p) if total_den_p else 0.0
+		tasa_i = wp * (rate_a - rate_p)
+		mezcla_i = (wa - wp) * rate_p
+		inter_i = (wa - wp) * (rate_a - rate_p)
+		efecto_tasa += tasa_i
+		efecto_mezcla += mezcla_i
+		interaccion += inter_i
+		detalle.append({
+			"grupo": grupo,
+			"tasa_actual_pct": round(rate_a * 100, 2),
+			"tasa_anterior_pct": round(rate_p * 100, 2),
+			"peso_actual": round(wa, 4),
+			"peso_anterior": round(wp, 4),
+			"efecto_tasa_pp": round(tasa_i * 100, 2),
+			"efecto_mezcla_pp": round(mezcla_i * 100, 2),
+		})
+	salida = {
+		"tasa_actual_pct": round(tasa_a * 100, 2),
+		"tasa_anterior_pct": round(tasa_p * 100, 2),
+		"diferencia_pp": round((tasa_a - tasa_p) * 100, 2),
+		"efecto_tasa_pp": round(efecto_tasa * 100, 2),
+		"efecto_mezcla_pp": round(efecto_mezcla * 100, 2),
+		"interaccion_pp": round(interaccion * 100, 2),
+		"grupos": detalle,
+	}
+	salida["cuadre_pp"] = round(
+		salida["efecto_tasa_pp"] + salida["efecto_mezcla_pp"] + salida["interaccion_pp"],
+		2,
+	)
+	return salida
+
+
+def estimacion_cierre(total_acumulado, dias_transcurridos, dias_del_periodo):
+	"""Run-rate simple: proyección lineal del cierre con el ritmo actual."""
+	try:
+		total = float(total_acumulado)
+		transcurridos = int(dias_transcurridos)
+		totales = int(dias_del_periodo)
+	except (TypeError, ValueError):
+		return None
+	if transcurridos <= 0 or totales <= 0 or transcurridos > totales:
+		return None
+	promedio = total / transcurridos
+	estimado = promedio * totales
+	return {
+		"metodo": "run_rate",
+		"dias_transcurridos": transcurridos,
+		"dias_del_periodo": totales,
+		"promedio_por_dia": round(promedio, 2),
+		"total_estimado": round(estimado, 1),
+		"restante_estimado": round(max(estimado - total, 0), 1),
+	}
+
+
+def promedio_movil(serie, ventana=3):
+	"""Promedio móvil de los últimos `ventana` puntos de una serie."""
+	ventana = max(1, int(ventana or 3))
+	puntos = []
+	for item in serie or []:
+		if isinstance(item, (list, tuple)) and len(item) >= 2:
+			etiqueta, valor = item[0], item[1]
+		else:
+			etiqueta, valor = None, item
+		puntos.append((etiqueta, valor))
+	salida = []
+	for i, (etiqueta, valor) in enumerate(puntos):
+		tramo = [v for _, v in puntos[max(0, i - ventana + 1): i + 1] if v is not None]
+		salida.append({
+			"periodo": etiqueta,
+			"valor": valor,
+			"promedio_movil": round(sum(tramo) / len(tramo), 2) if len(tramo) == ventana else None,
+		})
+	return salida
+
+
+def pronostico_lineal(serie, pasos=1):
+	"""Proyección lineal OLS con intervalo de confianza aproximado al 95%."""
+	puntos = []
+	for item in serie or []:
+		if isinstance(item, (list, tuple)) and len(item) >= 2:
+			valor = item[1]
+		else:
+			valor = item
+		if valor is not None:
+			puntos.append(float(valor))
+	n = len(puntos)
+	if n < 2:
+		return None
+	pasos = max(1, int(pasos or 1))
+	xs = list(range(n))
+	media_x = sum(xs) / n
+	media_y = sum(puntos) / n
+	sxx = sum((x - media_x) ** 2 for x in xs)
+	if sxx <= 0:
+		return None
+	sxy = sum((x - media_x) * (y - media_y) for x, y in zip(xs, puntos))
+	paso = sxy / sxx
+	origen = media_y - paso * media_x
+	x_destino = n - 1 + pasos
+	prediccion = origen + paso * x_destino
+	confianza = None
+	if n >= 3:
+		residuos = [y - (origen + paso * x) for x, y in zip(xs, puntos)]
+		var_res = sum(r * r for r in residuos) / (n - 2)
+		se = math.sqrt(max(var_res, 0.0) * (1 + 1 / n + ((x_destino - media_x) ** 2) / sxx))
+		margen = 1.96 * se
+		confianza = {
+			"nivel": 0.95,
+			"bajo": round(prediccion - margen, 2),
+			"alto": round(prediccion + margen, 2),
+		}
+	return {
+		"metodo": "regresion_lineal",
+		"prediccion": round(prediccion, 2),
+		"pendiente": round(paso, 4),
+		"tendencia": "creciente" if paso > 0 else ("decreciente" if paso < 0 else "estable"),
+		"confianza": confianza,
+		"n": n,
+		"pasos": pasos,
+	}
+
+
+def factores_estacionales(historial, estacionalidad=12):
+	"""Promedio por posición estacional (p. ej. ene..dic) y su factor vs media."""
+	estacionalidad = max(1, int(estacionalidad or 12))
+	valores = []
+	for item in historial or []:
+		valor = item[1] if isinstance(item, (list, tuple)) and len(item) >= 2 else item
+		if valor is not None:
+			try:
+				valores.append(float(valor))
+			except (TypeError, ValueError):
+				continue
+	if not valores:
+		return None
+	por_posicion = []
+	for pos in range(estacionalidad):
+		muestra = valores[pos::estacionalidad]
+		por_posicion.append({
+			"posicion": pos + 1,
+			"promedio": round(sum(muestra) / len(muestra), 2) if muestra else None,
+			"n": len(muestra),
+		})
+	no_nulos = [p["promedio"] for p in por_posicion if p["promedio"] is not None]
+	media_general = sum(no_nulos) / len(no_nulos) if no_nulos else None
+	for pos in por_posicion:
+		pos["factor"] = (
+			round(pos["promedio"] / media_general, 3)
+			if pos["promedio"] is not None and media_general
+			else None
+		)
+	return {"estacionalidad": estacionalidad, "media": round(media_general, 2) if media_general is not None else None, "posiciones": por_posicion}
+
+
+def resumen_antiguedad_desde_conteos(conteos, buckets=None):
+	"""KPIs de antigüedad a partir de {edad: días, cantidad: n} (sin expandir filas)."""
+	buckets = buckets or (
+		(0, 7), (8, 15), (16, 30), (31, 60), (61, None),
+	)
+	datos = []
+	for item in conteos or []:
+		if isinstance(item, dict):
+			edad, cantidad = item.get("edad"), item.get("cantidad")
+		elif isinstance(item, (list, tuple)) and len(item) >= 2:
+			edad, cantidad = item[0], item[1]
+		else:
+			continue
+		try:
+			edad = max(0, int(float(edad)))
+			cantidad = int(cantidad)
+		except (TypeError, ValueError):
+			continue
+		if cantidad > 0:
+			datos.append((edad, cantidad))
+	datos.sort()
+	total = sum(c for _, c in datos)
+	if not total:
+		return {
+			"total": 0, "promedio_dias": None, "mediana_dias": None,
+			"p90_dias": None, "minimo_dias": None, "maximo_dias": None,
+			"buckets": [
+				{"rango": f"{lo}-{hi} días" if hi is not None else f"{lo}+ días", "cantidad": 0, "pct": 0.0}
+				for lo, hi in buckets
+			],
+		}
+
+	def percentil(p):
+		objetivo = p * total
+		acumulado = 0
+		for edad, cantidad in datos:
+			acumulado += cantidad
+			if acumulado >= objetivo:
+				return edad
+		return datos[-1][0]
+
+	promedio = sum(edad * cantidad for edad, cantidad in datos) / total
+	filas_bucket = []
+	for lo, hi in buckets:
+		cantidad = sum(c for e, c in datos if e >= lo and (hi is None or e <= hi))
+		filas_bucket.append({
+			"rango": f"{lo}-{hi} días" if hi is not None else f"{lo}+ días",
+			"cantidad": cantidad,
+			"pct": round(cantidad / total * 100, 1),
+		})
+	return {
+		"total": total,
+		"promedio_dias": round(promedio, 1),
+		"mediana_dias": percentil(0.5),
+		"p90_dias": percentil(0.9),
+		"minimo_dias": datos[0][0],
+		"maximo_dias": datos[-1][0],
+		"buckets": filas_bucket,
+	}
+
+
+def resumen_antiguedad(edades):
+	return resumen_antiguedad_desde_conteos([{"edad": e, "cantidad": 1} for e in edades or []])
+
+
+def prueba_dos_proporciones(rec_a, n_a, rec_b, n_b):
+	"""(z, p-valor dos colas) de dos proporciones; (None, None) sin base."""
+	try:
+		n_a, n_b = float(n_a or 0), float(n_b or 0)
+		rec_a, rec_b = float(rec_a or 0), float(rec_b or 0)
+	except (TypeError, ValueError):
+		return None, None
+	if n_a <= 0 or n_b <= 0:
+		return None, None
+	p1, p2 = rec_a / n_a, rec_b / n_b
+	p = (rec_a + rec_b) / (n_a + n_b)
+	var = p * (1 - p) * (1 / n_a + 1 / n_b)
+	if var <= 0:
+		return None, None
+	z = (p1 - p2) / math.sqrt(var)
+	return z, math.erfc(abs(z) / math.sqrt(2))
+
+
+def prueba_medias_welch(media_a, desv_a, n_a, media_b, desv_b, n_b):
+	"""(t aproximado, p-valor dos colas) para medias con varianzas distinta."""
+	try:
+		ma, da, na = float(media_a), float(desv_a), float(n_a)
+		mb, db, nb = float(media_b), float(desv_b), float(n_b)
+	except (TypeError, ValueError):
+		return None, None
+	if na < 2 or nb < 2:
+		return None, None
+	va, vb = da * da / na, db * db / nb
+	den = va + vb
+	if den <= 0:
+		return None, None
+	t = (ma - mb) / math.sqrt(den)
+	p = math.erfc(abs(t) / math.sqrt(2))
+	return t, p
+
+
+def ajuste_benjamini_hochberg(pvalores, alpha=0.05):
+	"""Corrección por comparaciones múltiples (FDR). Mismo largo y orden."""
+	items = []
+	for indice, p in enumerate(pvalores or []):
+		if p is None:
+			continue
+		try:
+			valor = max(0.0, min(1.0, float(p)))
+		except (TypeError, ValueError):
+			continue
+		items.append((indice, valor))
+	salida = [None] * len(pvalores or [])
+	if not items:
+		return salida
+	items.sort(key=lambda par: par[1])
+	m = len(items)
+	corregidos = []
+	acumulado = 1.0
+	for rank in range(m, 0, -1):
+		indice, valor = items[rank - 1]
+		ajustado = min(acumulado, valor * m / rank)
+		acumulado = ajustado
+		corregidos.append((indice, valor, ajustado))
+	for indice, valor, ajustado in corregidos:
+		salida[indice] = {
+			"p": round(valor, 6),
+			"p_ajustado": round(ajustado, 6),
+			"significativo": ajustado <= alpha,
+		}
+	return salida
+
+
+def resumen_duraciones(duraciones):
+	"""Alias de `resumen_antiguedad`: promedio/mediana/p90 de tiempos en días."""
+	return resumen_antiguedad(duraciones)
+
+
+def velocidad_recoleccion(total, dias):
+	"""Piezas promedio por día (ritmo de recolección) o None sin período."""
+	try:
+		total = float(total)
+		dias = float(dias)
+	except (TypeError, ValueError):
+		return None
+	if dias <= 0:
+		return None
+	return round(total / dias, 2)

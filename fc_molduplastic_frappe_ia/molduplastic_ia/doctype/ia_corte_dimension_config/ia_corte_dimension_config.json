@@ -1,0 +1,122 @@
+{
+ "actions": [],
+ "autoname": "field:dimension",
+ "creation": "2026-12-21 00:00:00.000000",
+ "doctype": "DocType",
+ "engine": "InnoDB",
+ "field_order": [
+  "dimension",
+  "activo",
+  "frecuencia",
+  "column_break_cfg1",
+  "incluir_todos",
+  "top_n",
+  "min_piezas",
+  "incluir_resto",
+  "column_break_cfg2",
+  "metricas",
+  "notas"
+ ],
+ "fields": [
+  {
+   "fieldname": "dimension",
+   "fieldtype": "Select",
+   "in_list_view": 1,
+   "in_standard_filter": 1,
+   "label": "Dimensión",
+   "options": "plaza\nregion\nestado\ntaller\nmarca\nsubmarca\nmodelo\ntipo_carga\nestatus\nparte\npais",
+   "reqd": 1,
+   "unique": 1
+  },
+  {
+   "default": "1",
+   "fieldname": "activo",
+   "fieldtype": "Check",
+   "in_list_view": 1,
+   "label": "Activo"
+  },
+  {
+   "default": "Ambos",
+   "description": "Cierre: mes anterior. Seguimiento: mes en curso y cohortes en maduración. Ambos: las dos cosas.",
+   "fieldname": "frecuencia",
+   "fieldtype": "Select",
+   "in_list_view": 1,
+   "label": "Frecuencia",
+   "options": "Cierre\nSeguimiento\nAmbos",
+   "reqd": 1
+  },
+  {
+   "fieldname": "column_break_cfg1",
+   "fieldtype": "Column Break"
+  },
+  {
+   "default": "0",
+   "description": "Si está activo se guardan todos los valores que cumplan el mínimo, sin aplicar top_n.",
+   "fieldname": "incluir_todos",
+   "fieldtype": "Check",
+   "label": "Incluir todos los valores"
+  },
+  {
+   "default": "20",
+   "description": "Número máximo de valores por dimensión cuando no se incluyen todos. 0 = sin límite.",
+   "fieldname": "top_n",
+   "fieldtype": "Int",
+   "label": "Top N"
+  },
+  {
+   "default": "1",
+   "description": "Volumen mínimo de piezas para guardar un valor individual.",
+   "fieldname": "min_piezas",
+   "fieldtype": "Int",
+   "label": "Mínimo de piezas"
+  },
+  {
+   "default": "1",
+   "description": "Agrupa los valores excluidos por Top N o mínimo en una fila Otros para conservar la reconciliación.",
+   "fieldname": "incluir_resto",
+   "fieldtype": "Check",
+   "label": "Incluir resto (Otros)"
+  },
+  {
+   "fieldname": "column_break_cfg2",
+   "fieldtype": "Column Break"
+  },
+  {
+   "description": "Claves de métricas separadas por coma. Vacío = todas las métricas de corte (base y cohorte).",
+   "fieldname": "metricas",
+   "fieldtype": "Small Text",
+   "label": "Métricas"
+  },
+  {
+   "fieldname": "notas",
+   "fieldtype": "Small Text",
+   "label": "Notas"
+  }
+ ],
+ "index_web_pages_for_search": 0,
+ "links": [],
+ "modified": "2026-12-21 00:00:00.000000",
+ "modified_by": "Administrator",
+ "module": "Molduplastic IA",
+ "name": "IA Corte Dimension Config",
+ "owner": "Administrator",
+ "permissions": [
+  {
+   "create": 1,
+   "delete": 1,
+   "email": 1,
+   "export": 1,
+   "print": 1,
+   "read": 1,
+   "report": 1,
+   "role": "System Manager",
+   "share": 1,
+   "write": 1
+  }
+ ],
+ "sort_field": "dimension",
+ "sort_order": "ASC",
+ "states": [],
+ "title_field": "dimension",
+ "track_changes": 1
+}

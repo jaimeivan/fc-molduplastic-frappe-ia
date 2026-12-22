@@ -167,29 +167,57 @@ permission_query_conditions = {
 	"IA Reporte": "fc_molduplastic_frappe_ia.molduplastic_ia.permissions.condicion_reporte",
 }
 
-# (Sin doc_events: el tenant de Taller se deriva en vivo desde Pieza,
+# (Sin doc_events de tenant: el tenant de Taller se deriva en vivo desde Pieza,
 # no hay tabla de mapeo que mantener.)
+# Punto 5: cualquier cambio en las tablas que consulta el asistente invalida la
+# caché semántica y los agregados materializados. La sincronización masiva no
+# pasa por doc_events y bumpa la época explícitamente al terminar.
+doc_events = {
+	"Pieza": {
+		"validate": "fc_molduplastic_frappe_ia.molduplastic_ia.catalogos.validar_catalogo_documento",
+		"on_update": "fc_molduplastic_frappe_ia.molduplastic_ia.agregados.invalidar_por_documento",
+		"on_trash": "fc_molduplastic_frappe_ia.molduplastic_ia.agregados.invalidar_por_documento",
+	},
+	"Recoleccion": {
+		"on_update": "fc_molduplastic_frappe_ia.molduplastic_ia.agregados.invalidar_por_documento",
+		"on_trash": "fc_molduplastic_frappe_ia.molduplastic_ia.agregados.invalidar_por_documento",
+	},
+	"Taller": {
+		"validate": "fc_molduplastic_frappe_ia.molduplastic_ia.catalogos.validar_catalogo_documento",
+		"on_update": "fc_molduplastic_frappe_ia.molduplastic_ia.agregados.invalidar_por_documento",
+		"on_trash": "fc_molduplastic_frappe_ia.molduplastic_ia.agregados.invalidar_por_documento",
+	},
+	"Taller-Plazas": {
+		"validate": "fc_molduplastic_frappe_ia.molduplastic_ia.catalogos.validar_catalogo_documento",
+	},
+	"Marcas": {
+		"validate": "fc_molduplastic_frappe_ia.molduplastic_ia.catalogos.validar_catalogo_documento",
+	},
+	"Catalogo Datos": {
+		"validate": "fc_molduplastic_frappe_ia.molduplastic_ia.catalogos.validar_catalogo_documento",
+	},
+}
 
 # Scheduled Tasks
 # ---------------
 
-# scheduler_events = {
-# 	"all": [
-# 		"fc_molduplastic_frappe_ia.tasks.all"
-# 	],
-# 	"daily": [
-# 		"fc_molduplastic_frappe_ia.tasks.daily"
-# 	],
-# 	"hourly": [
-# 		"fc_molduplastic_frappe_ia.tasks.hourly"
-# 	],
-# 	"weekly": [
-# 		"fc_molduplastic_frappe_ia.tasks.weekly"
-# 	],
-# 	"monthly": [
-# 		"fc_molduplastic_frappe_ia.tasks.monthly"
-# 	],
-# }
+# Alertas proactivas y digest (dueño, punto 3): evaluación diaria; el digest
+# diario o semanal solo se envía cuando coincide con `alertas_frecuencia`.
+scheduler_events = {
+	"daily": [
+		"fc_molduplastic_frappe_ia.molduplastic_ia.motor_alertas.tarea_diaria",
+		# Días 1 y 16: cierres del mes anterior + seguimiento quincenal del mes
+		# en curso para las 12 métricas de `calidad_datos.METRICAS_CORTE`.
+		"fc_molduplastic_frappe_ia.molduplastic_ia.calidad_datos.tarea_cortes_quincenales",
+		# Punto 5: limpia agregados materializados de épocas viejas/expirados.
+		"fc_molduplastic_frappe_ia.molduplastic_ia.agregados.tarea_mantenimiento",
+	],
+	"weekly": [
+		"fc_molduplastic_frappe_ia.molduplastic_ia.motor_alertas.tarea_semanal",
+		# Punto 5: evaluación continua del set dorado contra la corrida anterior.
+		"fc_molduplastic_frappe_ia.molduplastic_ia.evaluacion_continua.tarea_evaluacion_continua",
+	],
+}
 
 # Testing
 # -------

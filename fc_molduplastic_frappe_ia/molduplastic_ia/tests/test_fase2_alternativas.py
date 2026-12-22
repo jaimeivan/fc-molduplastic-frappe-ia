@@ -25,6 +25,29 @@ class TestDescomposicionEvidenciaYAmbiguedad(FrappeTestCase):
 		self.assertEqual(componentes["min_ingresadas"]["valor"], 500)
 		self.assertTrue(componentes["min_ingresadas"]["regla"])
 
+	def test_medidas_enumeradas_no_se_mezclan_con_la_agrupacion(self):
+		# Regresión (2026-12-18): “por estado, efectividad, …, y siniestros”
+		# agrupa solo por estado; “siniestros” es una medida, no una dimensión.
+		d = descomposicion.descomponer(
+			"por estado, efectividad, no entregado, recolectado, pendiente, "
+			"total de piezas y siniestros"
+		)
+		self.assertEqual(d["agrupacion"], ["estado"])
+		self.assertEqual(d["dimensiones"], ["estado"])
+		d = descomposicion.descomponer(
+			"efectividad por region y agrega el total y siniestros"
+		)
+		self.assertEqual(d["agrupacion"], ["region"])
+		d = descomposicion.descomponer("¿cuántos siniestros por estado hay?")
+		self.assertEqual(d["agrupacion"], ["estado"])
+		self.assertEqual(d["dimensiones"], ["estado"])
+		# “por estado y siniestros” sin medidas de por medio sigue siendo cruce.
+		d = descomposicion.descomponer("¿cuántas piezas hay por estado y siniestros?")
+		self.assertEqual(d["agrupacion"], ["estado", "siniestro"])
+		# “por siniestro” sí es una agrupación explícita.
+		d = descomposicion.descomponer("piezas por siniestro")
+		self.assertEqual(d["agrupacion"], ["siniestro"])
+
 	def test_ambiguedad_de_medida_entrega(self):
 		d = descomposicion.descomponer(
 			"¿Cuáles son las 5 plazas con menor entrega de piezas en septiembre?"

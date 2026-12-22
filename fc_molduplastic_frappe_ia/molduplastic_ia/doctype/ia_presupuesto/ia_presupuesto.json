@@ -1,0 +1,160 @@
+{
+ "actions": [],
+ "autoname": "hash",
+ "creation": "2026-12-18 00:00:00.000000",
+ "doctype": "DocType",
+ "engine": "InnoDB",
+ "field_order": [
+  "etiqueta",
+  "metrica",
+  "metrica_clave",
+  "column_break_pres1",
+  "periodo",
+  "anio",
+  "periodo_numero",
+  "desde",
+  "hasta",
+  "column_break_pres2",
+  "valor_presupuestado",
+  "tolerancia_pct",
+  "aseguradora",
+  "estado",
+  "notas",
+  "alcance"
+ ],
+ "fields": [
+  {
+   "fieldname": "etiqueta",
+   "fieldtype": "Data",
+   "in_list_view": 1,
+   "label": "Presupuesto",
+   "reqd": 1
+  },
+  {
+   "description": "Métrica gobernada (`IA Metrica` validada) que se compara contra el presupuesto.",
+   "fieldname": "metrica",
+   "fieldtype": "Link",
+   "in_list_view": 1,
+   "label": "Métrica",
+   "options": "IA Metrica",
+   "reqd": 1
+  },
+  {
+   "fieldname": "metrica_clave",
+   "fieldtype": "Data",
+   "label": "Clave de la métrica",
+   "read_only": 1
+  },
+  {
+   "fieldname": "column_break_pres1",
+   "fieldtype": "Column Break"
+  },
+  {
+   "default": "Mes",
+   "description": "Mes, Trimestre o Año usan anio y periodo_numero; Personalizado usa desde y hasta.",
+   "fieldname": "periodo",
+   "fieldtype": "Select",
+   "in_list_view": 1,
+   "in_standard_filter": 1,
+   "label": "Periodo",
+   "options": "Mes\nTrimestre\nAño\nPersonalizado",
+   "reqd": 1
+  },
+  {
+   "fieldname": "anio",
+   "fieldtype": "Int",
+   "label": "Año"
+  },
+  {
+   "description": "Mes (1-12) o trimestre (1-4). Vacío = actual.",
+   "fieldname": "periodo_numero",
+   "fieldtype": "Int",
+   "label": "Número de mes o trimestre"
+  },
+  {
+   "depends_on": "eval:doc.periodo=='Personalizado'",
+   "fieldname": "desde",
+   "fieldtype": "Date",
+   "label": "Desde"
+  },
+  {
+   "depends_on": "eval:doc.periodo=='Personalizado'",
+   "fieldname": "hasta",
+   "fieldtype": "Date",
+   "label": "Hasta"
+  },
+  {
+   "fieldname": "column_break_pres2",
+   "fieldtype": "Column Break"
+  },
+  {
+   "description": "Valor objetivo en la unidad de la métrica (piezas, dinero o porcentaje).",
+   "fieldname": "valor_presupuestado",
+   "fieldtype": "Float",
+   "in_list_view": 1,
+   "label": "Valor presupuestado",
+   "reqd": 1
+  },
+  {
+   "default": "5",
+   "description": "Margen porcentual permitido alrededor del presupuesto para no marcarse como desviación.",
+   "fieldname": "tolerancia_pct",
+   "fieldtype": "Float",
+   "label": "Tolerancia (%)"
+  },
+  {
+   "description": "Vacío = todas las aseguradoras (alcance del administrador).",
+   "fieldname": "aseguradora",
+   "fieldtype": "Link",
+   "label": "Aseguradora",
+   "options": "Aseguradora"
+  },
+  {
+   "default": "Activo",
+   "fieldname": "estado",
+   "fieldtype": "Select",
+   "in_list_view": 1,
+   "in_standard_filter": 1,
+   "label": "Estado",
+   "options": "Activo\nInactivo"
+  },
+  {
+   "fieldname": "notas",
+   "fieldtype": "Small Text",
+   "label": "Notas"
+  },
+  {
+   "description": "Dimensiones que acotan el presupuesto (ej. region=Norte o taller=CELLINI). Sin filas = general.",
+   "fieldname": "alcance",
+   "fieldtype": "Table",
+   "label": "Alcance por dimensión",
+   "options": "IA Meta Alcance"
+  }
+ ],
+ "index_web_pages_for_search": 0,
+ "links": [],
+ "modified": "2026-12-18 00:00:00.000000",
+ "modified_by": "Administrator",
+ "module": "Molduplastic IA",
+ "name": "IA Presupuesto",
+ "owner": "Administrator",
+ "permissions": [
+  {
+   "create": 1,
+   "delete": 1,
+   "email": 1,
+   "export": 1,
+   "print": 1,
+   "read": 1,
+   "report": 1,
+   "role": "System Manager",
+   "share": 1,
+   "write": 1
+  }
+ ],
+ "sort_field": "modified",
+ "sort_order": "DESC",
+ "states": [],
+ "title_field": "etiqueta",
+ "track_changes": 1
+}

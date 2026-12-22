@@ -913,6 +913,11 @@ class TestPromptComparacion(FrappeTestCase):
 		self.assertIn('"no_recuperadas"', F.SYSTEM_EXPLAIN)
 		self.assertNotIn("**Recuperadas y no recuperadas**", F.SYSTEM_EXPLAIN)
 
+	def test_resumen_lleva_lectura_en_modo_analitico(self):
+		self.assertIn("Esa regla de solo tablas es del modo Breve", F.SYSTEM_EXPLAIN)
+		self.assertIn("después de la\ntabla corta o de las dos tablas largas", F.SYSTEM_EXPLAIN)
+		self.assertIn('"**Qué te sugiero**" solo cuando "sugerencias"', F.SYSTEM_EXPLAIN)
+
 	def test_totales_recuperadas(self):
 		resultado = {
 			"columnas": [

@@ -4329,6 +4329,39 @@ class TestValorEspecifico(FrappeTestCase):
 		)
 		self.assertIsNone(api._filtro_de_precio("piezas por taller"))
 
+	def test_todas_las_plazas_no_es_la_submarca_todas(self):
+		# El catálogo `tipo` trae el valor sucio "TODAS". "de todas las plazas"
+		# no debe convertirse en un filtro de submarca ni dejar la consulta vacía.
+		pregunta = (
+			"Muéstrame información de efectividad de recolección de todas las plazas"
+		)
+		out = api._completar_valor_especifico(self._spec(), pregunta)
+		self.assertNotIn("tipo", out["filters"])
+		self.assertEqual(out["filters"], {})
+		self.assertIsNone(api._valor_mencionado("de todas las plazas", ["TODAS"]))
+		self.assertIsNone(api._valor_mencionado("ver el detalle", ["VER"]))
+		self.assertEqual(
+			api._valor_mencionado("submarca Van", ["Van"], permitir_genericas=True),
+			"Van",
+		)
+		for pregunta_dim in (
+			"de todos los talleres",
+			"de todas las regiones",
+			"todos los estados",
+			"todas las marcas",
+			"todos los modelos",
+		):
+			self.assertEqual(api._completar_valor_especifico(self._spec(), pregunta_dim)["filters"], {})
+		# También limpia un filtro genérico que venga del modelo.
+		spec = self._spec()
+		spec["filters"] = {
+			"tipo": ["like", "TODAS%"],
+			"id_plaza": ["=", "VER"],
+		}
+		out = api._completar_valor_especifico(spec, pregunta)
+		self.assertNotIn("tipo", out["filters"])
+		self.assertNotIn("id_plaza", out["filters"])
+
 
 class TestFiltroEnMedidas(FrappeTestCase):
 	"""El filtro por valor también aplica a ingresadas/recolectadas/pendientes/efectividad."""
@@ -4466,6 +4499,75 @@ class TestDimensionPorFrase(FrappeTestCase):
 		}
 		for pregunta, campo in casos.items():
 			self.assertEqual(api._dimension_por_frase(pregunta), campo, pregunta)
+
+	def test_reconoce_todas_o_todos_como_agrupacion_en_cualquier_dimension(self):
+		casos = {
+			"efectividad de todas las plazas": "id_plaza",
+			"información de todos los talleres": "taller_asignado",
+			"efectividad de todas las regiones": "region_pais",
+			"piezas de todos los estados": "estadolocalidad",
+			"piezas de todas las marcas": "marca",
+			"piezas de todas las submarcas": "tipo",
+			"piezas de todos los modelos": "modelo",
+			"piezas de todos los tipos de pieza": "parte_pieza",
+			"piezas de todos los tipos de CDR": "tipo_carga",
+			"piezas de todos los países de origen": "pais_origen",
+			"piezas de todos los CDR": "taller_asignado",
+		}
+		for pregunta, campo in casos.items():
+			self.assertEqual(api._dimension_por_frase(pregunta), campo, pregunta)
+
+	def test_la_descomposicion_agrupa_por_todas_las_dimensiones(self):
+		pregunta = (
+			"Muéstrame información de efectividad de recolección de todas las plazas"
+		)
+		des = api._descomposicion_semantica(pregunta)
+		self.assertEqual(des["agrupacion"], ["plaza"])
+		self.assertEqual(api._dimension_por_frase(pregunta), "id_plaza")
+		for texto, concepto in (
+			("de todos los talleres", "taller"),
+			("de todas las marcas", "marca"),
+			("todos los estados", "estado"),
+			("todas las regiones", "region"),
+			("de todas las submarcas", "submarca"),
+			("todos los tipos de pieza", "parte"),
+		):
+			des = api._descomposicion_semantica(texto)
+			self.assertEqual(des["agrupacion"], [concepto], texto)
+
+	def test_todas_no_pisa_el_por_explicito_ni_agrupa_un_resumen(self):
+		# “de todas las plazas” solo fija dimensión si no hay un “por …”.
+		pregunta = "efectividad por región de todas las plazas"
+		self.assertEqual(api._dimension_por_frase(pregunta), "region_pais")
+		self.assertEqual(api._descomposicion_semantica(pregunta)["agrupacion"], ["region"])
+		# “resumen de todas las plazas” es global, no una tabla por plaza.
+		resumen = "resumen de todas las plazas"
+		self.assertIsNone(api._dimension_por_frase(resumen))
+		self.assertEqual(api._descomposicion_semantica(resumen)["agrupacion"], [])
+		marco, _ = api._marco_contrato(
+			resumen, api._descomposicion_semantica(resumen), None, doctype="Pieza"
+		)
+		self.assertEqual(marco["agrupacion"], [])
+		# Un “por” explícito sí agrupa el resumen.
+		self.assertEqual(
+			api._descomposicion_semantica("resumen por región")["agrupacion"], ["region"]
+		)
+
+	def test_completa_la_agrupacion_de_todas_las_plazas(self):
+		spec = {
+			"doctype": "Pieza",
+			"fields": [],
+			"filters": {},
+			"aggregations": [{"func": "count", "field": "*", "alias": "total"}],
+			"group_by": [],
+		}
+		pregunta = (
+			"Muéstrame información de efectividad de recolección de todas las plazas"
+		)
+		out = api._completar_valor_especifico(spec, pregunta)
+		self.assertEqual(out["filters"], {})
+		out = api._completar_dimension(out, pregunta)
+		self.assertEqual(out["group_by"], ["id_plaza"])
 
 	def test_agrupa_por_la_dimension_pedida(self):
 		spec = {
@@ -5370,7 +5472,44 @@ class TestSinonimosDePrecio(FrappeTestCase):
 
 
 class TestPromedioSinDatos(FrappeTestCase):
-	"""Un promedio agrupado no se recorta a una fila y se amplía si el mes está vacío."""
+	"""Un promedio agrupado no se recorta a una fila y no cambia el período vacío."""
+
+	def test_periodo_vacio_no_se_amplia_al_anio(self):
+		spec = {
+			"doctype": "Pieza",
+			"fields": [],
+			"filters": {
+				"fecha_hora_carga": [
+					"between", "2026-12-01 00:00:00", "2026-12-05 23:59:59",
+				],
+			},
+			"aggregations": [
+				{"func": "avg", "field": "preciovale", "alias": "precio_promedio"},
+			],
+			"group_by": ["marca"],
+			"order_by": [],
+			"limit": 10,
+		}
+		vacio = {"columnas": ["marca", "precio_promedio"], "filas": [], "cobertura": {}}
+		with patch.object(api, "generate_spec", return_value=(spec, INFO)), \
+			patch.object(api, "ejecutar", return_value=vacio) as ejecutar, \
+			patch.object(api, "explain", return_value=("", INFO)), \
+			patch.object(api, "_analisis_completo", return_value=None):
+			res = api.ask(
+				"costo promedio por marca", universo="TODAS",
+				periodo="personalizado", desde="2026-12-01", hasta="2026-12-05",
+			)
+		self.assertTrue(res["ok"], res)
+		self.assertEqual(res["periodo"], "personalizado")
+		self.assertEqual(res["rango"]["desde"], "2026-12-01 00:00:00")
+		self.assertNotIn("se muestra el año en curso", res["respuesta"])
+		self.assertNotIn("No había datos en el período seleccionado", res["respuesta"])
+		self.assertIn("No hay piezas en el período", res["respuesta"])
+		for llamada in ejecutar.call_args_list:
+			fechas = llamada.args[0].get("filters", {}).get("fecha_hora_carga")
+			if fechas and len(fechas) >= 2:
+				self.assertTrue(str(fechas[1]).startswith("2026-12-"), fechas)
+				self.assertTrue(str(fechas[2]).startswith("2026-12-"), fechas)
 
 	def _spec(self):
 		return {
@@ -5394,26 +5533,6 @@ class TestPromedioSinDatos(FrappeTestCase):
 		)
 		self.assertEqual(out["group_by"], [])
 		self.assertEqual(out["limit"], 1)
-
-	def test_promedio_sin_datos(self):
-		precio = {"aggregations": [{"alias": "precio_promedio"}]}
-		self.assertTrue(api._promedio_sin_datos(precio, {"columnas": ["precio_promedio"], "filas": []}))
-		self.assertTrue(
-			api._promedio_sin_datos(
-				precio, {"columnas": ["precio_promedio"], "filas": [[None]]}
-			)
-		)
-		self.assertFalse(
-			api._promedio_sin_datos(
-				precio, {"columnas": ["precio_promedio"], "filas": [[16667.91]]}
-			)
-		)
-		ratio = {"aggregations": [{"alias": "unidades"}, {"alias": "grupos"}]}
-		self.assertTrue(
-			api._promedio_sin_datos(
-				ratio, {"columnas": ["unidades", "grupos"], "filas": [[0, 0]]}
-			)
-		)
 
 	def test_titulo_agrupado_lleva_top_aunque_diga_cual_es(self):
 		pregunta = "¿Cuál es el costo promedio de una facia delantera por marca?"
@@ -6564,36 +6683,6 @@ class TestMayorRecoleccionEnTabla(FrappeTestCase):
 		# El render_chart del modelo apuntaba a "piezas", que ya no existe.
 		self.assertNotIn("render_chart", out)
 
-	def test_sin_datos_aplica_el_corte_de_ingresadas(self):
-		spec = {
-			"aggregations": [
-				{"alias": "total"},
-				{"alias": "recolectadas"},
-				{"alias": "recolectadas_inconsistentes"},
-				{"alias": "recolectadas_periodo"},
-			],
-			"group_by": ["region_pais"],
-		}
-		resultado = {
-			"columnas": [
-				"region_pais",
-				"total",
-				"recolectadas",
-				"recolectadas_inconsistentes",
-				"recolectadas_periodo",
-			],
-			"filas": [["Norte", 3, 0, 3, 36]],
-		}
-		# Sin corte hay una fila con ingresadas: sí hay datos que medir.
-		self.assertFalse(api._efectividad_sin_datos(spec, resultado))
-		# Con el corte de 50 (el de "mayor recolección") la única fila no llega.
-		spec["min_ingresadas"] = 50
-		self.assertTrue(api._efectividad_sin_datos(spec, resultado))
-		resultado["filas"] = [["Norte", 300, 100, 0, 20]]
-		self.assertFalse(api._efectividad_sin_datos(spec, resultado))
-		spec["min_ingresadas"] = 500
-		self.assertTrue(api._efectividad_sin_datos(spec, resultado))
-
 
 class TestComparacionContra(FrappeTestCase):
 	"""La palabra "contra" significa comparar dos cosas (dueño, 2026-11-07)."""
@@ -6763,10 +6852,12 @@ class TestEstadosPlazasRegiones(FrappeTestCase):
 
 	def test_estado_con_alias_cdmx(self):
 		self.assertEqual(api._lugar_mencionado("piezas de CDMX")[0:2], ("estadolocalidad", "Ciudad de México"))
-		self.assertEqual(
-			api._condicion_de_estado("CDMX"),
-			["in", list(api.VARIANTES_CDMX_PIEZA)],
-		)
+		condicion = api._condicion_de_estado("CDMX")
+		self.assertEqual(condicion[0], "in")
+		variantes = {api._texto_normalizado(valor) for valor in condicion[1]}
+		self.assertIn("ciudad de mexico", variantes)
+		self.assertIn("cdmx", variantes)
+		self.assertIn("distrito federal", variantes)
 		self.assertEqual(api._condicion_de_estado("Jalisco"), ["=", "Jalisco"])
 
 	def test_filtra_estado_plaza_y_region(self):
