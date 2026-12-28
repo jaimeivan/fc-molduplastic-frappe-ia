@@ -1,21 +1,32 @@
 # Comparativo de pruebas manuales MolduIA
 
-## Resultado de la corrida (2026-12-26)
+## Resultados de las corridas
 
-- **88 filas** conservadas; **86 ejecutadas** de forma real contra staging y **2 no evaluables** (evidencia Power BI: filas 11 y 19).
+### 28Dic26 (`MolduIA-comparativo-pruebas-manuales-281226.html`)
+
+- **88 filas** conservadas; **86 ejecutadas** en real contra staging y **2 no evaluables** (evidencia Power BI: 11 y 19).
+- Calificación nueva: **12 Correctas, 17 Parciales, 57 Incorrectas, 2 No evaluables**.
+- Tipificación comparativa: **23 Mejoró, 31 Sin cambio, 32 Empeoró, 2 No comparable**.
+- Errores persistentes de spec en 35, 57 y 77. La fila 3 tuvo un deadlock transitorio y se reintentó con éxito (respuesta completa).
+- Tiempos: duración de corrida **13 min 09 s**; suma de respuestas **28 min 49 s** para 94 turnos; promedio **18.4 s**; p95 **1 min 30 s**; máximo **2 min 08 s**.
+- Aseguradora: 55 HDI, 33 GNP; 4 con HDI predeterminada (8, 10, 11, 19), 1 inferida de captura (58) y 83 del histórico del servidor.
+
+### 26Dic26 (`MolduIA-comparativo-pruebas-manuales-261226.html`)
+
+- **88 filas** conservadas; **86 ejecutadas** y **2 no evaluables** (11 y 19).
 - Calificación nueva: **13 Correctas, 21 Parciales, 52 Incorrectas, 2 No evaluables**.
 - Tipificación comparativa: **19 Mejoró, 50 Sin cambio, 17 Empeoró, 2 No comparable**.
-- 4 filas terminaron con error de validación de spec en staging: 20, 21, 51 y 57.
-- Aseguradora: 55 filas HDI y 33 GNP; 4 filas usaron **HDI predeterminada** (8, 10 y las 2 de evidencia), 1 se infirió de captura (58) y el resto del histórico del servidor.
-- Capturas nuevas: JPEG con el texto y la tabla tal como se pintan en el chat, incrustadas en el HTML (174 imágenes data URI en total: 88 originales + 86 nuevas).
-- Nota: la corrida usa la configuración vigente del asistente (modo Analítico y período diciembre 2026 parcial); varias respuestas históricas usaban otro período, lo que se indica en la observación propia cuando afecta la comparación.
+- Errores de spec en 20, 21, 51 y 57.
+- Tiempos: duración de corrida **24 min 45 s**; suma de respuestas **85 min 44 s** para 94 turnos; promedio **54.7 s**; p95 **2 min 28 s**; máximo **3 min 39 s**.
+- Aseguradora: 55 HDI, 33 GNP; 4 con HDI predeterminada (8, 10, 11, 19), 1 inferida de captura (58) y 83 del histórico.
+
+Notas comunes: las capturas nuevas son JPEG con el texto y la tabla tal como se pintan en el chat, incrustadas en el HTML (174 imágenes data URI: 88 originales + 86 nuevas). La corrida usa la configuración vigente del asistente (modo Analítico y período diciembre 2026 parcial); varias respuestas históricas usaban otro período, lo que se indica en la observación propia cuando afecta la comparación.
 
 El set de pruebas extraído está en `evaluacion/comparativo_set_pruebas.csv` (88 filas, aseguradora usada, origen/evidencia, turnos de ejecución y metadatos históricos).
 
-Genera `evaluacion/MolduIA-comparativo-pruebas-manuales.html`: un HTML
-autocontenido con las **88 filas** de `MolduIA-pruebas-manuales.html`, sus
-respuestas, observaciones e imágenes originales, y la repetición real contra
-el asistente de staging con:
+Cada corrida genera un HTML autocontenido fechado con las **88 filas** de
+`MolduIA-pruebas-manuales.html`, sus respuestas, observaciones e imágenes
+originales, y la repetición real contra el asistente de staging con:
 
 - respuesta nueva y captura visual de cómo se pinta el texto y la tabla;
 - aseguradora usada, origen (inferida o **HDI predeterminada**) y evidencia;
@@ -25,7 +36,11 @@ el asistente de staging con:
   `IA Conversación` y `IA Mensaje.datos_json`;
 - calificación filtrable **Correcta / Parcial / Incorrecta / No evaluable**,
   tipificación **Mejoró / Sin cambio / Empeoró / No comparable** y observación
-  propia.
+  propia;
+- **tiempo original recuperado** y **tiempo de la respuesta nueva con desglose
+  por paso** (interpretación, BD, explicación, construcción) por columna;
+- **duración total discreta en el encabezado**: pared de la corrida, suma de
+  respuestas, promedio, p95 y máximo.
 
 ## Reglas
 
@@ -56,24 +71,28 @@ en `evaluacion/`:
 3. `lanzar_corrida_comparativo.sh`: lanza 4 workers balanceados.
 4. `generar_comparativo_manuales.py`: genera capturas con `wkhtmltoimage` y el
    HTML autocontenido. Acepta `--evaluaciones RUTA` para aplicar la revisión
-   cualitativa (el archivo actual es `comparativo_evaluaciones.json`).
+   cualitativa (para cada fecha: `comparativo_evaluaciones_261226.json`, `comparativo_evaluaciones_281226.json`).
 
 Comando completo:
 
 ```bash
 cd /home/frappe/frappe-bench
+FECHA=$(date +%d%m%y)
+export COMPARATIVO_DIR=/tmp/opencode/comparativo_$FECHA
 bench --site molduplastic.jarritohost.net console <<'PYEOF'
 exec(open('/home/frappe/frappe-bench/apps/fc_molduplastic_frappe_ia/evaluacion/preparar_casos_comparativo.py').read(), globals())
 PYEOF
-bash /home/frappe/frappe-bench/apps/fc_molduplastic_frappe_ia/evaluacion/lanzar_corrida_comparativo.sh
+COMPARATIVO_DIR=$COMPARATIVO_DIR bash /home/frappe/frappe-bench/apps/fc_molduplastic_frappe_ia/evaluacion/lanzar_corrida_comparativo.sh
+# Guardar la revisión propia en evaluacion/comparativo_evaluaciones_$FECHA.json
 python /home/frappe/frappe-bench/apps/fc_molduplastic_frappe_ia/evaluacion/generar_comparativo_manuales.py \
-  --evaluaciones /home/frappe/frappe-bench/apps/fc_molduplastic_frappe_ia/evaluacion/comparativo_evaluaciones.json
+  --evaluaciones /home/frappe/frappe-bench/apps/fc_molduplastic_frappe_ia/evaluacion/comparativo_evaluaciones_$FECHA.json \
+  /home/frappe/frappe-bench/apps/fc_molduplastic_frappe_ia/evaluacion/MolduIA-comparativo-pruebas-manuales-$FECHA.html
 ```
 
 Los intermedios (casos, resultados JSON, capturas, caché) se guardan en
-`/tmp/opencode/comparativo` y se pueden conservar o borrar sin tocar el HTML
-final. Para una corrida nueva se puede omitir `--evaluaciones` (el generador
-deja una revisión automática pendiente) y después aplicar la revisión propia.
+`/tmp/opencode/comparativo_$FECHA` y se pueden conservar o borrar sin tocar el
+HTML final. Si se omite `--evaluaciones`, el generador deja una revisión
+automática pendiente.
 
 ## Prompt replicable
 
@@ -89,7 +108,9 @@ deja una revisión automática pendiente) y después aplicar la revisión propia
 > en staging, captura la respuesta completa y una captura visual de cómo el
 > chat pinta el texto y la tabla. Guarda por respuesta modelo, proveedor,
 > modo configurado/efectivo, versión de metodología, versión/commit de la app,
-> fecha, aseguradora y consulta(s). Compara cada respuesta nueva contra la
+> fecha, aseguradora, consulta(s), tiempo total y desglose por paso. Muestra en
+> la tabla el tiempo original recuperado y el tiempo nuevo con pasos, y en el
+> encabezado la duración total de forma discreta. Compara cada respuesta nueva contra la
 > observación original humana y agrega una columna de calificación filtrable
 > (Correcta, Parcial, Incorrecta, No evaluable), una tipificación comparativa
 > (Mejoró, Sin cambio, Empeoró, No comparable) y tu observación propia. Entrega

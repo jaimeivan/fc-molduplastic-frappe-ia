@@ -1,9 +1,10 @@
 import json, re, html, base64, subprocess, os, sys, hashlib
+from datetime import datetime
 from pathlib import Path
-from collections import Counter
+from collections import Counter, defaultdict
 
 APP_DIR = Path('/home/frappe/frappe-bench/apps/fc_molduplastic_frappe_ia')
-BASE = Path('/tmp/opencode/comparativo')
+BASE = Path(os.environ.get('COMPARATIVO_DIR', '/tmp/opencode/comparativo'))
 OUT_HTML = APP_DIR / 'evaluacion' / 'MolduIA-comparativo-pruebas-manuales.html'
 IMG_DIR = BASE / 'img'
 IMG_DIR.mkdir(parents=True, exist_ok=True)
@@ -27,6 +28,121 @@ casos = {c['num']: c for c in data['casos']}
 
 def esc(s):
     return html.escape(str(s or ''), quote=True)
+
+
+def fmt_secs(value, decimals=1):
+    if value is None:
+        return '—'
+    try:
+        value = float(value)
+    except Exception:
+        return '—'
+    if value < 60:
+        return f'{value:.{decimals}f} s'
+    minutes = int(value // 60)
+    secs = value - minutes * 60
+    return f'{minutes} min {secs:04.1f} s' if secs < 10 else f'{minutes} min {secs:.1f} s'
+
+
+def fmt_ms(ms):
+    if ms is None:
+        return '—'
+    try:
+        ms = int(ms)
+    except Exception:
+        return '—'
+    if ms <= 0:
+        return '0 ms'
+    if ms < 1000:
+        return f'{ms} ms'
+    return fmt_secs(ms / 1000.0, 1)
+
+
+def parse_dt(value):
+    if not value:
+        return None
+    for fmt in ('%Y-%m-%d %H:%M:%S', '%Y-%m-%d %H:%M:%S.%f'):
+        try:
+            return datetime.strptime(str(value).strip(), fmt)
+        except Exception:
+            pass
+    return None
+
+
+def pasos_a_html(pasos, modo=''):
+    agg = {}
+    bd = 0
+    constr = 0
+    for p in pasos or []:
+        op = p.get('operacion') or 'operación'
+        ms = int(p.get('latencia_ms') or 0)
+        if ms > 0:
+            agg[op] = agg.get(op, 0) + ms
+        elif op not in agg:
+            agg.setdefault(op, 0)
+        bd = max(bd, int(p.get('latencia_bd_ms') or 0))
+        constr = max(constr, int(p.get('latencia_construccion_ms') or 0))
+    lines = []
+    for op, ms in agg.items():
+        if ms > 0:
+            lines.append(f'{op}: {fmt_ms(ms)}')
+        elif 'Código' in str(modo):
+            lines.append(f'{op}: código (sin LLM)')
+    if bd > 0:
+        lines.append(f'BD: {fmt_ms(bd)}')
+    if constr > 0:
+        lines.append(f'construcción: {fmt_ms(constr)}')
+    return lines
+
+
+def hist_timing_html(hist, obs_original=''):
+    pasos = hist.get('tiempo_pasos') or []
+    total = hist.get('tiempo_total_ms')
+    modo = hist.get('modo_respuesta') or ''
+    lines = pasos_a_html(pasos, modo)
+    main = f'<div class="time-main">Total: {fmt_ms(total)}</div>' if total else '<div class="time-main">Total: No localizado</div>'
+    if not total:
+        m = re.search(r'(\d+(?:[.,]\d+)?)\s*minuto', str(obs_original or ''), re.I)
+        if m:
+            lines.append(f'Observación original: ~{m.group(1)} min')
+    if lines:
+        main += '<div class="time-steps">' + '<br>'.join(esc(x) for x in lines) + '</div>'
+    return main
+
+
+def new_timing_html(res):
+    if not res or not res.get('turns'):
+        return '<div class="time-main">—</div>'
+    total = sum(float(t.get('elapsed_s') or 0) for t in res.get('turns', []))
+    multi = len(res.get('turns', [])) > 1
+    parts = [f'<div class="time-main">Total: {fmt_secs(total)}</div>']
+    for idx, t in enumerate(res.get('turns', []), 1):
+        r = t.get('respuesta') if isinstance(t.get('respuesta'), dict) else {}
+        tiempos = r.get('tiempos') if isinstance(r.get('tiempos'), dict) else {}
+        meta = t.get('meta') or {}
+        logs = meta.get('logs') or []
+        lines = []
+        if tiempos:
+            inner = []
+            if tiempos.get('total_ms'):
+                inner.append(f'interno: {fmt_ms(tiempos.get("total_ms"))}')
+            if tiempos.get('construccion_ms'):
+                inner.append(f'construcción: {fmt_ms(tiempos.get("construccion_ms"))}')
+            if tiempos.get('bd_ms'):
+                inner.append(f'BD: {fmt_ms(tiempos.get("bd_ms"))}')
+            if inner:
+                lines.append(' · '.join(inner))
+        lines.extend(pasos_a_html(logs, meta.get('modo_respuesta_log') or r.get('modo_respuesta') or ''))
+        if not lines:
+            if not r.get('ok'):
+                lines.append('Sin ejecución completa / error')
+            elif 'Código' in str(meta.get('modo_respuesta_log') or (r.get('metodologia') or {}).get('modo_respuesta') or ''):
+                lines.append('Respuesta determinista de código (sin LLM)')
+            else:
+                lines.append('Sin desglose de pasos registrado')
+        prefix = f'<b>T{idx}</b> ({fmt_secs(t.get("elapsed_s"))})<br>' if multi else ''
+        parts.append(f'<div class="time-turn">{prefix}<span class="time-steps">' + '<br>'.join(esc(x) for x in lines) + '</span></div>')
+    return ''.join(parts)
 
 
 def strip_tables(text):
@@ -280,6 +396,69 @@ for n in range(1, 89):
         except Exception:
             pass
 
+response_totals = []
+all_turn_secs = []
+row_starts = []
+row_ends = []
+for n, res in results.items():
+    turns = res.get('turns') or []
+    tot = sum(float(t.get('elapsed_s') or 0) for t in turns)
+    response_totals.append(tot)
+    all_turn_secs.extend(float(t.get('elapsed_s') or 0) for t in turns)
+    end = parse_dt(res.get('fin_ejecucion') or res.get('fecha_ejecucion'))
+    start = parse_dt(res.get('inicio_ejecucion'))
+    if end:
+        row_ends.append(end)
+        if not start:
+            from datetime import timedelta
+            start = end - timedelta(seconds=tot)
+        row_starts.append(start)
+worker_starts = []
+worker_ends = []
+for wm in sorted(BASE.glob('worker_meta_*.json')):
+    try:
+        w = json.loads(wm.read_text())
+        st = parse_dt(w.get('inicio'))
+        en = parse_dt(w.get('fin'))
+        if st and en:
+            worker_starts.append(st)
+            worker_ends.append(en)
+    except Exception:
+        pass
+all_starts = row_starts + worker_starts
+all_ends = row_ends + worker_ends
+if all_starts and all_ends:
+    wall_sec = (max(all_ends) - min(all_starts)).total_seconds()
+else:
+    wall_sec = 0.0
+sum_sec = sum(all_turn_secs)
+turn_count = len(all_turn_secs)
+row_count = len(results)
+avg_sec = (sum_sec / turn_count) if turn_count else 0.0
+max_sec = max(response_totals) if response_totals else 0.0
+if response_totals:
+    ordered = sorted(response_totals)
+    idx95 = min(len(ordered) - 1, int(round(0.95 * (len(ordered) - 1))))
+    p95_sec = ordered[idx95]
+else:
+    p95_sec = 0.0
+run_date_label = ''
+if results:
+    dates = [str(r.get('fecha_ejecucion') or '')[:10] for r in results.values() if r.get('fecha_ejecucion')]
+    if dates:
+        try:
+            run_date_label = datetime.strptime(min(dates), '%Y-%m-%d').strftime('%d%b%y')
+        except Exception:
+            run_date_label = min(dates)
+header_time_line = (
+    f'Duración total de la corrida: {fmt_secs(wall_sec)}'
+    f' · suma de respuestas: {fmt_secs(sum_sec)}'
+    f' · {row_count} pruebas / {turn_count} respuestas'
+    f' · promedio por respuesta: {fmt_secs(avg_sec)}'
+    f' · p95: {fmt_secs(p95_sec)}'
+    f' · máx.: {fmt_secs(max_sec)}'
+)
+
 rows_html = []
 evals = {}
 for n in range(1, 89):
@@ -301,6 +480,7 @@ for n in range(1, 89):
     <div><b>Modo registrado:</b> {esc(hist['modo_respuesta'])}</div><div><b>Versión metodología:</b> {esc(hist['version_metodologia'])}</div>
     <div><b>Fecha histórico:</b> {esc(hist['fecha_hora'] or 'No localizada')}</div>
     <div><b>Fuente:</b> {esc(hist['fuente'])}</div></div>'''
+    hist_time = hist_timing_html(hist, caso['observacion_original'])
     if res:
         provs = []
         mods = []
@@ -371,6 +551,7 @@ for n in range(1, 89):
         new_html = ''.join(new_blocks)
     else:
         new_html = ''
+    new_time = new_timing_html(res)
     img_path = screenshot(n, caso, res) if res else ''
     if img_path:
         src_new = data_uri_img(img_path)
@@ -391,8 +572,10 @@ for n in range(1, 89):
       <td class="col-respuesta">{('<span class="badge mal">Calificado: Mal</span>' if cal_mal else '')}<div class="resp-original">{esc(orig_resp_clean)}</div></td>
       <td class="col-obs"><span class="badge {('original' if h_badge == 'Original' else 'inferred')}">{esc(h_badge)}</span><div class="obs-text">{esc(clean_orig_obs(caso['observacion_original']))}</div></td>
       <td class="col-meta">{meta_orig}</td>
+      <td class="col-tiempo">{hist_time}</td>
       <td class="col-img"><img src="{orig_img}" alt="Imagen original {n}" onclick="openModal(this.src)"></td>
       <td class="col-meta">{meta_new}</td>
+      <td class="col-tiempo">{new_time}</td>
       <td class="col-exec">{q_exec}</td>
       <td class="col-respuesta-nueva"><div class="new-resp">{new_html or '<i>Sin respuesta ejecutada</i>'}</div></td>
       <td class="col-img"><div class="img-wrap">{new_img_html}</div></td>
@@ -407,17 +590,22 @@ mejoras = sum(v for k, v in tipos.items() if k == 'Mejoró')
 sin_cambio = sum(v for k, v in tipos.items() if k == 'Sin cambio')
 empeoro = sum(v for k, v in tipos.items() if k == 'Empeoró')
 
-prompt = '''Ejecuta una corrida real (sin mocks) contra el asistente de staging https://molduplastic-ia-stg.jarritohost.net/ usando el archivo evaluacion/MolduIA-pruebas-manuales.html como fuente. Conserva las 88 filas y sus respuestas e imágenes originales. Para cada fila ejecutable, infiere la aseguradora desde la pregunta y los registros históricos del servidor (IA Mensaje / IA API Log / IA Conversación); si no puede inferirse con claridad, usa HDI y documenta que fue el valor predeterminado. Conserva el orden y el contexto de los seguimientos; cuando la fila no muestre la pregunta, recupérala de IA Mensaje y márcalo. Llama de forma real a api.ask en staging, captura la respuesta completa y una captura visual de cómo el chat pinta el texto y la tabla. Guarda por respuesta modelo, proveedor, modo configurado/efectivo, versión de metodología, versión/commit de la app, fecha, aseguradora y consulta(s). Compara cada respuesta nueva contra la observación original humana y agrega una columna de calificación filtrable (Correcta, Parcial, Incorrecta, No evaluable), una tipificación comparativa (Mejoró, Sin cambio, Empeoró, No comparable) y tu observación propia. Entrega un HTML autocontenido con las imágenes originales y nuevas incrustadas, búsqueda, filtros, modal de imágenes, resumen y el comando/prompt replicable. No cambies la configuración del asistente ni presentes errores o filas de evidencia como respuestas aprobadas.'''
+prompt = '''Ejecuta una corrida real (sin mocks) contra el asistente de staging https://molduplastic-ia-stg.jarritohost.net/ usando el archivo evaluacion/MolduIA-pruebas-manuales.html como fuente. Conserva las 88 filas y sus respuestas e imágenes originales. Para cada fila ejecutable, infiere la aseguradora desde la pregunta y los registros históricos del servidor (IA Mensaje / IA API Log / IA Conversación); si no puede inferirse con claridad, usa HDI y documenta que fue el valor predeterminado. Conserva el orden y el contexto de los seguimientos; cuando la fila no muestre la pregunta, recupérala de IA Mensaje y márcalo. Llama de forma real a api.ask en staging, captura la respuesta completa y una captura visual de cómo el chat pinta el texto y la tabla. Guarda por respuesta modelo, proveedor, modo configurado/efectivo, versión de metodología, versión/commit de la app, fecha, aseguradora, consulta(s), tiempo total y desglose por paso (interpretación, BD, explicación, construcción). Muestra en la tabla el tiempo original recuperado y el tiempo de la respuesta nueva con sus pasos, y en el encabezado de forma discreta la duración total de la corrida. Compara cada respuesta nueva contra la observación original humana y agrega una columna de calificación filtrable (Correcta, Parcial, Incorrecta, No evaluable), una tipificación comparativa (Mejoró, Sin cambio, Empeoró, No comparable) y tu observación propia. Entrega un HTML autocontenido con las imágenes originales y nuevas incrustadas, búsqueda, filtros, modal de imágenes, resumen y el comando/prompt replicable. No cambies la configuración del asistente ni presentes errores o filas de evidencia como respuestas aprobadas.'''
 
 replicable = '''cd /home/frappe/frappe-bench
+FECHA=$(date +%d%m%y)
+export COMPARATIVO_DIR=/tmp/opencode/comparativo_$FECHA
 # 1) Preparar casos desde el HTML original y los registros históricos del servidor
 bench --site molduplastic.jarritohost.net console <<'PYEOF'
 exec(open('/home/frappe/frappe-bench/apps/fc_molduplastic_frappe_ia/evaluacion/preparar_casos_comparativo.py').read(), globals())
 PYEOF
 # 2) Ejecutar la corrida real en staging (4 workers; reanuda filas ya completadas)
-bash /home/frappe/frappe-bench/apps/fc_molduplastic_frappe_ia/evaluacion/lanzar_corrida_comparativo.sh
-# 3) Generar capturas y el HTML autocontenido
-python /home/frappe/frappe-bench/apps/fc_molduplastic_frappe_ia/evaluacion/generar_comparativo_manuales.py'''
+COMPARATIVO_DIR=$COMPARATIVO_DIR bash /home/frappe/frappe-bench/apps/fc_molduplastic_frappe_ia/evaluacion/lanzar_corrida_comparativo.sh
+# 3) Revisar y guardar la evaluación cualitativa en comparativo_evaluaciones_$FECHA.json
+# 4) Generar capturas y el HTML autocontenido fechado
+python /home/frappe/frappe-bench/apps/fc_molduplastic_frappe_ia/evaluacion/generar_comparativo_manuales.py \
+  --evaluaciones /home/frappe/frappe-bench/apps/fc_molduplastic_frappe_ia/evaluacion/comparativo_evaluaciones_$FECHA.json \
+  /home/frappe/frappe-bench/apps/fc_molduplastic_frappe_ia/evaluacion/MolduIA-comparativo-pruebas-manuales-$FECHA.html'''
 
 out = f'''<!DOCTYPE html>
 <html lang="es"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1.0">
@@ -449,6 +637,8 @@ tbody tr:nth-child(even) {{ background:#f9fbfd; }} tbody tr:hover {{ background:
 .col-obs {{ width:230px; }} .obs-text {{ white-space:pre-wrap; }}
 .col-meta {{ width:220px; }} .meta {{ font-size:.72rem; color:#334155; }} .meta div {{ margin-bottom:2px; word-break:break-word; }}
 .col-exec {{ width:230px; }} .turn-q {{ display:block; margin-bottom:4px; font-size:.75rem; }} .note {{ margin-top:4px; font-size:.72rem; color:#92400e; }}
+.col-tiempo {{ width:230px; font-size:.72rem; }} .time-main {{ font-weight:700; color:#0f172a; }} .time-steps {{ color:#475569; font-size:.7rem; line-height:1.35; }} .time-turn {{ margin-top:4px; padding-top:4px; border-top:1px dashed #e2e8f0; }}
+.run-time {{ font-size:.75rem !important; opacity:.78; margin-top:5px !important; }}
 .col-respuesta-nueva {{ width:420px; }} .new-resp {{ font-size:.78rem; }} .new-turn {{ border-left:3px solid #cbd5e1; padding-left:8px; margin-bottom:8px; }}
 .q-mini {{ font-size:.72rem; color:var(--muted); margin-bottom:3px; }} .resp p {{ margin:3px 0; }} .resp ul {{ margin:3px 0 3px 16px; padding:0; }} .resp h5 {{ margin:6px 0 3px; }} .resp.error {{ color:#991b1b; }}
 .tabla-det summary {{ cursor:pointer; color:var(--primary); font-size:.74rem; }} .col-img {{ width:270px; }}
@@ -466,7 +656,7 @@ tbody tr:nth-child(even) {{ background:#f9fbfd; }} tbody tr:hover {{ background:
 .modal.open {{ display:flex; }} .modal img {{ max-width:96%; max-height:96%; border-radius:8px; background:#fff; }} .modal .close {{ position:absolute; top:12px; right:20px; color:#fff; font-size:34px; cursor:pointer; }}
 @media(max-width:900px) {{ body {{ padding:10px; }} }}
 </style></head><body>
-<header><div><h1>Comparativo de Pruebas Manuales MolduIA</h1><p>88 filas originales (02Dic26 a 18Dic26) · Corrida real de staging: {esc(data['meta']['url_staging'])} · {esc(data['meta']['app_commit'])}</p></div><div style="background:rgba(255,255,255,.18);padding:6px 14px;border-radius:20px;font-weight:600;">Total: 88 registros</div></header>
+<header><div><h1>Comparativo de Pruebas Manuales MolduIA</h1><p>88 filas originales (02Dic26 a 18Dic26) · Corrida real de staging: {esc(data['meta']['url_staging'])} · {esc(data['meta']['app_commit'])} · Corrida: {esc(run_date_label)}</p><p class="run-time">{esc(header_time_line)}</p></div><div style="background:rgba(255,255,255,.18);padding:6px 14px;border-radius:20px;font-weight:600;">Total: 88 registros</div></header>
 <div class="summary">
   <div class="stat"><b>86</b><span>filas ejecutables (2 son evidencia)</span></div>
   <div class="stat"><b>{counts.get('Correcta', 0)}</b><span>Correctas</span></div>
@@ -495,7 +685,7 @@ tbody tr:nth-child(even) {{ background:#f9fbfd; }} tbody tr:hover {{ background:
   <span id="visCount" style="font-size:.8rem;color:#64748b;"></span>
 </div>
 <div class="table-wrap"><table class="main" id="dataTable"><thead><tr>
-<th>#</th><th>Documento</th><th>Pregunta original (Recuadro Azul)</th><th>Respuesta original</th><th>Observación original</th><th>Metadatos originales (recuperados)</th><th>Imagen original</th><th>Metadatos corrida nueva</th><th>Pregunta ejecutada / contexto</th><th>Respuesta nueva</th><th>Imagen nueva (texto y tabla)</th><th>Evaluación nueva</th>
+<th>#</th><th>Documento</th><th>Pregunta original (Recuadro Azul)</th><th>Respuesta original</th><th>Observación original</th><th>Metadatos originales (recuperados)</th><th>Tiempo original (recuperado)</th><th>Imagen original</th><th>Metadatos corrida nueva</th><th>Tiempo nueva respuesta</th><th>Pregunta ejecutada / contexto</th><th>Respuesta nueva</th><th>Imagen nueva (texto y tabla)</th><th>Evaluación nueva</th>
 </tr></thead><tbody>{''.join(rows_html)}</tbody></table></div>
 <div class="modal" id="imgModal" onclick="closeModal(event)"><span class="close" onclick="closeModal(event)">&times;</span><img id="modalImg" src="" alt="Captura ampliada"></div>
 <script>

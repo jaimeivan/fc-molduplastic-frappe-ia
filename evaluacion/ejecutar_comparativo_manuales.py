@@ -19,6 +19,7 @@ BASE = Path(os.environ.get('COMPARATIVO_DIR', '/tmp/opencode/comparativo'))
 OUT = BASE / 'resultados'
 OUT.mkdir(parents=True, exist_ok=True)
 worker_id = os.environ.get('WORKER_ID', '1')
+worker_start = time.strftime('%Y-%m-%d %H:%M:%S')
 assignment_file = Path(os.environ.get('ASSIGNMENT_FILE', str(BASE / 'assignments.json')))
 assign = json.loads(assignment_file.read_text())
 group_ids = assign[worker_id]
@@ -125,6 +126,7 @@ for gi, gid in enumerate(group_ids, 1):
                 except Exception:
                     pass
             turns = g['turns_por_fila'][str(num)]
+            inicio_fila = time.strftime('%Y-%m-%d %H:%M:%S')
             log(f"  FILA {num} turnos={len(turns)}")
             turn_results = []
             for ti, q in enumerate(turns, 1):
@@ -141,6 +143,8 @@ for gi, gid in enumerate(group_ids, 1):
                 'aseguradora': g['aseguradora'],
                 'aseguradora_id': uid,
                 'conversacion': conv,
+                'inicio_ejecucion': inicio_fila,
+                'fin_ejecucion': time.strftime('%Y-%m-%d %H:%M:%S'),
                 'fecha_ejecucion': time.strftime('%Y-%m-%d %H:%M:%S'),
                 'worker': worker_id,
                 'ok': all(t['ok'] for t in turn_results),
@@ -152,4 +156,10 @@ for gi, gid in enumerate(group_ids, 1):
         log(f"FATAL grupo {gid}: {traceback.format_exc()[-1500:]}")
         save(BASE / f'error_group_{gid}.json', {'grupo': gid, 'error': traceback.format_exc()[-3000:]})
     log(f"GRUPO {gid} terminado")
+save(BASE / f'worker_meta_{worker_id}.json', {
+    'worker': worker_id,
+    'inicio': worker_start,
+    'fin': time.strftime('%Y-%m-%d %H:%M:%S'),
+    'groups': group_ids,
+})
 log('WORKER DONE')

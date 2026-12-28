@@ -130,7 +130,9 @@ def consultar_historico():
     """, FECHA_CORTE_HISTORICO, as_dict=True)
     logs = frappe.db.sql("""
         select fecha_hora, estado, consulta_id, usuario, aseguradora, proveedor,
-               modelo, operacion, modo_respuesta, intencion, respuesta, error
+               modelo, operacion, modo_respuesta, intencion, respuesta, error,
+               latencia_ms, latencia_total_ms, latencia_bd_ms,
+               latencia_construccion_ms, latencia_analisis_ms
         from `tabIA API Log`
         where fecha_hora <= %s
         order by fecha_hora
@@ -253,6 +255,8 @@ def main():
             'modelo': 'No localizado',
             'modo_respuesta': 'No localizado',
             'version_metodologia': 'No registrada',
+            'tiempo_total_ms': None,
+            'tiempo_pasos': [],
         }
         if linked_msgs:
             univ = []
@@ -265,6 +269,8 @@ def main():
                 hist['aseguradora'] = '; '.join(sorted(set(univ)))
             cids = [m.get('consulta_id') for m in linked_msgs if m.get('consulta_id')]
             provs, mods, modos, vers = set(), set(), set(), set()
+            pasos_hist = []
+            total_por_cid = {}
             for l in logs:
                 if l.get('consulta_id') in cids:
                     if l.get('proveedor'):
@@ -273,6 +279,24 @@ def main():
                         mods.add(l['modelo'])
                     if l.get('modo_respuesta'):
                         modos.add(l['modo_respuesta'])
+                    pasos_hist.append({
+                        'consulta_id': l.get('consulta_id'),
+                        'operacion': l.get('operacion') or '',
+                        'estado': l.get('estado') or '',
+                        'proveedor': l.get('proveedor') or '',
+                        'modelo': l.get('modelo') or '',
+                        'latencia_ms': int(l.get('latencia_ms') or 0),
+                        'latencia_total_ms': int(l.get('latencia_total_ms') or 0),
+                        'latencia_bd_ms': int(l.get('latencia_bd_ms') or 0),
+                        'latencia_construccion_ms': int(l.get('latencia_construccion_ms') or 0),
+                        'latencia_analisis_ms': int(l.get('latencia_analisis_ms') or 0),
+                    })
+                    cid = l.get('consulta_id')
+                    valor = max(int(l.get('latencia_total_ms') or 0), int(l.get('latencia_ms') or 0))
+                    total_por_cid[cid] = max(total_por_cid.get(cid, 0), valor)
+            hist['tiempo_pasos'] = pasos_hist
+            total_hist = sum(total_por_cid.values())
+            hist['tiempo_total_ms'] = total_hist if total_hist > 0 else None
             for cid in cids:
                 am = ameta.get(cid) or {}
                 if am.get('modo_respuesta'):
