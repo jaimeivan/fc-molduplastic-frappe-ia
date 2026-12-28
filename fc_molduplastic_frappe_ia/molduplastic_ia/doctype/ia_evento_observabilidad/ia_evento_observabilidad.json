@@ -1,0 +1,176 @@
+{
+ "actions": [],
+ "autoname": "hash",
+ "creation": "2026-12-24 00:00:00.000000",
+ "doctype": "DocType",
+ "engine": "InnoDB",
+ "field_order": [
+  "fecha_hora",
+  "tipo_evento",
+  "severidad",
+  "estado",
+  "column_break_obs1",
+  "consulta_id",
+  "usuario",
+  "aseguradora",
+  "operacion",
+  "column_break_obs2",
+  "clave",
+  "veces",
+  "primera_vez",
+  "ultima_vez",
+  "detalle_section",
+  "pregunta",
+  "medida_esperada",
+  "medida_final",
+  "detalle_json"
+ ],
+ "fields": [
+  {
+   "default": "Now",
+   "fieldname": "fecha_hora",
+   "fieldtype": "Datetime",
+   "in_list_view": 1,
+   "in_standard_filter": 1,
+   "label": "Fecha y hora",
+   "reqd": 1
+  },
+  {
+   "fieldname": "tipo_evento",
+   "fieldtype": "Data",
+   "in_list_view": 1,
+   "in_standard_filter": 1,
+   "label": "Tipo de evento",
+   "reqd": 1,
+   "search_index": 1
+  },
+  {
+   "default": "Info",
+   "fieldname": "severidad",
+   "fieldtype": "Select",
+   "in_list_view": 1,
+   "in_standard_filter": 1,
+   "label": "Severidad",
+   "options": "Info\nAdvertencia\nCritica"
+  },
+  {
+   "default": "Abierto",
+   "fieldname": "estado",
+   "fieldtype": "Select",
+   "in_list_view": 1,
+   "in_standard_filter": 1,
+   "label": "Estado",
+   "options": "Abierto\nRevisado\nCerrado"
+  },
+  {
+   "fieldname": "column_break_obs1",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "consulta_id",
+   "fieldtype": "Data",
+   "label": "ID de consulta",
+   "search_index": 1
+  },
+  {
+   "fieldname": "usuario",
+   "fieldtype": "Link",
+   "label": "Usuario",
+   "options": "User"
+  },
+  {
+   "fieldname": "aseguradora",
+   "fieldtype": "Link",
+   "label": "Aseguradora",
+   "options": "Aseguradora"
+  },
+  {
+   "fieldname": "operacion",
+   "fieldtype": "Data",
+   "label": "Operaci\u00f3n"
+  },
+  {
+   "fieldname": "column_break_obs2",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "clave",
+   "fieldtype": "Data",
+   "label": "Clave de deduplicaci\u00f3n",
+   "read_only": 1,
+   "search_index": 1
+  },
+  {
+   "default": "1",
+   "fieldname": "veces",
+   "fieldtype": "Int",
+   "in_list_view": 1,
+   "label": "Veces",
+   "read_only": 1
+  },
+  {
+   "fieldname": "primera_vez",
+   "fieldtype": "Datetime",
+   "label": "Primera vez",
+   "read_only": 1
+  },
+  {
+   "fieldname": "ultima_vez",
+   "fieldtype": "Datetime",
+   "label": "\u00daltima vez",
+   "read_only": 1
+  },
+  {
+   "fieldname": "detalle_section",
+   "fieldtype": "Section Break",
+   "label": "Detalle t\u00e9cnico"
+  },
+  {
+   "fieldname": "pregunta",
+   "fieldtype": "Small Text",
+   "label": "Pregunta (truncada)"
+  },
+  {
+   "fieldname": "medida_esperada",
+   "fieldtype": "Data",
+   "label": "Medida esperada"
+  },
+  {
+   "fieldname": "medida_final",
+   "fieldtype": "Data",
+   "label": "Medida final"
+  },
+  {
+   "fieldname": "detalle_json",
+   "fieldtype": "Code",
+   "label": "Detalle (JSON)",
+   "options": "JSON",
+   "read_only": 1
+  }
+ ],
+ "index_web_pages_for_search": 0,
+ "links": [],
+ "modified": "2026-12-24 00:00:00.000000",
+ "modified_by": "Administrator",
+ "module": "Molduplastic IA",
+ "name": "IA Evento Observabilidad",
+ "owner": "Administrator",
+ "permissions": [
+  {
+   "create": 1,
+   "delete": 1,
+   "email": 1,
+   "export": 1,
+   "print": 1,
+   "read": 1,
+   "report": 1,
+   "role": "System Manager",
+   "share": 1,
+   "write": 1
+  }
+ ],
+ "sort_field": "fecha_hora",
+ "sort_order": "DESC",
+ "states": [],
+ "track_changes": 0
+}

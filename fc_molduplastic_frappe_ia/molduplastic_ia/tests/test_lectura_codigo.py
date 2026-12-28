@@ -146,6 +146,30 @@ class TestLecturaEnCodigo(FrappeTestCase):
 		self.assertIn("Podría tratarse de un rezago", salida)
 		self.assertIn("Revisa las plazas con menor recolección", salida)
 
+	def test_fusiona_secciones_repetidas_en_una_sola(self):
+		texto = (
+			"No recolectadas del estado Yucatán\n\n"
+			"Del 1 de diciembre de 2026 al 23 de diciembre de 2026\n\n"
+			"**Seguimiento**\n"
+			"- El corte real de datos es al 11 de diciembre de 2026.\n\n"
+			"**Ojo con esto**\n"
+			"- La lectura corresponde a un corte parcial o con rezago.\n\n"
+			"**Lo que veo**\n"
+			"- El total de no recolectadas del período fue 0.\n\n"
+			"**Seguimiento**\n"
+			"- Corte de datos al 11 de diciembre de 2026; confianza: Baja.\n"
+			"- Presupuesto: presupuestado 11,029 (avance 25.0%).\n\n"
+			"**Ojo con esto**\n"
+			"- La lectura corresponde a un corte parcial o con rezago.\n\n"
+			"**Qué te sugiero**\n"
+			"- Validar el corte real de información."
+		)
+		salida = api._depurar_lectura_analitica(texto)
+		self.assertEqual(salida.count("**Seguimiento**"), 1)
+		self.assertEqual(salida.count("**Ojo con esto**"), 1)
+		self.assertIn("Presupuesto: presupuestado 11,029", salida)
+		self.assertIn("El total de no recolectadas del período fue 0.", salida)
+
 	def test_sin_total_no_hay_lectura(self):
 		self.assertEqual(api._lectura_en_codigo({"analisis": {"tipo": "efectividad"}}), "")
 
@@ -190,6 +214,27 @@ class TestLecturaEnCodigo(FrappeTestCase):
 		self.assertIn("No recolectadas concentradas en pocos grupos", texto)
 		self.assertIn("70 no recolectadas", texto)
 		self.assertIn("confianza: evidencia parcial", texto)
+
+	def test_asegura_lectura_cuando_el_modelo_omite_las_secciones(self):
+		pack = _pack_conteo()
+		texto = api._asegurar_lectura_analitica("Hay 150 piezas.", pack)
+		self.assertIn("Hay 150 piezas.", texto)
+		self.assertIn("**Lo que veo**", texto)
+		self.assertIn("El total de piezas del período fue 150.", texto)
+		con_secciones = "**Lo que veo**\n- El total de piezas del período fue 150."
+		self.assertEqual(
+			api._asegurar_lectura_analitica(con_secciones, pack),
+			con_secciones,
+		)
+
+	def test_asegura_lectura_para_medida_de_dinero_o_conteo_generico(self):
+		pack = _pack_conteo()
+		pack["analisis"]["tipo"] = "dinero"
+		pack["analisis"]["func"] = "sum"
+		pack["analisis"]["total"] = {"valor": 1500}
+		texto = api._asegurar_lectura_analitica("", pack)
+		self.assertIn("**Lo que veo**", texto)
+		self.assertIn("El monto del período fue", texto)
 
 	def test_depura_conserva_causas_y_agrega_las_que_el_modelo_omite(self):
 		texto = (

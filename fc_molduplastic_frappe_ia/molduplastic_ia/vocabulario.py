@@ -24,6 +24,8 @@ import re
 import unicodedata
 from functools import lru_cache
 
+from fc_molduplastic_frappe_ia.molduplastic_ia import destinos as _destinos_tipados
+
 # (término que escribe la persona, término canónico que entienden las reglas)
 # Se aplican del más largo al más corto para que "centro de reparación" gane a
 # "reparación" y "tasa de entrega" gane a "entrega".
@@ -97,6 +99,12 @@ REGLAS = (
 	("reclamos", "siniestros"),
 	("reclamo", "siniestro"),
 	# --- Taller / plaza / marca ---
+	# "tipo de centro de reparación" es el catálogo Tipo CDR (tipo_carga), no
+	# el taller; va antes de la regla genérica "centro de reparación → taller".
+	("tipos de centros de reparacion", "tipos de cdr"),
+	("tipo de centros de reparacion", "tipo de cdr"),
+	("tipos de centro de reparacion", "tipos de cdr"),
+	("tipo de centro de reparacion", "tipo de cdr"),
 	("centros de reparacion", "talleres"),
 	("centro de reparacion", "taller"),
 	("reparadores", "talleres"),
@@ -438,15 +446,20 @@ def _reescribir_difuso(texto, destinos):
 	return texto, correcciones
 
 
-def _reescribir(pregunta, reglas):
-	"""Sinónimos exactos y después erratas; devuelve (texto, correcciones)."""
+def resolver_menciones(pregunta, reglas=None):
+	"""Menciones de sinónimos con sus spans (longest-match, sin solapes).
+
+	No reescribe: devuelve una lista ordenada de
+	`{inicio, fin, texto, canonico}`. Las frases más largas ganan a las más
+	cortas; así «tipo de centro de reparación» no deja que «centro de
+	reparación» lo pise con «taller».
+	"""
+	reglas = tuple(reglas) if reglas is not None else REGLAS
 	if not isinstance(pregunta, str) or not pregunta:
-		return pregunta, []
+		return []
 	plano = _sin_acentos(pregunta)
-	# `_sin_acentos` conserva la longitud de los caracteres latinos; si por
-	# alguna razón no coincide, es más seguro no reescribir que romper índices.
 	if len(plano) != len(pregunta):
-		return pregunta, []
+		return []
 	todo_mayusculas = pregunta.upper() == pregunta and any(c.isalpha() for c in pregunta)
 	candidatos = []
 	for patron, canonico in _compiladas(reglas):
@@ -456,19 +469,52 @@ def _reescribir(pregunta, reglas):
 			candidatos.append((m.start(), m.end(), canonico))
 	# Gana el término más largo; después, el que empieza primero. Sin solapes.
 	candidatos.sort(key=lambda c: (-(c[1] - c[0]), c[0]))
-	aceptados = []
+	aceptados, ocupados = [], []
 	for inicio, fin, canonico in candidatos:
-		if any(not (fin <= a or inicio >= b) for a, b, _ in aceptados):
+		if any(not (fin <= a or inicio >= b) for a, b in ocupados):
 			continue
 		aceptados.append((inicio, fin, canonico))
+		ocupados.append((inicio, fin))
+	aceptados.sort(key=lambda c: c[0])
+	return [
+		{
+			"inicio": inicio,
+			"fin": fin,
+			"texto": pregunta[inicio:fin],
+			"canonico": canonico,
+		}
+		for inicio, fin, canonico in aceptados
+	]
+
+
+def normalizar_con_menciones(pregunta, reglas=None):
+	"""Normaliza y devuelve `(texto, menciones, correcciones)`.
+
+	`menciones` conserva los spans exactos de los sinónimos reemplazados;
+	`correcciones` son las erratas corregidas por similitud después.
+	"""
+	reglas = tuple(reglas) if reglas is not None else REGLAS
+	menciones = resolver_menciones(pregunta, reglas)
+	if not isinstance(pregunta, str) or not pregunta or len(_sin_acentos(pregunta)) != len(pregunta):
+		return pregunta, menciones, []
 	texto = pregunta
-	for inicio, fin, canonico in sorted(aceptados, reverse=True):
+	for item in sorted(menciones, key=lambda m: m["inicio"], reverse=True):
+		inicio, fin = item["inicio"], item["fin"]
 		texto = (
 			texto[:inicio]
-			+ _con_mayuscula_inicial(pregunta, inicio, canonico)
+			+ _con_mayuscula_inicial(pregunta, inicio, item["canonico"])
 			+ texto[fin:]
 		)
-	return _reescribir_difuso(texto, _destinos(reglas))
+	texto, correcciones = _reescribir_difuso(texto, _destinos(reglas))
+	return texto, menciones, correcciones
+
+
+def _reescribir(pregunta, reglas):
+	"""Sinónimos exactos y después erratas; devuelve (texto, correcciones)."""
+	if not isinstance(pregunta, str) or not pregunta:
+		return pregunta, []
+	texto, _menciones, correcciones = normalizar_con_menciones(pregunta, reglas)
+	return texto, correcciones
 
 
 def _protegido(original, plano, inicio, fin, todo_mayusculas):
@@ -566,39 +612,97 @@ def _todos_los_canonicos():
 	valores = {canonico for _, canonico in reglas_activas()}
 	valores.update(CANONICOS)
 	valores.update(CANONICOS_NO_APRENDIBLES)
+	valores.update(_destinos_tipados.destinos_extra())
 	# Orden estable: `canonico_valido` devuelve el primero que coincide.
 	return sorted(valores, key=lambda c: (normalizar_termino(c), c))
 
 
-def canonicos_validos():
+def tipo_destino(valor):
+	"""Tipo del destino canónico: acción, conector, medida, dimensión, período o negocio."""
+	clave = normalizar_termino(valor)
+	if not clave:
+		return ""
+	tipo_extra = _destinos_tipados.tipo_extra(clave)
+	if tipo_extra:
+		return tipo_extra
+	try:
+		from fc_molduplastic_frappe_ia.molduplastic_ia import modelo_semantico as _modelo
+
+		for nombre, datos in _modelo.MEDIDAS.items():
+			alias = {normalizar_termino(nombre)}
+			alias.update(normalizar_termino(a) for a in (datos.get("alias") or ()))
+			alias.add(normalizar_termino(datos.get("etiqueta")) if datos.get("etiqueta") else "")
+			if clave in alias:
+				return "medida"
+		conceptos = {normalizar_termino(c) for c in _modelo.CONCEPTO_A_CAMPO}
+		if clave in conceptos:
+			return "dimension"
+		for frase, concepto in _modelo.DIMENSIONES_TEXTO:
+			if normalizar_termino(frase) == clave:
+				return "dimension"
+		if clave in {"hoy", "ayer", "manana", "semana", "mes", "anio", "trimestre", "cuatrimestre"}:
+			return "periodo"
+	except Exception:
+		pass
+	if clave in {normalizar_termino(c) for c in _todos_los_canonicos()}:
+		return "negocio"
+	return ""
+
+
+def canonicos_validos(tipo=None):
 	"""Destinos que se pueden elegir en la pantalla de vocabulario aprendido."""
 	unicos = {}
+	tipo = normalizar_termino(tipo)
 	for canonico in _todos_los_canonicos():
 		if canonico in CANONICOS_NO_APRENDIBLES:
+			continue
+		if tipo and tipo_destino(canonico) != tipo:
 			continue
 		unicos.setdefault(normalizar_termino(canonico), canonico)
 	return sorted(unicos.values(), key=normalizar_termino)
 
 
-def canonico_valido(valor):
-	"""Devuelve el canónico tal como se escribe en el catálogo, o None."""
+def canonico_valido(valor, tipo=None):
+	"""Devuelve el canónico tal como se escribe en el catálogo, o None.
+
+	`tipo` opcional permite validar por categoría (`accion`, `conector`,
+	`medida`, `dimension`, `periodo`, `negocio`). Sin tipo acepta cualquier
+	destino tipado, incluido `muestra` como acción.
+	"""
 	clave = normalizar_termino(valor)
 	if not clave:
 		return None
+	tipo = normalizar_termino(tipo)
 	for candidato in _todos_los_canonicos():
-		if normalizar_termino(candidato) == clave:
-			return candidato
+		if normalizar_termino(candidato) != clave:
+			continue
+		if tipo and tipo_destino(candidato) != tipo:
+			continue
+		return candidato
 	return None
 
 
+def normalizar_destino(valor, tipo=None):
+	"""Destino listo para guardar: valida y lleva acciones a su forma canónica."""
+	elegido = canonico_valido(valor, tipo=tipo)
+	if not elegido:
+		return None
+	if tipo_destino(elegido) == "accion":
+		return _destinos_tipados.normalizar_accion(elegido) or elegido
+	return elegido
+
+
 def aprendidos_para_prompt(limite=40):
-	"""Sinónimos agregados por el administrador, para que el modelo los vea."""
+	"""Sinónimos agregados por el administrador o aprendidos con el modelo."""
 	try:
 		import frappe
 
 		filas = frappe.get_all(
 			"IA Vocabulario",
-			filters={"activo": 1, "origen": "Administrador"},
+			filters={
+				"activo": 1,
+				"origen": ["in", ["Administrador", "Aprendido"]],
+			},
 			fields=["termino", "canonico"],
 			order_by="modified desc",
 			limit=limite,
@@ -606,6 +710,86 @@ def aprendidos_para_prompt(limite=40):
 	except Exception:
 		return []
 	return [(f.termino, f.canonico) for f in filas if f.get("termino") and f.get("canonico")]
+
+
+ORIGEN_APRENDIDO = "Aprendido"
+UMBRAL_APRENDIZAJE = 0.85
+
+
+def _origen_aprendido_disponible():
+	"""Evita fallar en un site aún sin migrar que no tiene la opción en el Select."""
+	try:
+		import frappe
+
+		meta = frappe.get_meta("IA Vocabulario")
+		for campo in meta.fields:
+			if getattr(campo, "fieldname", "") == "origen":
+				opciones = [
+					o.strip()
+					for o in str(getattr(campo, "options", "") or "").splitlines()
+					if o.strip()
+				]
+				return ORIGEN_APRENDIDO if ORIGEN_APRENDIDO in opciones else "Administrador"
+	except Exception:
+		pass
+	return "Administrador"
+
+
+def registrar_aprendidos(mapeos, origen=None):
+	"""Guarda automáticamente mapas léxicos validados en `IA Vocabulario`.
+
+	No necesita configuración ni aprobación: las filas quedan activas con
+	origen "Aprendido" (o "Administrador" con nota si el site no se migró) y
+	se reutilizan en las siguientes preguntas. Las reglas existentes (de
+	código o del administrador) nunca se sobrescriben, y una fila que el
+	administrador haya desactivado se respeta. Devuelve las filas creadas.
+	"""
+	if not mapeos:
+		return []
+	try:
+		import frappe
+	except Exception:
+		return []
+	creados = []
+	origen_efectivo = origen or _origen_aprendido_disponible()
+	try:
+		for mapeo in mapeos:
+			if not isinstance(mapeo, dict):
+				continue
+			termino = normalizar_termino(mapeo.get("termino") or mapeo.get("original") or "")
+			canonico = normalizar_termino(mapeo.get("canonico") or "")
+			if not termino or not canonico or len(termino) > 80:
+				continue
+			if termino in PALABRAS_COMUNES or termino in TERMINOS_PROTEGIDOS:
+				continue
+			try:
+				confianza = float(mapeo.get("confianza") or 0)
+			except (TypeError, ValueError):
+				confianza = 0.0
+			if confianza < UMBRAL_APRENDIZAJE:
+				continue
+			if frappe.db.exists("IA Vocabulario", {"termino": termino}):
+				continue
+			notas = "Aprendido automáticamente por el normalizador léxico"
+			doc = frappe.get_doc(
+				{
+					"doctype": "IA Vocabulario",
+					"termino": termino,
+					"canonico": canonico,
+					"activo": 1,
+					"origen": origen_efectivo,
+					"notas": notas,
+				}
+			).insert(ignore_permissions=True)
+			creados.append({"name": doc.name, "termino": termino, "canonico": canonico})
+	except Exception:
+		try:
+			frappe.log_error(title="IA: vocabulario aprendido", message=frappe.get_traceback())
+		except Exception:
+			pass
+	if creados:
+		limpiar_cache()
+	return creados
 
 
 def normalizar(pregunta, reglas=None):
@@ -617,7 +801,7 @@ def normalizar(pregunta, reglas=None):
 	La corrección difusa de erratas se aplica siempre.
 	"""
 	reglas = tuple(reglas) if reglas is not None else REGLAS
-	return _reescribir(pregunta, reglas)[0]
+	return normalizar_con_menciones(pregunta, reglas)[0]
 
 
 def diagnostico(pregunta, reglas=None):

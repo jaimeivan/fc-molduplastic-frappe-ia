@@ -21,6 +21,12 @@
   "tolerancia",
   "exige_analisis",
   "exige_sugerencias",
+  "sec_semantica",
+  "medida_esperada",
+  "filtros_esperados",
+  "agrupacion_esperada",
+  "periodo_esperado",
+  "turnos_json",
   "sec_respuesta",
   "respuesta",
   "preguntas_sugeridas",
@@ -217,11 +223,46 @@
    "fieldname": "notas",
    "fieldtype": "Small Text",
    "label": "Notas"
+  },
+  {
+   "fieldname": "sec_semantica",
+   "fieldtype": "Section Break",
+   "label": "Lectura semántica esperada (Fase 8)"
+  },
+  {
+   "fieldname": "medida_esperada",
+   "fieldtype": "Data",
+   "label": "Medida esperada",
+   "description": "Medida canónica esperada (ingresadas, recolectadas, no_recolectadas, efectividad, siniestros, etc.)."
+  },
+  {
+   "fieldname": "filtros_esperados",
+   "fieldtype": "Small Text",
+   "label": "Filtros esperados (JSON)",
+   "description": "JSON o texto: concepto=valor, por ejemplo marca=Nissan o [{\"concepto\":\"taller\",\"valor\":\"CELLINI\"}]."
+  },
+  {
+   "fieldname": "agrupacion_esperada",
+   "fieldtype": "Data",
+   "label": "Agrupación esperada",
+   "description": "Dimensión(es) separadas por coma: taller, plaza, marca, region..."
+  },
+  {
+   "fieldname": "periodo_esperado",
+   "fieldtype": "Data",
+   "label": "Período esperado",
+   "description": "Tipo o texto: mes, septiembre, 2026-09, seleccion, rango..."
+  },
+  {
+   "fieldname": "turnos_json",
+   "fieldtype": "Long Text",
+   "label": "Turnos JSON (multi-turno)",
+   "description": "Lista JSON de preguntas para ejecutar en secuencia y evaluar el estado final."
   }
  ],
  "index_web_pages_for_search": 0,
  "links": [],
- "modified": "2026-12-19 23:00:00.000000",
+ "modified": "2026-12-24 23:30:00.000000",
  "modified_by": "Administrator",
  "module": "Molduplastic IA",
  "name": "IA Evaluacion",

@@ -10,7 +10,7 @@ class IAVocabulario(Document):
 		self.termino = vocabulario.normalizar_termino(self.termino)
 		if not self.termino:
 			frappe.throw(_("Escribe el término que usa la persona."))
-		elegido = vocabulario.canonico_valido(self.canonico)
+		elegido = vocabulario.normalizar_destino(self.canonico)
 		if not elegido:
 			frappe.throw(
 				_("«{0}» no es un término que el asistente ya entienda. Elige uno de la lista.").format(

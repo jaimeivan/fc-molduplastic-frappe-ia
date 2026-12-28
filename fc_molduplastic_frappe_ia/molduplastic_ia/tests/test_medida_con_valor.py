@@ -79,8 +79,8 @@ class TestMedidaConValor(FrappeTestCase):
 					"between", "2026-09-01 00:00:00", "2026-09-30 23:59:59"
 				],
 				"recolectable": ["=", 1],
-				"id_estatus": ["is", "null"],
-				"fecha_hora_recoleccion": ["is", "null"],
+				"id_estatus": ["is", "empty"],
+				"fecha_hora_recoleccion": ["is", "empty"],
 			},
 		)
 		self.assertEqual(out["filters"], {})
@@ -155,7 +155,7 @@ class TestMedidaConValor(FrappeTestCase):
 		validar_spec(out)
 		self.assertEqual(out["filters"].get("taller_asignado"), ["=", "CELLINI"])
 		aggs = {a["alias"]: a for a in out["aggregations"]}
-		self.assertEqual(aggs["valor"]["filtros"]["id_estatus"], ["is", "null"])
+		self.assertEqual(aggs["valor"]["filtros"]["id_estatus"], ["is", "empty"])
 
 	def test_ask_pendientes_y_cuanto_valen(self):
 		frappe.set_user("Administrator")

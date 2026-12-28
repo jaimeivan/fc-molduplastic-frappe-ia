@@ -15,6 +15,17 @@ Módulo puro: no importa Frappe ni consulta la base.
 import re
 import unicodedata
 
+from fc_molduplastic_frappe_ia.molduplastic_ia import morfologia as _morfologia
+from fc_molduplastic_frappe_ia.molduplastic_ia import estatus_semantico as _estatus_semantico
+from fc_molduplastic_frappe_ia.molduplastic_ia.modelo_semantico import (
+	CONCEPTO_A_CAMPO,
+	CONCEPTO_A_CAMPO_POR_DOCTYPE,
+	DIMENSIONES_POR_CONTEXTO,
+	DIMENSIONES_POR_TEXTO,
+	DIMENSIONES_TEXTO,
+	_RE_DIMENSION,
+)
+
 
 def sin_acentos(texto):
 	"""Minúsculas sin acentos (mismo formato de búsqueda en todos los módulos)."""
@@ -24,6 +35,48 @@ def sin_acentos(texto):
 	).lower()
 
 
+def texto_rango_entre_meses(texto):
+	"""Texto normalizado de la mención de rango entre meses (o cadena vacía)."""
+	from fc_molduplastic_frappe_ia.molduplastic_ia import periodo as _periodo
+
+	return _periodo.texto_rango_meses(texto)
+
+
+def rango_entre_meses(texto, anio_actual=None):
+	"""Rango inclusivo entre dos meses: «entre septiembre y octubre» → Sep 1 a Oct 31.
+
+	Delegado a `periodo.py` (fuente única del parser temporal).
+	"""
+	from fc_molduplastic_frappe_ia.molduplastic_ia import periodo as _periodo
+
+	return _periodo.parsear_rango_meses(texto, anio_actual=anio_actual)
+
+
+# Formas de negar la recolección/entrega y la localización: la fuente única es
+# `morfologia.py`; aquí se conservan los nombres históricos usados por API y
+# descomposición.
+_AUXILIARES_NEGACION = _morfologia.AUXILIARES_NEGACION
+PATRON_NO_RECOLECTADA = _morfologia.PATRON_NO_RECOLECTADA
+RE_NO_RECOLECTADA = _morfologia.RE_NO_RECOLECTADA
+PATRON_NO_LOCALIZADA = _morfologia.PATRON_NO_LOCALIZADA
+RE_NO_LOCALIZADA = _morfologia.RE_NO_LOCALIZADA
+
+
+def es_no_recolectada(texto):
+	"""True si el texto niega la recolección/entrega en cualquier conjugación."""
+	return _morfologia.es_no_recolectada(texto)
+
+
+def es_no_localizada(texto):
+	"""True si el texto niega la localización en cualquier conjugación."""
+	return _morfologia.es_no_localizada(texto)
+
+
+def enmascarar_no_recolectadas(texto):
+	"""Reemplaza las negaciones por espacios para no contarlas como positivas."""
+	return _morfologia.enmascarar_no_recolectadas(texto)
+
+
 def norm_mayus(texto):
 	"""Mayúsculas sin acentos, para comparar valores de catálogo."""
 	return sin_acentos(texto).upper()
@@ -31,123 +84,6 @@ def norm_mayus(texto):
 
 # (frases que se pueden escribir, concepto semántico). Incluye alias de todas
 # las dimensiones; de aquí se derivan tanto la descomposición como la API.
-DIMENSIONES_TEXTO = (
-	("tipos de refacciones", "parte"),
-	("tipos de refaccion", "parte"),
-	("tipos de autopartes", "parte"),
-	("tipos de autoparte", "parte"),
-	("tipos de piezas", "parte"),
-	("tipos de pieza", "parte"),
-	("misma pieza", "parte"),
-	("tipo de refacciones", "parte"),
-	("tipo de refaccion", "parte"),
-	("tipo de autopartes", "parte"),
-	("tipo de autoparte", "parte"),
-	("tipo de piezas", "parte"),
-	("tipo de pieza", "parte"),
-	("centros de reparacion", "taller"),
-	("centro de reparacion", "taller"),
-	("tipos de cdr", "tipo_carga"),
-	("tipo de cdr", "tipo_carga"),
-	("tipos de carga", "tipo_carga"),
-	("tipo de carga", "tipo_carga"),
-	("tipo cdr", "tipo_carga"),
-	("tipo carga", "tipo_carga"),
-	("paises de origen", "pais"),
-	("pais de origen", "pais"),
-	("autopartes", "parte"),
-	("autoparte", "parte"),
-	("refacciones", "parte"),
-	("refaccion", "parte"),
-	("sucursales", "plaza"),
-	("sucursal", "plaza"),
-	("fabricantes", "marca"),
-	("fabricante", "marca"),
-	("armadoras", "marca"),
-	("armadora", "marca"),
-	("submarcas", "submarca"),
-	("submarca", "submarca"),
-	("talleres", "taller"),
-	("taller", "taller"),
-	("cdrs", "taller"),
-	("cdr", "taller"),
-	("plazas", "plaza"),
-	("plaza", "plaza"),
-	("regiones", "region"),
-	("region", "region"),
-	("estados", "estado"),
-	("estado", "estado"),
-	("marcas", "marca"),
-	("marca", "marca"),
-	("modelos", "modelo"),
-	("modelo", "modelo"),
-	("paises", "pais"),
-	("pais", "pais"),
-	("partes", "parte"),
-	("parte", "parte"),
-	("agencias", "tipo_carga"),
-	("agencia", "tipo_carga"),
-	("estatus", "estatus"),
-	("status", "estatus"),
-	("siniestros", "siniestro"),
-	("siniestro", "siniestro"),
-	("semanas", "semana"),
-	("semanal", "semana"),
-	("semana", "semana"),
-	("meses", "mes"),
-	("mes", "mes"),
-	("anios", "anio"),
-	("anos", "anio"),
-	("anio", "anio"),
-	("ano", "anio"),
-)
-
-DIMENSIONES_POR_TEXTO = dict(DIMENSIONES_TEXTO)
-_RE_DIMENSION = re.compile(
-	r"(?<![a-z0-9])("
-	+ "|".join(
-		re.escape(texto)
-		for texto, _ in sorted(DIMENSIONES_TEXTO, key=lambda par: len(par[0]), reverse=True)
-	)
-	+ r")(?![a-z0-9])"
-)
-
-# Campo real de cada concepto por DocType. Recoleccion y Taller tienen campos
-# propios; traducir `region` a `region_pais` en esos doctypes vuelve inválido
-# el spec.
-CONCEPTO_A_CAMPO = {
-	"taller": "taller_asignado",
-	"plaza": "id_plaza",
-	"region": "region_pais",
-	"estado": "estadolocalidad",
-	"marca": "marca",
-	"submarca": "tipo",
-	"modelo": "modelo",
-	"parte": "parte_pieza",
-	"tipo_carga": "tipo_carga",
-	"estatus": "id_estatus",
-	"pais": "pais_origen",
-	"siniestro": "siniestro",
-	"mes": "mes",
-	"semana": "semana",
-	"anio": "modelo",
-}
-
-CONCEPTO_A_CAMPO_POR_DOCTYPE = {
-	"Pieza": CONCEPTO_A_CAMPO,
-	"Recoleccion": {
-		"taller": "id_taller",
-		"plaza": "plaza",
-		"region": "region",
-		"estado": "estado",
-		"estatus": "id_estatus",
-	},
-	"Taller": {
-		"taller": "nombre",
-		"estado": "estado",
-		"region": "region_molduplastic",
-	},
-}
 
 # Dimensiones que en Pieza se pueden agrupar. `mes` y `anio` no son
 # dimensiones de agrupación de la API (las series tienen su propio camino).
@@ -156,6 +92,16 @@ DIMENSIONES_POR_FRASE = {
 	frase: CONCEPTO_A_CAMPO[concepto]
 	for frase, concepto in DIMENSIONES_TEXTO
 	if concepto in CONCEPTO_A_CAMPO and concepto not in _CONCEPTOS_SIN_CAMPO_PIEZA
+}
+
+# Alias que solo son dimensión después de un marcador de agrupación («por
+# pieza», «por cada pieza»). Se mantienen fuera de DIMENSIONES_POR_FRASE para
+# que «_dimension_de_la_pregunta» no vea «pieza» como dimensión en cualquier
+# mención de la medida.
+DIMENSIONES_POR_CONTEXTO_CAMPO = {
+	alias: CONCEPTO_A_CAMPO[concepto]
+	for alias, concepto in DIMENSIONES_POR_CONTEXTO.items()
+	if concepto in CONCEPTO_A_CAMPO
 }
 
 _CLAVES_DIMENSION_CUANTIFICADA = sorted(
@@ -171,6 +117,27 @@ RE_DIMENSION_CUANTIFICADA = re.compile(
 	+ "|".join(re.escape(k) for k in _CLAVES_DIMENSION_CUANTIFICADA)
 	+ r")\b"
 )
+
+# Preguntas de un total/escalar: “de todas las marcas/talleres/plazas…” acota
+# el universo completo, no es una agrupación por esa dimensión. No incluye
+# cualquier mención de medida: “efectividad de todas las plazas” sí es un
+# desglose por plaza y “piezas de todas las marcas” también.
+RE_CONSULTA_TOTAL = re.compile(
+	r"\b(?:suma|sumar|sumatoria|total|totales|monto|montos|importe|importes)\b"
+	r"|\ben\s+pesos\b"
+	r"|\bcuant[oa]s?\s+(?:piezas?|ingresad\w*|recolect\w*|no\s+recolectad\w*"
+	r"|pendientes?|siniestros?)\b"
+	r"|\bcuanto\s+(?:es|suma|suman|vale|valen|cuesta|cuestan)\b"
+	r"|\bcual\s+es\s+(?:el|la)\s+(?:total|suma|monto|valor|importe|precio"
+	r"|numero|cantidad|promedio)\b"
+	r"|\bnumero\s+total\b|\bconteo\s+total\b"
+	r"|\b(?:precio\s+promedio|promedio\s+de|promedio\s+en)\b"
+)
+
+
+def es_consulta_total(texto):
+	"""True si la pregunta pide un total/escalar (no un desglose por dimensión)."""
+	return bool(RE_CONSULTA_TOTAL.search(sin_acentos(texto)))
 
 
 def dimension_cuantificada(texto):
@@ -248,18 +215,37 @@ def palabras_genericas_valor():
 # --- Medidas de la mezcla y orden -----------------------------------------
 
 MEDIDAS_MEZCLA = (
-	("efectividad", r"\b(?:efectividad|rendimiento)\b"),
-	("no_recolectadas", r"\bno\s+(?:recolectad|entregad|recuperad)"),
-	("recolectadas", r"(?<!no )\b(?:recolectad|recuperad)"),
-	("pendientes", r"\bpendientes?\b"),
-	("siniestros", r"\bsiniestros?\b"),
-	("total", r"\b(?:total|ingresad|piezas?|volumen)\b"),
+	("efectividad", _morfologia.patron("efectividad")),
+	("no_recolectadas", _morfologia.PATRON_NO_RECOLECTADA),
+	("recolectadas", _morfologia.patron("recolectadas")),
+	("pendientes", _morfologia.patron("pendientes")),
+	("siniestros", _morfologia.patron("siniestros")),
+	(
+		"total",
+		_morfologia.patron("total")
+		+ r"|"
+		+ _morfologia.patron("ingresadas")
+		+ r"|"
+		+ _morfologia.patron("piezas"),
+	),
 )
 
 RE_MEDIDA_EN_TEXTO = (
-	r"(?:efectividad|rendimiento|"
-	r"(?:no\s+)?(?:recolectad|recuperad|entregad)\w*|"
-	r"siniestros?|total|ingresad\w*|piezas?|volumen)"
+	r"(?:"
+	+ _morfologia.patron("efectividad")
+	+ r"|"
+	+ _morfologia.PATRON_NO_RECOLECTADA
+	+ r"|"
+	+ _morfologia.patron("recolectadas")
+	+ r"|"
+	+ _morfologia.patron("siniestros")
+	+ r"|"
+	+ _morfologia.patron("total")
+	+ r"|"
+	+ _morfologia.patron("ingresadas")
+	+ r"|"
+	+ _morfologia.patron("piezas")
+	+ r")"
 )
 
 _FILLER_MEDIDAS = (
@@ -306,28 +292,105 @@ def medidas_en_lista(texto, claves):
 	return bool(re.search(RE_MEDIDAS_UNIDAS, texto) or re.search(RE_VERBO_MEDIDA, texto))
 
 
+def _buscar_medida(clave, patron, texto):
+	if clave == "recolectadas":
+		texto = enmascarar_no_recolectadas(texto)
+	return re.search(patron, texto)
+
+
+_RE_COORDINACION_MEDIDAS = re.compile(
+	r"(?:,|/|;|:|\by\b|\be\b|\bagrega\w*\b|\bincluye\w*\b|\bsuma\w*\b|"
+	r"\btambien\b|\bademas\b)"
+)
+
+
+def _en_umbral_de_conteo(texto, inicio):
+	"""True si el conteo genérico es un umbral (“500 piezas”, “al menos 100”)."""
+	antes = texto[max(0, inicio - 48) : inicio]
+	return bool(
+		re.search(
+			r"(?:\bal\s+menos|\bpor\s+lo\s+menos|\bmas\s+de|\bmenos\s+de|"
+			r"\bmas\s+que|\bmenos\s+que|\bcomo\s+minimo|\bminimo|\bcon|"
+			r"\bpasan|\bpasen|\bsuperan)\s+(?:de\s+)?\d[\d.,]*\s*"
+			r"(?:o\s+mas\s+|o\s+menos\s+)?$"
+			r"|\b\d[\d.,]*\s*(?:o\s+mas\s+|o\s+menos\s+)?$",
+			antes,
+		)
+	)
+
+
+def _es_conteo_generico(item):
+	"""True si el match de `total` vino de un sustantivo de conteo, no de la palabra total."""
+	if item.get("clave") != "total":
+		return False
+	texto = str(item.get("texto") or "").strip()
+	# `total`, `totales` o una forma de `ingresadas` son medidas explícitas.
+	return not bool(re.search(r"\b(?:total|totales|ingres\w*)\b", texto))
+
+
+def _medidas_con_span(texto):
+	"""Coincidencias de medidas con su posición, ya desambiguadas por rol.
+
+	Un sustantivo de conteo (“piezas”, “faros”, “motores”…) seguido de una
+	medida calificativa (“no recolectadas”, “pendientes”, “recolectadas”…) es
+	el clasificador de esa medida, no una segunda medida `total`. Solo se
+	conserva como `total` cuando hay una coordinación explícita (“piezas y
+	recolectadas”, “total de piezas y siniestros”) o cuando no compite con otra
+	medida. Los umbrales (“al menos 500 piezas”) tampoco son una medida.
+	"""
+	texto = _estatus_semantico.enmascarar_mencion_estatus(str(texto or ""))
+	halladas = []
+	for clave, patron in MEDIDAS_MEZCLA:
+		m = _buscar_medida(clave, patron, texto)
+		if not m:
+			continue
+		item = {
+			"clave": clave,
+			"inicio": m.start(),
+			"fin": m.end(),
+			"texto": texto[m.start() : m.end()],
+		}
+		if _es_conteo_generico(item) and _en_umbral_de_conteo(texto, m.start()):
+			continue
+		halladas.append(item)
+	halladas.sort(key=lambda x: (x["inicio"], x["clave"]))
+	filtradas = []
+	for item in halladas:
+		if _es_conteo_generico(item):
+			otros = [o for o in halladas if o is not item]
+			if otros:
+				# La coordinación con la medida más cercana decide si el
+				# sustantivo es una medida más o el clasificador de la siguiente.
+				cercano = min(
+					otros,
+					key=lambda o: min(
+						abs(o["inicio"] - item["fin"]),
+						abs(item["inicio"] - o["fin"]),
+					),
+				)
+				if cercano["inicio"] >= item["fin"]:
+					entre = texto[item["fin"] : cercano["inicio"]]
+				else:
+					entre = texto[cercano["fin"] : item["inicio"]]
+				if not _RE_COORDINACION_MEDIDAS.search(entre):
+					continue
+		filtradas.append(item)
+	return filtradas
+
+
 def medidas_mezcla(pregunta):
 	"""Medidas nombradas, en el orden en que aparecen en la pregunta."""
 	texto = sin_acentos(pregunta or "").lower()
-	halladas = []
-	for clave, patron in MEDIDAS_MEZCLA:
-		m = re.search(patron, texto)
-		if m:
-			halladas.append((m.start(), clave))
-	return [clave for _, clave in sorted(halladas)]
+	return [item["clave"] for item in _medidas_con_span(texto)]
 
 
 def medida_en_texto_orden(segmento):
 	"""Primera medida de la mezcla mencionada en un fragmento."""
 	texto = sin_acentos(segmento or "").lower()
-	halladas = []
-	for clave, patron in MEDIDAS_MEZCLA:
-		m = re.search(patron, texto)
-		if m:
-			halladas.append((m.start(), clave))
+	halladas = _medidas_con_span(texto)
 	if not halladas:
 		return None
-	return sorted(halladas)[0][1]
+	return halladas[0]["clave"]
 
 
 def orden_explicito_mezcla(pregunta):

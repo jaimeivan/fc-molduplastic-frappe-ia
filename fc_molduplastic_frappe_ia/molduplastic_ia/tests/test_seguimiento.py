@@ -117,6 +117,78 @@ class TestClasificacionSeguimiento(FrappeTestCase):
 			"nueva",
 		)
 
+	def test_detecta_cambio_de_tema_y_problemas_de_seguimiento(self):
+		ctx = self._ctx()
+		ctx["metodologia_base"] = {"intencion": "resumen", "presentacion": "otra"}
+		ctx["spec"] = {
+			"doctype": "Pieza",
+			"fields": [],
+			"filters": {},
+			"aggregations": [
+				{"func": "count", "field": "*", "alias": "total"},
+				{"func": "count", "field": "*", "alias": "recolectadas"},
+			],
+			"group_by": ["marca"],
+			"order_by": [],
+			"limit": 10,
+		}
+		for pregunta in (
+			"ficha de CELLINI",
+			"en septiembre ficha de CELLINI",
+			"ahora quiero la efectividad por marca en septiembre",
+			"cuántas piezas hay en septiembre",
+			"cambia de tema: cuántas piezas hay por marca",
+		):
+			res = api._clasificar_seguimiento(api._pregunta_det(pregunta), ctx)
+			self.assertEqual(res["tipo"], "nueva", pregunta)
+			self.assertTrue(res["cambio_tema"], pregunta)
+			self.assertEqual(res["relacion"], "cambio_tema", pregunta)
+		for pregunta in ("en septiembre", "¿Y por taller?", "de la marca Nissan"):
+			res = api._clasificar_seguimiento(api._pregunta_det(pregunta), ctx)
+			self.assertEqual(res["tipo"], "datos", pregunta)
+			self.assertFalse(res["cambio_tema"], pregunta)
+			self.assertEqual(res["relacion"], "seguimiento", pregunta)
+
+		ctx_ficha = {
+			**ctx,
+			"intencion": "ficha_taller",
+			"metodologia_base": {"intencion": "ficha_taller"},
+			"spec": api._completar_ficha_taller(
+				{
+					"doctype": "Pieza",
+					"fields": [],
+					"filters": {},
+					"aggregations": [{"func": "count", "field": "*", "alias": "piezas"}],
+				},
+				"ficha de GWM SOLANA ACUEDUCTO",
+			),
+		}
+		res = api._clasificar_seguimiento(api._pregunta_det("¿Y por taller?"), ctx_ficha)
+		self.assertEqual(res["tipo"], "datos")
+		self.assertIn(
+			"seguimiento_incompatible",
+			[p.get("tipo") for p in res["problemas"]],
+		)
+
+	def test_fragmento_sin_contexto_se_marca_como_problema(self):
+		for pregunta in (
+			"en septiembre",
+			"¿Y por taller?",
+			"de la marca Nissan",
+			"esos mismos en pesos",
+			"entre septiembre y octubre",
+		):
+			res = api._clasificar_seguimiento(api._pregunta_det(pregunta), None)
+			self.assertEqual(res["relacion"], "sin_contexto", pregunta)
+			self.assertIn(
+				"seguimiento_sin_contexto",
+				[p.get("tipo") for p in res["problemas"]],
+				pregunta,
+			)
+		res = api._clasificar_seguimiento(api._pregunta_det("cuántas piezas hay"), None)
+		self.assertEqual(res["relacion"], "nueva")
+		self.assertEqual(res["problemas"], [])
+
 	def test_bloque_contexto_estructurado_para_modelo(self):
 		bloque = llm_factory._bloque_contexto_estructurado({
 			"pregunta": "resumen por marca",
@@ -141,6 +213,18 @@ class TestSeguimientoEnAsk(FrappeTestCase):
 			patch.object(api, "_analisis_completo", return_value=None), \
 			patch.object(api, "_frescura_metodologia", return_value={}):
 			return api.ask(pregunta, conversacion=conversacion, universo="TODAS")
+
+	def test_seguimiento_sin_contexto_pide_aclaracion_sin_modelo(self):
+		with patch.object(api, "generate_spec") as generar, \
+			patch.object(api, "ejecutar") as ejecutar:
+			res = api.ask("en septiembre", universo="TODAS")
+		self.assertTrue(res.get("ok"), res)
+		self.assertEqual(res.get("sugerencias_modo"), "Aclaración")
+		self.assertIn("turno anterior", res.get("respuesta") or "")
+		self.assertNotIn("No entendí", res.get("respuesta") or "")
+		self.assertGreaterEqual(len(res.get("preguntas_sugeridas") or []), 2)
+		generar.assert_not_called()
+		ejecutar.assert_not_called()
 
 	def test_guardar_contexto_estructurado_en_el_mensaje(self):
 		res = self._ask("resumen por marca en septiembre", _resultado_marca())

@@ -211,11 +211,14 @@ scheduler_events = {
 		"fc_molduplastic_frappe_ia.molduplastic_ia.calidad_datos.tarea_cortes_quincenales",
 		# Punto 5: limpia agregados materializados de épocas viejas/expirados.
 		"fc_molduplastic_frappe_ia.molduplastic_ia.agregados.tarea_mantenimiento",
+		# Observabilidad técnica: eventos del día y aviso solo si hay algo anómalo.
+		"fc_molduplastic_frappe_ia.molduplastic_ia.observabilidad.tarea_observabilidad_diaria",
 	],
 	"weekly": [
 		"fc_molduplastic_frappe_ia.molduplastic_ia.motor_alertas.tarea_semanal",
 		# Punto 5: evaluación continua del set dorado contra la corrida anterior.
 		"fc_molduplastic_frappe_ia.molduplastic_ia.evaluacion_continua.tarea_evaluacion_continua",
+		"fc_molduplastic_frappe_ia.molduplastic_ia.observabilidad.tarea_observabilidad_semanal",
 	],
 }
 

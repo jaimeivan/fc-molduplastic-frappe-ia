@@ -58,12 +58,12 @@ class TestMapaMinimoYSinonimo(FrappeTestCase):
 		self.assertFalse(api._pide_mapa_efectividad("efectividad por taller"))
 		self.assertFalse(api._pide_mapa_efectividad("muestra el resumen de piezas"))
 
-	def test_completar_aplica_piso_y_umbral_explicito(self):
+	def test_completar_no_aplica_piso_y_umbral_explicito(self):
 		out = api._completar_mapa_efectividad(
 			_spec(), "muestra el mapa de efectividad por taller"
 		)
 		self.assertEqual(out["group_by"], ["taller_asignado"])
-		self.assertEqual(out["min_ingresadas"], 50)
+		self.assertNotIn("min_ingresadas", out)
 		out = api._completar_mapa_efectividad(
 			_spec(), "muestra el semáforo por taller con 100 o más piezas"
 		)
@@ -93,13 +93,16 @@ class TestMapaMinimoYSinonimo(FrappeTestCase):
 		self.assertTrue(res.get("ok"), res)
 		self.assertFalse(explain.called)
 		spec = ejecutar.call_args.args[0]
-		self.assertEqual(spec.get("min_ingresadas"), 50)
+		self.assertNotIn("min_ingresadas", spec)
 		self.assertEqual(res["columnas"][-1], "Mapa")
-		self.assertEqual([f[0] for f in res["filas"]], ["TALLER_C", "TALLER_B", "TALLER_A"])
-		self.assertIn("Talleres con 50 o más piezas ingresadas", res["respuesta"])
+		self.assertEqual(
+			[f[0] for f in res["filas"]],
+			["TALLER_BAJO", "TALLER_C", "TALLER_B", "TALLER_A"],
+		)
+		self.assertNotIn("50 o más piezas ingresadas", res["respuesta"])
 		self.assertIn("Ordenado por Efectividad de mayor a menor.", res["respuesta"])
 		self.assertEqual(res["metodologia"]["orden"]["texto"], "Efectividad de mayor a menor")
-		self.assertNotIn("TALLER_BAJO", [f[0] for f in res["filas"]])
+		self.assertNotIn("TALLER_CERO", [f[0] for f in res["filas"]])
 
 	def test_ordena_con_desempate_y_direccion(self):
 		spec = _spec(min_ingresadas=0)
@@ -139,11 +142,14 @@ class TestMapaMinimoYSinonimo(FrappeTestCase):
 			)
 		self.assertTrue(res.get("ok"), res)
 		self.assertFalse(explain.called)
-		self.assertEqual(ejecutar.call_args.args[0].get("min_ingresadas"), 50)
+		self.assertNotIn("min_ingresadas", ejecutar.call_args.args[0])
 		self.assertEqual(res["intencion"], "mapa_efectividad")
 		self.assertEqual(res["columnas"][-1], "Mapa")
-		self.assertEqual([f[0] for f in res["filas"]], ["TALLER_C", "TALLER_B", "TALLER_A"])
-		self.assertIn("Talleres con 50 o más piezas ingresadas", res["respuesta"])
+		self.assertEqual(
+			[f[0] for f in res["filas"]],
+			["TALLER_BAJO", "TALLER_C", "TALLER_B", "TALLER_A"],
+		)
+		self.assertNotIn("50 o más piezas ingresadas", res["respuesta"])
 		self.assertIn("Ordenado por Efectividad de mayor a menor.", res["respuesta"])
 		self.assertEqual(
 			res["metodologia"]["orden"]["texto"], "Efectividad de mayor a menor"
@@ -163,7 +169,7 @@ class TestMapaMinimoYSinonimo(FrappeTestCase):
 		self.assertFalse(explain.called)
 		self.assertEqual(
 			[f[0] for f in res["filas"]],
-			["TALLER_A", "TALLER_C", "TALLER_B"],
+			["TALLER_A", "TALLER_C", "TALLER_B", "TALLER_BAJO"],
 		)
 		self.assertIn("Ordenado por Efectividad de menor a mayor.", res["respuesta"])
 		self.assertEqual(

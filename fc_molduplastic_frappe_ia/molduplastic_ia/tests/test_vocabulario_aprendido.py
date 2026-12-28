@@ -168,7 +168,9 @@ class TestVocabularioAprendido(FrappeTestCase):
 			"¿Cuál es la siniestralidad por taller?", "Administrator", "general"
 		)
 		filas = frappe.get_all(
-			"IA Pregunta No Entendida", fields=["veces", "terminos", "estado"]
+			"IA Pregunta No Entendida",
+			filters={"clave": api._clave_pregunta("¿cuál es la siniestralidad por taller?")},
+			fields=["veces", "terminos", "estado"],
 		)
 		self.assertEqual(len(filas), 1)
 		self.assertEqual(filas[0].veces, 2)
@@ -179,7 +181,13 @@ class TestVocabularioAprendido(FrappeTestCase):
 		api._registrar_pregunta_no_entendida(
 			"¿cuántas piezas hay por taller en septiembre?", "Administrator", "general"
 		)
-		self.assertEqual(frappe.get_all("IA Pregunta No Entendida"), [])
+		self.assertEqual(
+			frappe.get_all(
+				"IA Pregunta No Entendida",
+				filters={"clave": api._clave_pregunta("¿cuántas piezas hay por taller en septiembre?")},
+			),
+			[],
+		)
 
 	def test_el_prompt_incluye_lo_aprendido(self):
 		self._sinonimo("despacho", "taller")
@@ -199,7 +207,10 @@ class TestVocabularioAprendido(FrappeTestCase):
 			api.ask("¿cuál es la siniestralidad por taller?")
 		filas = frappe.get_all(
 			"IA Pregunta No Entendida",
-			filters={"motivo": "Términos"},
+			filters={
+				"motivo": "Términos",
+				"clave": api._clave_pregunta("¿cuál es la siniestralidad por taller?"),
+			},
 			fields=["pregunta", "terminos"],
 		)
 		self.assertEqual(len(filas), 1)

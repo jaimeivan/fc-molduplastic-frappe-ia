@@ -175,6 +175,77 @@ class TestDrilldownMultinivel(FrappeTestCase):
 		self.assertEqual(s_root["limit"], 50)
 		self.assertEqual(api._reconciliar_drilldown(pasos, s_root), [])
 
+	def test_filtrar_valor_especifico_es_individual_para_cualquier_medida(self):
+		casos = (
+			(
+				[{"func": "count", "field": "*", "alias": "pendientes"}],
+				"Pendientes del taller ULTRA FAST BODY SHOP",
+			),
+			(
+				api._aggs_efectividad("2026-09-01 00:00:00", "2026-09-30 23:59:59"),
+				"Efectividad del taller ULTRA FAST BODY SHOP",
+			),
+			(
+				[{"func": "sum", "field": "preciovale", "alias": "precios"}],
+				"Precios del taller ULTRA FAST BODY SHOP",
+			),
+		)
+		for aggs, titulo in casos:
+			spec = {
+				"doctype": "Pieza",
+				"fields": [],
+				"filters": {
+					"fecha_hora_carga": [
+						"between", "2026-09-01 00:00:00", "2026-09-30 23:59:59",
+					]
+				},
+				"aggregations": aggs,
+				"group_by": ["taller_asignado", "id_plaza", "tipo_carga"],
+				"order_by": [{"field": "pendientes", "dir": "desc"}],
+				"limit": 50,
+				"min_ingresadas": 50,
+			}
+			out = api._aplicar_accion_contextual(
+				copy.deepcopy(spec),
+				{
+					"tipo": "filtrar", "campo": "taller_asignado",
+					"valor": "ULTRA FAST BODY SHOP",
+				},
+			)
+			self.assertEqual(out["group_by"], [])
+			self.assertEqual(out["order_by"], [])
+			self.assertEqual(out["limit"], 1)
+			self.assertNotIn("min_ingresadas", out)
+			self.assertEqual(
+				out["filters"]["taller_asignado"], ["=", "ULTRA FAST BODY SHOP"]
+			)
+			self.assertTrue(api._es_consulta_individual(out))
+			self.assertFalse(api._es_consulta_individual(spec))
+			self.assertEqual(api._titulo_respuesta_base(out), titulo)
+
+	def test_filtrar_en_pregunta_sin_dimension_no_orienta_a_listado(self):
+		base = _spec_base()
+		base["aggregations"] = [
+			{
+				"func": "count", "field": "*", "alias": "pendientes",
+				"filtros": {"recolectable": ["=", 1]},
+			}
+		]
+		base["group_by"] = ["taller_asignado", "id_plaza", "tipo_carga"]
+		base["order_by"] = [{"field": "pendientes", "dir": "desc"}]
+		accion = {
+			"tipo": "filtrar", "campo": "taller_asignado",
+			"valor": "ULTRA FAST BODY SHOP",
+		}
+		spec, pasos = api._preparar_drilldown_accion(copy.deepcopy(base), accion, [])
+		spec = api._aplicar_accion_contextual(spec, accion)
+		self.assertEqual(spec["group_by"], [])
+		self.assertEqual(spec["order_by"], [])
+		self.assertEqual(spec["limit"], 1)
+		self.assertEqual(len(pasos), 1)
+		# El paso guarda la agrupación previa para poder volver al listado.
+		self.assertEqual(pasos[0]["group_by_anterior"], base["group_by"])
+
 	def test_volver_a_filtrar_misma_dimension_reemplaza_rama(self):
 		base = _spec_base()
 		s1, pasos = api._preparar_drilldown_accion(
@@ -404,3 +475,192 @@ class TestDrilldownYEscenariosAsk(FrappeTestCase):
 		self.assertTrue(vacio.get("ok"), vacio)
 		self.assertIn("No hay datos en el período para simular", vacio["respuesta"])
 		self.assertIsNone(vacio["columnas"])
+
+
+class TestComandoFiltroIndividual(FrappeTestCase):
+	"""“Filtrar <Dimensión>: <valor>” sin contexto = ficha individual."""
+
+	def test_parsea_el_comando_de_filtro(self):
+		cmd = api._parse_comando_filtro("Filtrar Taller: ULTRA FAST BODY SHOP")
+		self.assertEqual(cmd["campo"], "taller_asignado")
+		self.assertEqual(cmd["valor"], "ULTRA FAST BODY SHOP")
+		self.assertEqual(cmd["cond"], ["=", "ULTRA FAST BODY SHOP"])
+		self.assertEqual(cmd["preposicion"], "del taller")
+		self.assertIsNone(api._parse_comando_filtro("talleres con más pendientes"))
+
+	def test_ask_filtro_taller_sin_contexto_es_ficha_individual_con_secciones(self):
+		frappe.set_user("Administrator")
+		self.addCleanup(frappe.set_user, "Administrator")
+		ficha = {
+			"columnas": [
+				"ingresadas", "recolectadas", "recolectadas_inconsistentes",
+				"recolectadas_periodo", "no_recolectadas", "pendientes", "marcas",
+			],
+			"filas": [[392, 154, 0, 0, 0, 238, 19]],
+			"cobertura": {},
+		}
+		previo = {
+			"columnas": [
+				"total", "recolectadas", "recolectadas_inconsistentes",
+				"recolectadas_periodo",
+			],
+			"filas": [[207, 50, 0, 0]],
+			"cobertura": {},
+		}
+		doc = SimpleNamespace(name="convfake")
+		with patch.object(api, "ejecutar", side_effect=[ficha, previo]) as ejecutar, \
+			patch.object(api, "_guardar_mensajes", return_value="msg1"), \
+			patch.object(api, "_get_conversacion", return_value=(doc, False)), \
+			patch.object(api, "_log_llamada", return_value=None), \
+			patch.object(
+				api, "_frescura_metodologia",
+				return_value={
+					"hasta_texto": "11 de diciembre de 2026",
+					"ultima_sincronizacion": "2026-12-14 22:28:37",
+				},
+			), \
+			patch.object(api, "explain", side_effect=AssertionError("sin modelo")):
+			res = api.ask(
+				"Filtrar Taller: ULTRA FAST BODY SHOP",
+				universo="TODAS",
+				periodo="personalizado", desde="2026-11-01", hasta="2026-11-30",
+			)
+		self.assertTrue(res.get("ok"), res)
+		texto = res.get("respuesta", "")
+		self.assertIn("Ficha del taller ULTRA FAST BODY SHOP", texto)
+		self.assertNotIn("Piezas por Estatus", texto)
+		self.assertEqual(res["columnas"], ["Concepto", "Valor"])
+		self.assertEqual(
+			[f[0] for f in res["filas"]],
+			[
+				"Ingresadas", "Recolectadas", "Rezagadas recolectadas",
+				"No recolectadas", "Pendientes", "Efectividad", "Marcas",
+				"Tipo CDR", "Variación de efectividad vs período anterior",
+			],
+		)
+		for seccion in (
+			"**Lo que veo**", "**Seguimiento**", "**Ojo con esto**",
+			"**Qué te sugiero**",
+		):
+			self.assertIn(seccion, texto)
+		self.assertIn("392", texto)
+		self.assertIn("60.7%", texto)
+		self.assertIn("35.7 pp por debajo del objetivo", texto)
+		# Seguimiento útil y conciso, sin el timestamp técnico de sincronización.
+		self.assertIn("Quedan 238 piezas pendientes por recolectar", texto)
+		self.assertIn("La efectividad frente al período anterior cambió", texto)
+		self.assertNotIn("última sincronización", texto)
+		self.assertNotIn("La información disponible llega", texto)
+		self.assertEqual(ejecutar.call_count, 2)
+		self.assertEqual(
+			ejecutar.call_args_list[0].args[0]["filters"]["taller_asignado"],
+			["=", "ULTRA FAST BODY SHOP"],
+		)
+
+	def test_titulo_de_categorias_sin_estatus_no_dice_por_estatus(self):
+		spec = {
+			"doctype": "Pieza",
+			"fields": [],
+			"filters": {},
+			"aggregations": [
+				{"func": "count", "field": "*", "alias": "ingresadas"},
+				{"func": "count", "field": "*", "alias": "recolectadas"},
+				{"func": "count", "field": "*", "alias": "no_recolectadas"},
+				{"func": "count", "field": "*", "alias": "pendientes"},
+			],
+			"group_by": [],
+		}
+		self.assertNotIn(
+			"Estatus",
+			api._titulo_respuesta_base(spec, pregunta="Filtrar Taller: ULTRA FAST BODY SHOP"),
+		)
+		self.assertEqual(
+			api._titulo_respuesta_base(spec, pregunta="piezas por estatus"),
+			"Piezas por Estatus",
+		)
+
+	def test_seguimiento_no_muestra_timestamp_tecnico_en_un_conteo(self):
+		spec = {
+			"doctype": "Pieza", "fields": [],
+			"filters": {
+				"parte_pieza": ["=", "MOTOR"],
+				"fecha_hora_carga": ["between", "2026-11-01", "2026-11-30"],
+			},
+			"aggregations": [
+				{"func": "count", "field": "*", "alias": "recolectadas"}
+			],
+			"group_by": [], "limit": 1,
+		}
+		resultado = {
+			"columnas": [
+				"recolectadas", "recolectadas_inconsistentes", "recolectadas_periodo",
+			],
+			"filas": [[10, 0, 0]],
+		}
+		pack = {
+			"analisis": {
+				"tipo": "recolectadas", "medida": "recolectadas",
+				"total": {"valor": 10},
+				"comparativos": {
+					"periodo_anterior": {
+						"sin_datos": False, "valor": 2, "variacion": 8,
+						"variacion_pct": 400.0,
+					},
+				},
+				"objetivo": None, "concentracion": None, "extremos": {},
+				"pronostico": {}, "tendencia": [], "sin_base": [],
+				"variaciones": [], "drivers": None,
+			},
+			"hallazgos": [], "sugerencias": [], "causas": [],
+		}
+		texto = (
+			"Recolectadas del tipo de pieza MOTOR\n\n"
+			"Del 1 de noviembre de 2026 al 30 de noviembre de 2026\n\n"
+			"Se recolectaron 10 motores.\n\n"
+			"**Lo que veo**\n- El total de recolectadas fue 10."
+		)
+		out = api._enriquecer_analisis_individual(
+			texto, spec, resultado, pack, "Afirme"
+		)
+		self.assertIn("**Seguimiento**", out)
+		self.assertIn("confirmarlo en el próximo período", out)
+		self.assertNotIn("última sincronización", out)
+		self.assertNotIn("La información disponible llega", out)
+
+	def test_enriquece_individual_con_secciones_aunque_el_modelo_omita(self):
+		spec = {
+			"doctype": "Pieza",
+			"fields": [],
+			"filters": {
+				"taller_asignado": ["=", "ULTRA FAST BODY SHOP"],
+				"fecha_hora_carga": ["between", "2026-11-01", "2026-11-30"],
+			},
+			"aggregations": [{"func": "count", "field": "*", "alias": "pendientes"}],
+			"group_by": [],
+			"limit": 1,
+		}
+		resultado = {"columnas": ["pendientes"], "filas": [[238]]}
+		pack = {
+			"analisis": {
+				"tipo": "conteo", "medida": "pendientes", "total": {"valor": 238},
+				"comparativos": {}, "objetivo": None, "concentracion": None,
+				"extremos": {}, "pronostico": {}, "tendencia": [], "sin_base": [],
+				"variaciones": [], "drivers": None,
+			},
+			"hallazgos": [],
+			"sugerencias": [],
+			"causas": [],
+		}
+		texto = (
+			"Pendientes del taller ULTRA FAST BODY SHOP\n\n"
+			"Del 1 de noviembre de 2026 al 30 de noviembre de 2026\n\n"
+			"**Lo que veo**\n- El total de pendientes del período fue 238."
+		)
+		out = api._enriquecer_analisis_individual(
+			texto, spec, resultado, pack, "Afirme"
+		)
+		self.assertIn("**Ojo con esto**", out)
+		self.assertIn("**Seguimiento**", out)
+		self.assertIn("**Qué te sugiero**", out)
+		self.assertIn("238", out)
+		self.assertIn("ULTRA FAST BODY SHOP", out)

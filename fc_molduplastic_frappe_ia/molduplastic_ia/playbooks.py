@@ -14,6 +14,14 @@ MODOS_SUGERENCIAS = ("Playbook", "Hallazgos + catálogo", "Modelo libre")
 MODO_SUGERENCIAS_DEFECTO = "Modelo libre"
 
 PLAYBOOKS = {
+	"tendencia": {
+		"titulo": "Tendencia",
+		"preguntas": (
+			"¿Cuál es la tendencia de efectividad de los últimos 6 meses?",
+			"¿Cuál es la efectividad por taller en este período?",
+			"¿Qué talleres tienen la efectividad más baja en este período?",
+		),
+	},
 	"efectividad": {
 		"titulo": "Efectividad",
 		"preguntas": (
@@ -74,6 +82,13 @@ REGLAS_DE_HALLAZGO = {
 	"efectividad_bajo_objetivo": "¿Cuál es la efectividad por región en este período?",
 	"concentracion_no_recolectadas": "¿Qué talleres concentran las piezas no recolectadas en este período?",
 	"grupo_atipico_efectividad": "¿Cuál es la efectividad por tipo de pieza en este período?",
+	"tendencia_serie_corta": "¿Cuál es la tendencia de efectividad de los últimos 6 meses?",
+	"tendencia_mes_parcial": "¿Cuál es la tendencia de efectividad de los últimos 6 meses?",
+	"tendencia_meses_sin_base": "¿Cuál es la tendencia de efectividad de los últimos 6 meses?",
+	"tendencia_meses_faltantes": "¿Cuál es la tendencia de efectividad de los últimos 6 meses?",
+	"tendencia_ajuste_debil": "¿Cuál es la efectividad por taller en este período?",
+	"tendencia_reversion": "¿Cuál es la tendencia de efectividad de los últimos 6 meses?",
+	"tendencia_estacional": "¿Cuál es la tendencia de efectividad de los últimos 6 meses?",
 }
 
 

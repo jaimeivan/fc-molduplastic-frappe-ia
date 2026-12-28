@@ -147,15 +147,73 @@ class TestAclaracionEnAsk(FrappeTestCase):
 		frappe.set_user(USUARIO_GNP)
 		self.addCleanup(frappe.set_user, "Administrator")
 
+	def test_pregunta_sin_sentido_o_mezcla_incoherente_pide_aclaracion(self):
+		for pregunta, texto in (
+			("dame la pizza de las piezas por taller", "No entendí «pizza»"),
+			(
+				"efectividad y precio promedio por taller",
+				"no se pueden combinar",
+			),
+		):
+			with patch.object(api, "generate_spec") as generar, \
+				patch.object(api, "ejecutar") as ejecutar, \
+				patch.object(
+					api,
+					"_llamada_normalizacion_lexica",
+					side_effect=RuntimeError("sin modelo"),
+				):
+				res = api.ask(pregunta)
+			self.assertTrue(res["ok"], (pregunta, res))
+			self.assertIn(texto, res["respuesta"], pregunta)
+			self.assertEqual(res["sugerencias_modo"], "Aclaración", pregunta)
+			self.assertGreaterEqual(len(res["preguntas_sugeridas"]), 2, pregunta)
+			generar.assert_not_called()
+			ejecutar.assert_not_called()
+
 	def test_la_pregunta_ambigua_no_consulta_y_ofrece_opciones(self):
 		with patch.object(api, "ejecutar") as ejecutar:
 			res = api.ask("piezas de León en septiembre")
 		self.assertTrue(res["ok"])
 		self.assertIn("¿A qué te refieres con", res["respuesta"])
+		self.assertIn("más específica", res["respuesta"])
 		self.assertEqual(res["sugerencias_modo"], "Aclaración")
 		self.assertGreaterEqual(len(res["preguntas_sugeridas"]), 2)
 		self.assertIsNone(res["columnas"])
 		ejecutar.assert_not_called()
+
+	def test_pregunta_que_mezcla_medidas_sin_dimension_pide_aclaracion(self):
+		pregunta = "siniestralidad y con menor efectividad de entrega"
+		with patch.object(api, "generate_spec") as generar, \
+			patch.object(api, "ejecutar") as ejecutar:
+			res = api.ask(
+				pregunta,
+				periodo="personalizado", desde="2026-11-01", hasta="2026-11-30",
+			)
+		self.assertTrue(res["ok"], res)
+		self.assertIn("No estoy seguro de qué quieres consultar", res["respuesta"])
+		self.assertIn("más específica", res["respuesta"])
+		self.assertIn("medida, la dimensión y el período", res["respuesta"])
+		self.assertEqual(res["sugerencias_modo"], "Aclaración")
+		chips = res["preguntas_sugeridas"]
+		self.assertGreaterEqual(len(chips), 2)
+		texto_chips = " | ".join(chips)
+		self.assertIn("Siniestros", texto_chips)
+		self.assertIn("efectividad", texto_chips)
+		generar.assert_not_called()
+		ejecutar.assert_not_called()
+		# El chip conjunto conserva las dos medidas al ejecutarse.
+		base = {
+			"doctype": "Pieza", "fields": [], "filters": {},
+			"aggregations": [], "group_by": [], "order_by": [], "limit": 1,
+		}
+		spec = api._preparar_spec(
+			base, chips[0], "personalizado", chips[0],
+			"2026-11-01", "2026-11-30",
+		)
+		alias = {a.get("alias") for a in spec.get("aggregations") or []}
+		self.assertIn("total", alias)
+		self.assertIn("siniestros", alias)
+		self.assertTrue(spec.get("group_by"))
 
 	def test_la_opcion_elegida_ya_no_vuelve_a_preguntar(self):
 		with patch.object(

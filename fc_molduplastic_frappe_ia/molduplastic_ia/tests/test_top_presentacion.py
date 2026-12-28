@@ -168,6 +168,22 @@ class TestFraseOrdenMetodologia(FrappeTestCase):
 		met = self._met(orden={"texto": ""})
 		self.assertEqual(api._frase_orden_metodologia(met), "")
 
+	def test_orden_solo_se_anuncia_si_la_columna_esta_en_la_tabla(self):
+		items = [
+			{"campo": "total", "etiqueta": "Total", "texto": "Total de mayor a menor"},
+			{
+				"campo": "recolectadas",
+				"etiqueta": "Recolectadas",
+				"texto": "Recolectadas de mayor a menor",
+			},
+		]
+		self.assertEqual(
+			api._orden_visible(items, ["Plaza", "Recolectadas", "No recolectadas"]),
+			[items[1]],
+		)
+		# Sin tabla (o sin columnas conocidas) no se recorta la metodología.
+		self.assertEqual(api._orden_visible(items, []), items)
+
 
 class TestAskSinTop50EnRecoleccion(FrappeTestCase):
 	def setUp(self):

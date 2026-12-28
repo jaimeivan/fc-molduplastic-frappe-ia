@@ -5,7 +5,7 @@ from unittest.mock import patch
 import frappe
 from frappe.tests.utils import FrappeTestCase
 
-from fc_molduplastic_frappe_ia.molduplastic_ia import api, ayuda, llm_factory as F
+from fc_molduplastic_frappe_ia.molduplastic_ia import api, ayuda
 
 
 class TestAyudaArquitectura(FrappeTestCase):
@@ -164,7 +164,6 @@ class TestAyudaArquitectura(FrappeTestCase):
 		self.addCleanup(frappe.set_user, "Administrator")
 		with patch.object(api, "generate_spec") as generar, \
 			patch.object(api, "ejecutar") as ejecutar, \
-			patch.object(api, "explain_arquitectura") as explicar_llm, \
 			patch.object(ayuda, "_texto_de_catalogo", side_effect=AssertionError("no debe leer IA Ayuda")):
 			res = api.ask("explícame la nueva arquitectura", universo="TODAS")
 		self.assertTrue(res.get("ok"), res)
@@ -176,7 +175,6 @@ class TestAyudaArquitectura(FrappeTestCase):
 		self.assertEqual(res.get("preguntas_sugeridas"), [])
 		generar.assert_not_called()
 		ejecutar.assert_not_called()
-		explicar_llm.assert_not_called()
 
 	def test_respuesta_conocida_de_arquitectura_no_lee_ia_ayuda(self):
 		with patch.object(ayuda, "_texto_de_catalogo", side_effect=AssertionError("no debe leer IA Ayuda")):
@@ -186,81 +184,30 @@ class TestAyudaArquitectura(FrappeTestCase):
 		self.assertEqual(res["origen"], "codigo")
 		self.assertIn("IA Meta", res["texto"])
 
-	def test_explicacion_abierta_usa_modelo_sin_sql_ni_ia_ayuda(self):
+	def test_pregunta_abierta_de_arquitectura_ya_no_se_responde_como_ayuda(self):
 		frappe.set_user("Administrator")
 		self.addCleanup(frappe.set_user, "Administrator")
 		pregunta = "explícame cómo se conecta la capa de pruebas automáticas con los datos"
-		self.assertTrue(ayuda.es_explicacion_abierta(pregunta))
-		self.assertEqual(ayuda.detectar_tipo(pregunta), "arquitectura")
+		self.assertIsNone(ayuda.detectar_tipo(pregunta))
 		self.assertIsNone(ayuda.responder_arquitectura(pregunta))
+		self.assertIsNone(ayuda.responder(pregunta, user="Administrator"))
+		self.assertFalse(hasattr(ayuda, "es_explicacion_abierta"))
 		info = {
 			"proveedor": "F", "modelo": "m", "prompt": "p", "respuesta": "r",
 			"tokens_entrada": 10, "tokens_salida": 20, "latencia_ms": 5,
 			"costo_estimado_usd": 0.0, "es_fallback": False, "motivo_fallback": "",
 		}
-		with patch.object(api, "explain_arquitectura", return_value=("Explicación abierta de la arquitectura.", info)) as explicar_llm, \
-			patch.object(api, "generate_spec") as generar, \
-			patch.object(api, "ejecutar") as ejecutar, \
-			patch.object(ayuda, "_texto_de_catalogo", side_effect=AssertionError("no debe leer IA Ayuda")):
-			res = api.ask(pregunta, universo="TODAS")
-		self.assertTrue(res.get("ok"), res)
-		self.assertTrue(res.get("sin_consulta"))
-		self.assertEqual(res.get("intencion"), "arquitectura")
-		self.assertEqual(res.get("ayuda_tipo"), "arquitectura")
-		self.assertEqual(res.get("ayuda_origen"), "llm")
-		self.assertEqual(res.get("modo_respuesta"), "Breve")
-		self.assertEqual(res["respuesta"], "Explicación abierta de la arquitectura.")
-		self.assertEqual(res.get("preguntas_sugeridas"), [])
-		explicar_llm.assert_called_once_with(pregunta)
-		generar.assert_not_called()
-		ejecutar.assert_not_called()
-
-	def test_respaldo_en_codigo_si_falla_el_modelo(self):
-		frappe.set_user("Administrator")
-		self.addCleanup(frappe.set_user, "Administrator")
-		pregunta = "explícame cómo se conecta la capa de pruebas automáticas con los datos"
 		with patch.object(
-			api, "explain_arquitectura",
-			side_effect=api.LLMConfigError("sin proveedor"),
-		), patch.object(api, "generate_spec") as generar, \
-			patch.object(api, "ejecutar") as ejecutar, \
+			api, "generate_spec", return_value=({"out_of_scope": True}, info)
+		) as generar, patch.object(api, "ejecutar") as ejecutar, \
 			patch.object(ayuda, "_texto_de_catalogo", side_effect=AssertionError("no debe leer IA Ayuda")):
 			res = api.ask(pregunta, universo="TODAS")
 		self.assertTrue(res.get("ok"), res)
-		self.assertEqual(res.get("ayuda_origen"), "codigo_respaldo")
-		self.assertEqual(res.get("modo_respuesta"), "Código")
-		self.assertIn("**Nueva arquitectura del asistente**", res["respuesta"])
-		generar.assert_not_called()
+		self.assertTrue(res.get("fuera_de_alcance"), res)
+		self.assertNotIn("ayuda_tipo", res)
+		self.assertNotIn("ayuda_origen", res)
+		generar.assert_called_once()
 		ejecutar.assert_not_called()
-
-	def test_prompt_del_respaldo_lleva_contexto_controlado(self):
-		capturado = {}
-
-		class Fake:
-			def chat(self, mensajes, max_tokens=None, timeout=None):
-				capturado["mensajes"] = mensajes
-				return "Explicación.", {"entrada": 10, "salida": 5}, 3, 0.0
-
-		def fake_fallback(cadena, fn):
-			texto, uso, latencia, costo = fn(Fake())
-			return texto, {
-				"proveedor": "F", "modelo": "m", "tokens_entrada": uso["entrada"],
-				"tokens_salida": uso["salida"], "latencia_ms": latencia,
-				"costo_estimado_usd": costo, "es_fallback": False,"motivo_fallback": "",
-			}
-
-		pregunta = "¿Cómo se conectan las pruebas con los datos?"
-		with patch.object(F, "_cadena", return_value=[]), \
-			patch.object(F, "_con_fallback", side_effect=fake_fallback):
-			texto, info = F.explain_arquitectura(pregunta)
-		self.assertEqual(texto, "Explicación.")
-		self.assertEqual(info["intencion"], "arquitectura")
-		sistema = capturado["mensajes"][0]["content"]
-		self.assertIn("CONTEXTO DE LA NUEVA ARQUITECTURA", sistema)
-		self.assertIn("Nueva arquitectura del asistente", sistema)
-		self.assertIn("No consultes datos", sistema)
-		self.assertIn("no inventes", sistema.lower())
-		self.assertEqual(capturado["mensajes"][1]["content"], pregunta)
 
 	def test_capacidades_dinamicas_sin_ia_ayuda_y_variantes(self):
 		variantes = (
@@ -292,7 +239,6 @@ class TestAyudaArquitectura(FrappeTestCase):
 		self.addCleanup(frappe.set_user, "Administrator")
 		with patch.object(api, "generate_spec") as generar, \
 			patch.object(api, "ejecutar") as ejecutar, \
-			patch.object(api, "explain_arquitectura") as explicar_llm, \
 			patch.object(ayuda, "_texto_de_catalogo", side_effect=AssertionError("no debe leer IA Ayuda")):
 			res = api.ask("¿Qué puedes hacer?", universo="TODAS")
 		self.assertTrue(res.get("ok"), res)
@@ -303,7 +249,6 @@ class TestAyudaArquitectura(FrappeTestCase):
 		self.assertEqual(res.get("preguntas_sugeridas"), [])
 		generar.assert_not_called()
 		ejecutar.assert_not_called()
-		explicar_llm.assert_not_called()
 
 	def test_respuestas_de_ayuda_sin_chips_y_bienvenida_con_un_ejemplo(self):
 		for pregunta in (

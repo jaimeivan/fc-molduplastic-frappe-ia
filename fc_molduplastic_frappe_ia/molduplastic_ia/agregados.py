@@ -31,7 +31,7 @@ from decimal import Decimal
 import frappe
 from frappe.utils import now_datetime
 
-VERSION_CAPA = "2026-12-19.1"
+VERSION_CAPA = "2026-12-22.3"
 
 CLAVE_EPOCH = "molduplastic_ia:agregados:epoch"
 CLAVE_STATS = "molduplastic_ia:agregados:stats"

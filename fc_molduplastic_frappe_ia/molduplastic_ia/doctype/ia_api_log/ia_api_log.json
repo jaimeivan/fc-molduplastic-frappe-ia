@@ -125,7 +125,7 @@
    "fieldtype": "Select",
    "in_list_view": 1,
    "label": "Operación",
-   "options": "generate_spec\nexplain\ncomplementary"
+   "options": "generate_spec\nexplain\ncomplementary\nnormalizar_lexico"
   },
   {
    "default": "0",

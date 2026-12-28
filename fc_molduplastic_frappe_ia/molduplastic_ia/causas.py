@@ -505,6 +505,8 @@ def _regla_efectividad_mezcla(analisis, params):
 
 
 def _regla_efectividad_concentracion(analisis, params):
+	if str(analisis.get("rol_dimension") or "").lower() in ("tiempo", "temporal", "mixto"):
+		return None
 	conc = analisis.get("concentracion") or {}
 	participacion = conc.get("participacion_pct")
 	principales = conc.get("principales") or []
@@ -529,6 +531,8 @@ def _regla_efectividad_concentracion(analisis, params):
 
 
 def _regla_cambio_concentrado(analisis, params):
+	if str(analisis.get("rol_dimension") or "").lower() in ("tiempo", "temporal", "mixto"):
+		return None
 	drivers = analisis.get("drivers") or {}
 	lista = drivers.get("drivers") or []
 	if not lista or not drivers.get("delta_total"):

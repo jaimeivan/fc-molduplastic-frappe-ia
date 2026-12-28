@@ -15,7 +15,9 @@ import time
 import frappe
 
 from fc_molduplastic_frappe_ia.molduplastic_ia.campos import UNIVERSO_PIEZA
+from fc_molduplastic_frappe_ia.molduplastic_ia import equivalencias as _equivalencias
 from fc_molduplastic_frappe_ia.molduplastic_ia import medidas as _medidas
+from fc_molduplastic_frappe_ia.molduplastic_ia.estatus_semantico import pivotar_spec
 from fc_molduplastic_frappe_ia.molduplastic_ia.permissions import _alcance_efectivo, get_tenant_scope
 from fc_molduplastic_frappe_ia.molduplastic_ia.validate_spec import validar_spec
 
@@ -49,6 +51,11 @@ def ejecutar(spec, user=None, alcance=None):
 			)
 		spec = _sin_filtro_aseguradora(spec)
 	spec = _spec_con_aseguradora(spec)
+	# Estatus como dimensión: pivote universal a Recolectadas / No recolectadas
+	# / Pendientes. Es idempotente: si ya se pivoteó no hay id_estatus en
+	# group_by. Un plan_calculo conserva las columnas originales que espera.
+	if not isinstance(spec.get("plan_calculo"), dict):
+		spec = pivotar_spec(spec)
 	# Punto 5: caché semántica (Redis) y capa agregada materializada. Ambas se
 	# desactivan solas en pruebas salvo bandera explícita; un fallo de la capa
 	# nunca impide ejecutar la consulta real.
@@ -421,7 +428,7 @@ def _construir_where(tabla, filters, doctype, user, alcance=None):
 	params = []
 	for campo, cond in filters.items():
 		condiciones.append(_condicion(tabla, campo, cond))
-		params.extend(_params_de(cond))
+		params.extend(_params_de(cond, campo))
 	tenant_where, tenant_params = get_tenant_scope(doctype, user, alcance)
 	if tenant_where == "1 = 0":
 		return "1 = 0", []
@@ -452,6 +459,33 @@ def _condicion(tabla, campo, cond):
 	return _condicion_simple(tabla, campo, cond)
 
 
+def _expandir_equivalencias(campo, cond):
+	"""Amplía un filtro de `parte_pieza` a sus variantes singular/plural.
+
+	`FARO` y `FAROS` son el mismo concepto de negocio (el catálogo conserva una
+	fila aislada en plural: FAROS=1). El spec sigue diciendo `= FARO`, pero el
+	SQL compara contra todas las variantes equivalentes para no perder filas.
+	"""
+	if not _equivalencias.campo_usa_equivalencia(campo):
+		return cond
+	if not isinstance(cond, list) or len(cond) < 2:
+		return cond
+	op = str(cond[0] or "").lower()
+	if op in ("=", "!=") and isinstance(cond[1], str):
+		variantes = _equivalencias.variantes_campo(campo, cond[1])
+		if len(variantes) > 1:
+			return ["in" if op == "=" else "not_in", variantes]
+		return cond
+	if op in ("in", "not_in") and isinstance(cond[1], (list, tuple)):
+		valores = []
+		for valor in cond[1]:
+			for variante in _equivalencias.variantes_campo(campo, valor):
+				if variante not in valores:
+					valores.append(variante)
+		return [op, valores] if valores else cond
+	return cond
+
+
 def _condicion_simple(tabla, campo, cond):
 	"""Una condición simple (no lista de condiciones) → fragmento SQL.
 
@@ -459,6 +493,7 @@ def _condicion_simple(tabla, campo, cond):
 	comparación, mes_distinto o mes_igual): se inserta como identificador de la
 	whitelist, nunca como parámetro.
 	"""
+	cond = _expandir_equivalencias(campo, cond)
 	col = _col(tabla, campo)
 	if not isinstance(cond, list):
 		cond = ["=", cond]
@@ -491,16 +526,18 @@ def _condicion_simple(tabla, campo, cond):
 	return f"{col} {op} %s"
 
 
-def _params_de(cond):
+def _params_de(cond, campo=None):
 	"""Los valores de una condición, en el orden en que `_condicion` los usa.
 
 	Las referencias a otro campo no aportan parámetros. Varias condiciones
 	sobre el mismo campo aportan los suyos en orden.
 	"""
+	if campo is not None:
+		cond = _expandir_equivalencias(campo, cond)
 	if isinstance(cond, list) and cond and isinstance(cond[0], list):
 		params = []
 		for c in cond:
-			params.extend(_params_de(c))
+			params.extend(_params_de(c, campo))
 		return params
 	if not isinstance(cond, list):
 		return [cond]
@@ -636,7 +673,16 @@ def _sql_de_consulta(tabla, spec, where, params):
 			expresion = _agregacion(tabla, agg, params_agg)
 			alias = str(agg.get("alias") or "").lower()
 			if alias:
-				aggs_sql[alias] = (expresion, params_agg)
+				# La expresión sin el alias es la que se reutiliza en ORDER BY
+				# (p. ej. `order_by: efectividad`); un `AS` dentro de una
+				# expresión SQL no es válido.
+				sufijo_alias = f" AS `{agg['alias']}`"
+				sin_alias = (
+					expresion[: -len(sufijo_alias)]
+					if expresion.endswith(sufijo_alias)
+					else expresion
+				)
+				aggs_sql[alias] = (sin_alias, params_agg)
 			agg_params.extend(params_agg)
 			select.append(expresion)
 		sql = f"SELECT {', '.join(select)} FROM `{tabla}`{forzado} WHERE {where}"
@@ -693,6 +739,7 @@ def vista_previa_sql(spec, user=None, alcance=None):
 	if _un_solo_tenant(user, alcance) and _tiene_filtro_aseguradora(spec):
 		spec = _sin_filtro_aseguradora(spec)
 	spec = _spec_con_aseguradora(spec)
+	spec = pivotar_spec(spec)
 	tabla = TABLAS.get(spec.get("doctype") or "Pieza", "tabPieza")
 
 	def _preview(un_spec, etiqueta):
@@ -751,8 +798,8 @@ def _agregacion(tabla, agg, params_salida):
 	arg = "*" if campo == "*" else _col(tabla, campo)
 	if agg.get("filtros"):
 		piezas = " AND ".join(_condicion(tabla, c, cond) for c, cond in agg["filtros"].items())
-		for cond in agg["filtros"].values():
-			params_salida.extend(_params_de(cond))
+		for campo_f, cond in agg["filtros"].items():
+			params_salida.extend(_params_de(cond, campo_f))
 		# COUNT(CASE ...) no cuenta nada: se cuenta un 1 por fila que cumple.
 		if func == "count" and campo == "*":
 			arg = "1"
@@ -809,23 +856,33 @@ def _cobertura(tabla, spec, where, params, universo):
 	for a in spec["aggregations"]:
 		campos += _refs_de(a.get("filtros"))
 	campos = list(dict.fromkeys(campos))
-	# Si una categoría se define por el campo VACÍO (id_estatus IS NULL en
-	# "pendientes", fecha_hora_recoleccion IS NULL en lo mismo), esos nulos son
-	# una categoría del resumen, no datos faltantes. Anunciarlos como cobertura
-	# al 90% en cada respuesta del resumen hacía dudar de una cifra correcta.
+	# Si una categoría se define por el campo VACÍO (id_estatus IS NULL/EMPTY en
+	# "pendientes", fecha_hora_recoleccion IS NULL/EMPTY en lo mismo), esos
+	# nulos son una categoría del resumen, no datos faltantes. Anunciarlos como
+	# cobertura al 0% en cada respuesta del resumen hacía dudar de una cifra
+	# correcta. Aplica a filtros de agregación y también a filtros globales.
+	filtros_categoria = [
+		a.get("filtros") or {} for a in spec["aggregations"]
+	]
+	filtros_categoria.append(spec.get("filters") or {})
 	como_categoria = {
 		campo_f
-		for a in spec["aggregations"]
-		for campo_f, cond in (a.get("filtros") or {}).items()
+		for filtros in filtros_categoria
+		for campo_f, cond in filtros.items()
 		if any(
-			# El campo VACÍO es la categoría (pendientes) y el campo con un valor
-			# fijo o una lista también define la población (id_estatus = 206 en
-			# "piezas no localizadas", recolectable = 1). En los dos casos el
-			# nulo no es un dato faltante y no se avisa como cobertura.
+			# El campo VACÍO es la categoría (pendientes: is null / is empty) y
+			# el campo con un valor fijo o una lista también define la población
+			# (id_estatus = 206 en "piezas no localizadas", recolectable = 1).
+			# En todos los casos el nulo no es un dato faltante y no se avisa
+			# como cobertura.
 			isinstance(sub, list)
 			and sub
 			and (
-				(sub[0] == "is" and len(sub) > 1 and sub[1] == "null")
+				(
+					sub[0] == "is"
+					and len(sub) > 1
+					and str(sub[1]).lower() in ("null", "empty")
+				)
 				or sub[0] in ("=", "in")
 			)
 			for sub in _subcondiciones(cond)
@@ -859,10 +916,10 @@ def _cobertura(tabla, spec, where, params, universo):
 					for sub in _subcondiciones(cond):
 						if isinstance(sub, list) and sub and sub[0] == "between":
 							partes.append(_condicion_simple(tabla, campo_f, sub))
-							prm.extend(_params_de(sub))
+							prm.extend(_params_de(sub, campo_f))
 					continue
 				partes.append(_condicion(tabla, campo_f, cond))
-				prm.extend(_params_de(cond))
+				prm.extend(_params_de(cond, campo_f))
 			w = " AND ".join(([f"({where})"] if global_where else []) + partes) or "1 = 1"
 			prm = params + prm
 			total = _contar(tabla, w, prm)
@@ -902,6 +959,6 @@ def _where_y_params(tabla, where, params, filtros, global_where):
 	partes, prm = [], []
 	for campo_f, cond in filtros.items():
 		partes.append(_condicion(tabla, campo_f, cond))
-		prm.extend(_params_de(cond))
+		prm.extend(_params_de(cond, campo_f))
 	w = " AND ".join(([f"({where})"] if global_where else []) + partes) or "1 = 1"
 	return w, params + prm

@@ -1289,6 +1289,17 @@ frappe.pages["asistente-ia"].on_page_load = function (wrapper) {
 		};
 	}
 
+	// Si la app pinta la tabla del servidor, cualquier tabla Markdown del texto
+	// (completa o recortada por el modelo) sobra: se quita para no duplicarla.
+	function quitarTablasMarkdown(texto) {
+		return String(texto || "")
+			.split("\n")
+			.filter((linea) => !/^\s*\|/.test(linea))
+			.join("\n")
+			.replace(/\n{3,}/g, "\n\n")
+			.trim();
+	}
+
 	function pintarSugerenciaAnalisis(div, m) {
 		const s = m && m.sugerencia_analisis;
 		if (!s || !s.mensaje) return;
@@ -1462,7 +1473,10 @@ frappe.pages["asistente-ia"].on_page_load = function (wrapper) {
 		const partes = pintaTabla
 			? separarAnalisis(m.contenido)
 			: { antes: m.contenido, despues: "" };
-		const div = addMsg("asistente", partes.antes);
+		const contenidoAntes = pintaTabla
+			? quitarTablasMarkdown(partes.antes)
+			: partes.antes;
+		const div = addMsg("asistente", contenidoAntes);
 		// El chip "Seguimiento de «…» · Hereda… · Cambia…" se quitó de la
 		// interfaz (dueño, 2026-12-17). El seguimiento sigue funcionando y se
 		// guarda en el contexto/metodología; solo no se pinta encima.

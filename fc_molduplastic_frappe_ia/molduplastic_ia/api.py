@@ -16,6 +16,7 @@ import frappe
 
 from fc_molduplastic_frappe_ia.molduplastic_ia.llm_factory import (
 	MENSAJE_FUERA_DE_ALCANCE,
+	MENSAJE_SERVICIO_IA_NO_DISPONIBLE,
 	LLMConfigError,
 	LLMProviderError,
 	LLMTiempoAgotado,
@@ -23,7 +24,9 @@ from fc_molduplastic_frappe_ia.molduplastic_ia.llm_factory import (
 	_es_listado,
 	_filas_legibles,
 	_mapa_estatus,
+	_mapa_tipo_carga,
 	_estatus_legible,
+	_tipo_carga_legible,
 	_pide_detalle,
 	_etiqueta_objetivo,
 	objetivo_efectividad,
@@ -31,8 +34,8 @@ from fc_molduplastic_frappe_ia.molduplastic_ia.llm_factory import (
 	_porcentajes,
 	_valor_legible,
 	explain,
-	explain_arquitectura,
 	generate_spec,
+	reparar_spec_asistido,
 	totales_no_recuperadas,
 )
 from fc_molduplastic_frappe_ia.molduplastic_ia.permissions import (
@@ -44,6 +47,7 @@ from fc_molduplastic_frappe_ia.molduplastic_ia.permissions import (
 from fc_molduplastic_frappe_ia.molduplastic_ia.whitelist import get_whitelist
 from fc_molduplastic_frappe_ia.molduplastic_ia import hallazgos as _hallazgos
 from fc_molduplastic_frappe_ia.molduplastic_ia import analisis as _calc
+from fc_molduplastic_frappe_ia.molduplastic_ia import tendencias as _tendencias
 from fc_molduplastic_frappe_ia.molduplastic_ia.analisis import TiempoAgotado, TiempoPrevisto
 from fc_molduplastic_frappe_ia.molduplastic_ia.campos import normalizar_ingreso
 from fc_molduplastic_frappe_ia.molduplastic_ia import playbooks as _playbooks
@@ -51,11 +55,33 @@ from fc_molduplastic_frappe_ia.molduplastic_ia import verificacion as _verificac
 from fc_molduplastic_frappe_ia.molduplastic_ia import vocabulario as _vocabulario
 from fc_molduplastic_frappe_ia.molduplastic_ia import alias_valores as _alias_datos
 from fc_molduplastic_frappe_ia.molduplastic_ia import interpretacion as _interpretacion
+from fc_molduplastic_frappe_ia.molduplastic_ia import interpretacion_abierta as _interpretacion_abierta
+from fc_molduplastic_frappe_ia.molduplastic_ia import interpretacion_semantica as _interpretacion_semantica
+from fc_molduplastic_frappe_ia.molduplastic_ia import morfologia as _morfologia
+from fc_molduplastic_frappe_ia.molduplastic_ia import llm_factory as _llm_factory
+from fc_molduplastic_frappe_ia.molduplastic_ia import lexico_asistido as _lexico_asistido
+from fc_molduplastic_frappe_ia.molduplastic_ia import roles_semanticos as _roles_semanticos
+from fc_molduplastic_frappe_ia.molduplastic_ia import periodo as _periodo_temporal
+from fc_molduplastic_frappe_ia.molduplastic_ia import seguridad_finops as _seguridad_finops
+from fc_molduplastic_frappe_ia.molduplastic_ia import nucleo_semantico as _nucleo_semantico
+from fc_molduplastic_frappe_ia.molduplastic_ia import proveedores_lectura as _proveedores_lectura
+from fc_molduplastic_frappe_ia.molduplastic_ia import planificador_semantico as _planificador_semantico
+from fc_molduplastic_frappe_ia.molduplastic_ia import observabilidad as _observabilidad
+from fc_molduplastic_frappe_ia.molduplastic_ia import recuperador_semantico as _recuperador_semantico
+from fc_molduplastic_frappe_ia.molduplastic_ia import ambiguedad as _ambiguedad
+from fc_molduplastic_frappe_ia.molduplastic_ia import coherencia_semantica as _coherencia_semantica
+from fc_molduplastic_frappe_ia.molduplastic_ia import marco_semantico as _marco_semantico
+from fc_molduplastic_frappe_ia.molduplastic_ia import orquestacion as _orquestacion
+from fc_molduplastic_frappe_ia.molduplastic_ia import invariantes as _invariantes
+from fc_molduplastic_frappe_ia.molduplastic_ia import modelo_semantico as _modelo_semantico
+from fc_molduplastic_frappe_ia.molduplastic_ia import estado_conversacional as _estado_conversacional
+from fc_molduplastic_frappe_ia.molduplastic_ia import vm_calculo as _vm_calculo
 from fc_molduplastic_frappe_ia.molduplastic_ia import reglas as _reglas
 from fc_molduplastic_frappe_ia.molduplastic_ia import familias as _familias
 from fc_molduplastic_frappe_ia.molduplastic_ia import metodologia as _metodologia
 from fc_molduplastic_frappe_ia.molduplastic_ia import descomposicion as _descomposicion
 from fc_molduplastic_frappe_ia.molduplastic_ia import contrato as _contrato
+from fc_molduplastic_frappe_ia.molduplastic_ia import estatus_semantico as _estatus_semantico
 from fc_molduplastic_frappe_ia.molduplastic_ia import medidas as _medidas
 from fc_molduplastic_frappe_ia.molduplastic_ia import motor_semantico as _motor
 from fc_molduplastic_frappe_ia.molduplastic_ia import metricas as _metricas
@@ -95,6 +121,7 @@ from fc_molduplastic_frappe_ia.molduplastic_ia.validate_spec import (
 	PREFIJO_CATALOGO_LISTA,
 	PREFIJO_CATALOGO_PLAZA_DE,
 	PREFIJO_CATALOGO_PLAZAS_DE,
+	PREFIJO_CATALOGO_VALORES,
 	PREFIJO_EXISTE_CATALOGO,
 	PREFIJO_REGION_DE,
 	PREFIJO_VALOR_INEXISTENTE,
@@ -104,6 +131,7 @@ from fc_molduplastic_frappe_ia.molduplastic_ia.validate_spec import (
 
 FUERA_DE_ALCANCE = "Fuera de alcance"
 SENSIBLE = "Sensible"
+MAX_PASOS_PLAN_PUBLICOS = 12
 
 # Tipos de gráfica que el chat puede pedir. Los cinco son de frappe.Chart: las
 # barras apiladas son `bar` + barOptions.stacked, no un tipo aparte.
@@ -162,29 +190,18 @@ ALIAS_EFECTIVIDAD = (
 	"recolectadas_periodo",
 )
 
+# Aclaración terminológica que solo se agrega a los supuestos cuando la
+# pregunta menciona el campo `recolectable`, para no confundirlo con el estatus
+# de recolección ni con la negación de ambos.
+SUPUESTO_TERMINOLOGIA_RECOLECTABLE = (
+	"«recolectable» (campo recolectable = 1/0) es diferente de «recolectado»; "
+	"«no recolectable» (recolectable = 0) es diferente de «no recolectada»."
+)
+
 # Etiqueta de la columna de dimensión en la tabla de efectividad del chat.
-ETIQUETAS_DIMENSION = {
-	"id_plaza": "Plaza",
-	"plaza": "Plaza",
-	"region": "Región",
-	"taller_asignado": "Taller",
-	"id_taller": "Taller",
-	"marca": "Marca",
-	"parte_pieza": "Tipo de pieza",
-	"region_pais": "Región",
-	"tipo_carga": "Tipo CDR",
-	"tipo": "Submarca",
-	"modelo": "Modelo",
-	"piezades": "Nombre pieza",
-	"motivo": "Motivo",
-	"id_estatus": "Estatus",
-	"estado": "Estado",
-	"id_recoleccion": "Recolección",
-	"siniestro": "Siniestro",
-	"pais_origen": "País de origen",
-	"estadolocalidad": "Estado",
-	"semana": "Semana",
-}
+# Fuente única: `modelo_semantico.ETIQUETAS_DIMENSION` (se conserva el nombre
+# histórico de este símbolo para compatibilidad de consumidores).
+ETIQUETAS_DIMENSION = dict(_modelo_semantico.ETIQUETAS_DIMENSION)
 
 
 def _sin_acentos(texto):
@@ -203,6 +220,15 @@ def _limpio(texto):
 def _texto_normalizado(texto):
 	"""Minúsculas, sin acentos y con espacios simples."""
 	return " ".join(_sin_acentos(texto).split())
+
+
+def _menciona_recolectable(*textos):
+	"""True si alguno de los textos de la pregunta menciona «recolectable»."""
+	for texto in textos:
+		normalizado = _texto_normalizado(str(texto or ""))
+		if re.search(r"\brecolectables?\b", normalizado):
+			return True
+	return False
 
 
 def _contiene_frase(texto, frase):
@@ -601,6 +627,46 @@ def _pide_efectividad(pregunta):
 	)
 
 
+def _pide_tendencia_efectividad(pregunta):
+	"""True si la persona pide la tendencia/cambio de efectividad entre períodos.
+
+	«Tendencia» no es un total escalar ni un crecimiento de piezas: es la serie
+	mensual de efectividad (recolectadas / ingresadas) y su cambio entre meses.
+	Las familias de crecimiento con columnas de tendencia, las comparaciones
+	«A contra B», las fórmulas y los mapas conservan su camino.
+	"""
+	texto = _sin_acentos(pregunta or "")
+	if not texto:
+		return False
+	if _pide_formula(pregunta) or _pide_metrica(pregunta):
+		return False
+	if _pide_crecimiento_siniestros(pregunta) or _pide_crecimiento_periodos(
+		pregunta
+	) or _pide_crecimiento_dimension(pregunta):
+		return False
+	if _pide_por_que(pregunta) or _pide_mapa_efectividad(pregunta):
+		return False
+	if _pide_ficha_taller(pregunta) or _pide_recoleccion_por_bloque(pregunta):
+		return False
+	if " contra " in texto or _comparacion_clasificada(pregunta):
+		return False
+	medidas = _medidas_solicitadas_pregunta(pregunta)
+	if medidas and any(m != "efectividad" for m in medidas):
+		return False
+	if re.search(r"\btendencia(?:s)?\b", texto):
+		return True
+	if _pide_efectividad(pregunta) and re.search(
+		r"\b(?:evolucion|cambio|cambios|variacion|comportamiento|desempeno|comporta)\b",
+		texto,
+	):
+		return True
+	if re.search(r"\b(?:evolucion|cambio|cambios|variacion)\b", texto) and re.search(
+		r"\b(?:efectividad|rendimiento|recoleccion)\b", texto
+	):
+		return True
+	return False
+
+
 def _es_top_recoleccion(pregunta):
 	"""True para "¿qué X se recolecta menos/más?", en cualquiera de sus órdenes.
 
@@ -677,6 +743,23 @@ def _numero_por_singular_o_plural(pregunta):
 	return None
 
 
+def _pregunta_pide_un_solo_resultado(pregunta):
+	"""True si la pregunta pide un único ganador y no una tabla de grupos.
+
+	«¿Cuál es la cantidad de siniestros por tipo CDR?» es una tabla: el
+	«cuál es» singular no la convierte en una sola fila. Solo los superlativos
+	(«el taller con mayor…», «la peor…») piden un único resultado.
+	"""
+	texto = _sin_acentos(pregunta or "")
+	return bool(
+		re.search(
+			r"\b(?:peor|mejor|mayor|menor|mas|menos|maxim[oa]|minim[oa]|"
+			r"unico|unica)\b",
+			texto,
+		)
+	)
+
+
 # Alias de región que no son el nombre completo del mapa (regiones.REGIONES).
 REGIONES_ALIAS = {
 	"cdmx": "CDMX y Área Metropolitana",
@@ -729,12 +812,11 @@ def _minimo_de_la_pregunta(pregunta):
 
 
 def _minimo_piezas_porcentaje():
-	"""Piso de ingresadas para medir efectividad (Molduplastic IA Settings).
+	"""Piso de calidad para leer porcentajes en el análisis (Settings).
 
-	`min_piezas_porcentaje` es el mínimo que ya usaba el análisis para los
-	porcentajes; desde el 2026-11-21 también es el mínimo de "piezas ingresadas"
-	de toda pregunta de efectividad con dimensiones (dueño). Un valor vacío o
-	inválido cae a 50, igual que `_config_analisis`.
+	Es un umbral analítico (`base_suficiente`, hallazgos), NO un corte de filas
+	de la efectividad. Un valor vacío o inválido cae a 50, igual que
+	`_config_analisis`.
 	"""
 	try:
 		valor = frappe.get_cached_doc("Molduplastic IA Settings").min_piezas_porcentaje
@@ -747,17 +829,27 @@ def _minimo_piezas_porcentaje():
 
 
 def _aplicar_minimo_ingresadas(spec, pregunta):
-	"""Fija el mínimo de ingresadas de una efectividad con grupos.
+	"""Aplica el mínimo de ingresadas SOLO si la persona lo pidió explícitamente.
 
-	Es un HAVING sobre el conteo: el piso configurado manda aunque la pregunta no
-	traiga número, y si la pregunta pide más ("con 500 o más") se respeta el
-	número mayor. Sin `group_by` no aplica (el validador lo rechazaría).
+	La efectividad es una razón observada (recolectadas / ingresadas): no se le
+	impone un piso automático de la configuración ni un valor sugerido por el
+	modelo. Solo una frase con número ("con 500 o más", "al menos 100") agrega
+	el filtro. El piso de configuración sigue siendo únicamente un umbral de
+	calidad para el análisis (`base_suficiente`), nunca un corte de filas.
+	Sin `group_by` el umbral no aplica (el validador lo rechazaría).
 	"""
-	if not spec.get("group_by"):
-		return
-	piso = max(_minimo_piezas_porcentaje(), _minimo_de_la_pregunta(pregunta) or 0)
-	propio = spec.get("min_ingresadas") or 0
-	spec["min_ingresadas"] = max(piso, int(propio))
+	if not isinstance(spec, dict):
+		return spec
+	explicito = _minimo_de_la_pregunta(pregunta)
+	if (
+		not _es_spec_efectividad(spec)
+		or not spec.get("group_by")
+		or explicito is None
+	):
+		spec.pop("min_ingresadas", None)
+		return spec
+	spec["min_ingresadas"] = int(explicito)
+	return spec
 
 
 MESES = (
@@ -1096,6 +1188,35 @@ def _bloque_de_la_pregunta(pregunta):
 	return desde, hasta
 
 
+def _spec_tiene_dimension_temporal(spec):
+	"""True si el spec agrupa por alguna dimensión temporal (mes, semana...)."""
+	if not isinstance(spec, dict):
+		return False
+	return any(
+		_modelo_semantico.rol_dimension(str(g)) == "tiempo"
+		for g in spec.get("group_by") or []
+	)
+
+
+def _spec_agrupa_por_mes(spec):
+	"""True si el spec tiene el eje mensual (mes) entre sus dimensiones."""
+	if not isinstance(spec, dict):
+		return False
+	return any(
+		str(g).strip().lower() == "mes" for g in spec.get("group_by") or []
+	)
+
+
+def _dimension_de_frecuencia_efectividad(pregunta):
+	"""Dimensión temporal ('mes'/'semana') pedida por frecuencia explícita."""
+	return _modelo_semantico.dimension_por_frecuencia(pregunta)
+
+
+def _pide_efectividad_mensual(pregunta):
+	"""Frecuencia mensual explícita: 'efectividad mensual', 'por mes', 'mes a mes'."""
+	return _dimension_de_frecuencia_efectividad(pregunta) == "mes"
+
+
 def _aplicar_periodo(spec, clave, pregunta, desde=None, hasta=None):
 	"""Fija el período del selector en todas las fechas del spec.
 
@@ -1154,6 +1275,19 @@ def _aplicar_periodo(spec, clave, pregunta, desde=None, hasta=None):
 		# La serie mensual trae su propia ventana (lo que va del año o el rango
 		# pedido): el período del selector la dejaría en un solo mes.
 		return spec
+	if (
+		(not clave or clave == PERIODO_DEFAULT)
+		and _spec_agrupa_por_mes(spec)
+		and not _pide_tendencia_efectividad(pregunta)
+		and not _trae_periodo(pregunta)
+		and not _trae_rango_de_fechas(pregunta)
+	):
+		# Una serie temporal sin período explícito tiene una ventana declarada:
+		# últimos 12 meses (el mes en curso se marca parcial en el análisis).
+		# El selector por defecto ("este mes") la dejaría en un solo punto.
+		# La familia de tendencia es la excepción: respeta el período recibido.
+		desde, hasta = _periodo_doce_meses()
+		clave = PERIODO_PERSONALIZADO
 	bloque = _bloque_de_la_pregunta(pregunta)
 	if bloque:
 		# "Primer trimestre", "cuatrimestre actual": el rango lo fija el
@@ -1172,8 +1306,21 @@ def _aplicar_periodo(spec, clave, pregunta, desde=None, hasta=None):
 	elif _pide_ultimo_mes_con_datos(pregunta) and desde and hasta:
 		# El rango de "último mes con datos" lo puso `ask` con el corte real.
 		clave = PERIODO_PERSONALIZADO
-	elif _trae_periodo(pregunta) or _trae_rango_de_fechas(pregunta):
-		return spec
+	else:
+		# El parser temporal canónico resuelve el rango que nombra la pregunta
+		# (mes/año/trimestre absoluto o relativo: «en septiembre», «el mes
+		# pasado», «últimos 6 meses»). Si no reconoce el texto, se conserva el
+		# período que el modelo haya puesto en el spec.
+		analizado = _periodo_temporal.parsear(_sin_acentos(pregunta))
+		if (
+			isinstance(analizado, dict)
+			and analizado.get("desde")
+			and analizado.get("hasta")
+		):
+			clave = PERIODO_PERSONALIZADO
+			desde, hasta = analizado["desde"], analizado["hasta"]
+		elif _trae_periodo(pregunta) or _trae_rango_de_fechas(pregunta):
+			return spec
 	rango = _rango_de_periodo(clave, desde, hasta)
 	if not rango:
 		return spec
@@ -1453,7 +1600,7 @@ def _top_real(pregunta, spec, interpretacion=None, marco=None):
 
 def _titulo_respuesta(spec, pregunta=None, interpretacion=None, marco=None):
 	"""Título de lo que se muestra, con "(Top N)" cuando el resultado es un top."""
-	base = _titulo_respuesta_base(spec)
+	base = _titulo_respuesta_base(spec, pregunta=pregunta)
 	if "top" in base.lower():
 		return base
 	if pregunta is None:
@@ -1471,7 +1618,7 @@ def _titulo_respuesta(spec, pregunta=None, interpretacion=None, marco=None):
 	return base
 
 
-def _titulo_respuesta_base(spec):
+def _titulo_respuesta_base(spec, pregunta=None):
 	"""Título de lo que se muestra (primera línea de la respuesta).
 
 	El dueño lo pidió el 2026-10-31: la primera línea dice qué se está
@@ -1482,6 +1629,25 @@ def _titulo_respuesta_base(spec):
 	alias = [str(a.get("alias") or "").lower() for a in aggs]
 	dims = [str(g).lower() for g in spec.get("group_by") or []]
 	etiquetas = [ETIQUETAS_DIMENSION.get(d, d.replace("_", " ").title()) for d in dims]
+	texto_pregunta = _sin_acentos(pregunta or "").lower()
+	if pregunta and _pide_tendencia_efectividad(pregunta):
+		return "Tendencia de efectividad"
+	pivot_por_estatus = _estatus_semantico.es_spec_pivot(spec) and (
+		bool(dims)
+		or (bool(pregunta) and bool(re.search(r"\b(?:estatus|status)\b", texto_pregunta)))
+	)
+	if pivot_por_estatus:
+		es_precio = bool(aggs) and all(
+			str(a.get("func") or "").lower() in ("sum", "avg")
+			and str(a.get("field") or "").lower() == "preciovale"
+			for a in aggs
+		)
+		base = "Precio" if es_precio else "Piezas"
+		if etiquetas:
+			base += " por " + " y ".join(etiquetas) + " y Estatus"
+		else:
+			base += " por Estatus"
+		return base
 	if _es_ranking_partes(spec):
 		return "Partes más ingresadas"
 	if _es_preferencia_region(spec):
@@ -1547,6 +1713,12 @@ def _titulo_respuesta_base(spec):
 		base = "Piezas"
 	if etiquetas:
 		base += " por " + " y ".join(etiquetas)
+	elif _es_consulta_individual(spec):
+		# Análisis individual de un valor específico (p. ej. “Filtrar Taller:
+		# X”): el título nombra la entidad, no un listado genérico.
+		filtro = _etiqueta_del_filtro(spec)
+		if filtro:
+			base = f"{base} {filtro}"
 	return base
 
 
@@ -1630,6 +1802,21 @@ def _aggs_recolectadas(desde, hasta):
 			},
 		},
 	]
+
+
+def _agg_rezagadas_recolectadas(desde, hasta):
+	"""Rezagadas recolectadas (B): recolectada en el período, carga anterior."""
+	return {
+		"func": "count",
+		"field": "*",
+		"alias": "rezagadas_recolectadas",
+		"filtros": {
+			"fecha_hora_recoleccion": ["between", desde, hasta],
+			"fecha_hora_carga": ["<", desde],
+			"id_estatus": ["=", 100],
+			"recolectable": ["=", 1],
+		},
+	}
 
 
 def _aggs_efectividad(desde, hasta):
@@ -1717,9 +1904,8 @@ def _completar_mapa_efectividad(spec, pregunta):
 		dimension = _dimension_por_frase(pregunta)
 		if dimension:
 			spec["group_by"] = [dimension]
-	# El mapa es una efectividad agrupada: aplica el mismo piso de ingresadas
-	# (`min_piezas_porcentaje`, 50 por defecto) y el umbral explícito que pida
-	# la pregunta ("con 100 o más piezas"), antes de pintar la tabla.
+	# El mapa es una efectividad agrupada: solo respeta un umbral explícito de
+	# la pregunta ("con 100 o más piezas"); no hay piso automático.
 	_aplicar_minimo_ingresadas(spec, pregunta)
 	spec["limit"] = 50
 	return spec
@@ -1946,6 +2132,45 @@ def _titulo_mezcla_volumen_efectividad(pregunta, spec, mezcla, umbral):
 	)
 
 
+def _completar_tendencia_efectividad(spec, pregunta):
+	"""Serie mensual de efectividad para una pregunta de tendencia.
+
+	La tendencia es el cambio de efectividad entre períodos, no un total único:
+	se agrupa siempre por `mes` (orden cronológico) con la definición canónica
+	de efectividad (ingresadas + unión de recolectadas). El período se resuelve
+	después en `_aplicar_periodo`: selector explícito o texto de la pregunta,
+	sin ampliarlo en silencio; con un solo mes la respuesta lo muestra y avisa
+	que no hay dos períodos para concluir una tendencia.
+	"""
+	if not isinstance(spec, dict) or spec.get("out_of_scope") or spec.get("respuesta_directa"):
+		return spec
+	if not _pide_tendencia_efectividad(pregunta):
+		return spec
+	if spec.get("doctype") not in (None, "Pieza"):
+		return spec
+	rango = _periodo_efectividad(spec) or _rango_de_comparacion(pregunta) or _periodo_mes_actual()
+	desde, hasta = rango
+	filtros = dict(spec.get("filters") or {})
+	for campo in (
+		"fecha_hora_carga",
+		"fecha_hora_recoleccion",
+		"recolectable",
+		"id_estatus",
+	):
+		filtros.pop(campo, None)
+	spec["filters"] = filtros
+	spec["fields"] = []
+	spec["group_by"] = [
+		str(_modelo_semantico.TENDENCIA_EFECTIVIDAD.get("granularidad") or "mes")
+	]
+	spec["order_by"] = [{"field": "mes", "dir": "asc"}]
+	spec["limit"] = 60
+	spec["aggregations"] = _aggs_efectividad(desde, hasta)
+	spec.pop("render_chart", None)
+	spec.pop("min_ingresadas", None)
+	return spec
+
+
 def _completar_efectividad(spec, pregunta):
 	"""Fuerza las cuatro cifras de la efectividad cuando la pregunta la mide.
 
@@ -1958,6 +2183,8 @@ def _completar_efectividad(spec, pregunta):
 	group_by, orden y límite.
 	"""
 	if not isinstance(spec, dict) or spec.get("out_of_scope") or spec.get("respuesta_directa"):
+		return spec
+	if _pide_tendencia_efectividad(pregunta):
 		return spec
 	if _pide_mezcla_medidas(pregunta):
 		return spec
@@ -1972,12 +2199,29 @@ def _completar_efectividad(spec, pregunta):
 	pide = _pide_efectividad(pregunta)
 	if not (pide or (spec.get("min_ingresadas") and mide)):
 		return spec
+	frecuencia = _dimension_de_frecuencia_efectividad(pregunta)
+	if frecuencia:
+		# La frecuencia es una dimensión temporal explícita, no una decisión
+		# del modelo: "efectividad mensual" agrupa por mes (aunque el espec
+		# del modelo haya puesto otra dimensión temporal).
+		dimensiones = [
+			d for d in (spec.get("group_by") or [])
+			if _modelo_semantico.rol_dimension(d) != "tiempo"
+		]
+		if frecuencia not in dimensiones:
+			dimensiones.append(frecuencia)
+		spec["group_by"] = dimensiones
 	periodo = _periodo_efectividad(spec)
 	mes_actual = _mes_actual_por_defecto(pregunta)
 	if mes_actual:
-		# Sin período en la pregunta, el default es el mes en curso aunque el
-		# modelo haya puesto el año: el dueño lo pidió así.
-		periodo = _periodo_mes_actual()
+		# Sin período en la pregunta, una serie temporal usa la ventana
+		# declarada de últimos 12 meses; una efectividad de un solo período
+		# mantiene el default del mes en curso.
+		periodo = (
+			_periodo_doce_meses()
+			if _spec_agrupa_por_mes(spec)
+			else _periodo_mes_actual()
+		)
 	if not periodo:
 		return spec
 	desde, hasta = periodo
@@ -2030,8 +2274,8 @@ def _completar_efectividad(spec, pregunta):
 				asc = any(x in texto for x in ("menos", "peor", "menor", "baja"))
 				spec["order_by"] = [{"field": "recolectadas", "dir": "asc" if asc else "desc"}]
 	else:
-		# Efectividad normal: el mínimo de ingresadas es SIEMPRE el configurado
-		# (`min_piezas_porcentaje`), o el número de la pregunta si es mayor.
+		# Efectividad normal: solo aplica un mínimo si la pregunta lo escribe;
+		# no hay piso automático de configuración.
 		_aplicar_minimo_ingresadas(spec, pregunta)
 	return spec
 
@@ -2046,7 +2290,7 @@ def _pide_recolectadas(pregunta):
 	# unión de recolectadas, aunque la frase traiga el verbo recolectar.
 	if "pendiente" in texto:
 		return False
-	if "no recolectada" in texto or "no recuperada" in texto or "no entrega" in texto:
+	if _reglas.es_no_recolectada(texto) or "no entrega" in texto:
 		return False
 	# Una efectividad ya se contesta con las cuatro cifras: sus tres numeradores
 	# no se reemplazan por el conteo suelto.
@@ -2115,12 +2359,13 @@ def _pide_no_recuperadas(pregunta):
 	"""El total "No recolectadas" = periodo + inconsistentes no + rezagadas no.
 
 	"No recolectadas en periodo" es la categoría suelta y no entra por acá.
-	"No recuperadas" y "no entregadas" se siguen aceptando como sinónimos.
+	"No recuperadas" y "no entregadas" se siguen aceptando como sinónimos;
+	también cualquier conjugación negada ("no han sido recolectados").
 	"""
 	texto = _sin_acentos(pregunta)
-	if "no recuperada" in texto or "no entrega" in texto:
+	if _reglas.es_no_recolectada(texto) and "no recolectadas en periodo" not in texto:
 		return True
-	if "no recolectada" in texto and "no recolectadas en periodo" not in texto:
+	if "no entrega" in texto:
 		return True
 	# "Motivos de no entrega" = el mismo universo de las tres categorías.
 	return "motivo" in texto and "no recolect" in texto
@@ -2161,6 +2406,19 @@ def _periodo_de_recoleccion(spec):
 	return _periodo_del_spec(spec)
 
 
+def _estatus_recoleccion_como_dimension(texto):
+	"""True si «estatus de recolección» está usado como dimensión de agrupación.
+
+	No es lo mismo que «¿cuál es el estado/estatus de la recolección?» (resumen
+	global): en «por pieza y estatus de recolección» es una dimensión de Pieza.
+	"""
+	plano = _sin_acentos(texto or "")
+	return bool(
+		re.search(r"\bestatus\s+de\s+(?:la\s+)?recoleccion(?:es)?\b", plano)
+		and re.search(r"\bpor\b", plano)
+	)
+
+
 def _pide_resumen(pregunta):
 	"""El resumen de piezas y "¿cómo va la recolección?" son la misma pregunta.
 
@@ -2174,10 +2432,15 @@ def _pide_resumen(pregunta):
 	if "resumen de piezas" in texto:
 		return True
 	if re.search(
-		r"\b(?:resumen|estado|situacion|estatus)\s+(?:de\s+)?(?:la\s+|las\s+)?"
+		r"\b(?:resumen|estado|situacion)\s+(?:de\s+)?(?:la\s+|las\s+)?"
 		r"recoleccion(?:es)?\b",
 		texto,
 	):
+		return True
+	if re.search(
+		r"\bestatus\s+(?:de\s+)?(?:la\s+|las\s+)?recoleccion(?:es)?\b",
+		texto,
+	) and not _estatus_recoleccion_como_dimension(texto):
 		return True
 	# "resumen de la plaza CDMX", "resumen del taller CELLINI": el resumen es
 	# una medida filtrada por la dimensión que nombre la pregunta (dueño,
@@ -2243,9 +2506,8 @@ def _aggs_resumen(desde, hasta):
 			"alias": "pendientes",
 			"filtros": {
 				"fecha_hora_carga": ["between", desde, hasta],
-				"id_estatus": ["is", "null"],
-				"fecha_hora_recoleccion": ["is", "null"],
 				"recolectable": ["=", 1],
+				**_estatus_semantico.filtros_pendientes(),
 			},
 		},
 		{
@@ -2416,7 +2678,7 @@ def _porcentaje_categorias_pedido(pregunta):
 	if " contra " in texto or _comparacion_clasificada(pregunta):
 		return None, None
 	categorias = []
-	if re.search(r"no entregad|no recolectad|no recuperad", texto):
+	if _reglas.es_no_recolectada(texto):
 		categorias.append("no_entregadas")
 	if "pendiente" in texto:
 		categorias.append("pendientes")
@@ -2495,9 +2757,8 @@ def _completar_porcentaje_de_categorias(spec, pregunta):
 				"alias": "pendientes",
 				"filtros": {
 					"fecha_hora_carga": ["between", desde, hasta],
-					"id_estatus": ["is", "empty"],
-					"fecha_hora_recoleccion": ["is", "empty"],
 					"recolectable": ["=", 1],
+					**_estatus_semantico.filtros_pendientes(),
 				},
 			}
 		)
@@ -2672,10 +2933,11 @@ def _categorias_pedidas(pregunta):
 	if re.search(r"\bingresad", texto) and not re.search(r"\b(?:no|sin)\s+ingresad", texto):
 		categorias.append("ingresadas")
 	# "recolectadas" positivo: se excluye "no recolectadas" (que es su propia
-	# categoría). "por recolectar" no cuenta como categoría de recolectadas.
-	if re.search(r"(?<!no )\brecolectad", texto):
+	# categoría), incluso con auxiliares ("no han sido recolectados"). "por
+	# recolectar" no cuenta como categoría de recolectadas.
+	if re.search(r"\brecolectad", _reglas.enmascarar_no_recolectadas(texto)):
 		categorias.append("recolectadas")
-	if re.search(r"\bno\s+(?:recolectad|recuperad|entregad)", texto):
+	if _reglas.es_no_recolectada(texto):
 		categorias.append("no_recolectadas")
 	if re.search(r"\bpendiente", texto):
 		categorias.append("pendientes")
@@ -2688,32 +2950,316 @@ def _pide_categorias_multiples(pregunta):
 	return len(_categorias_pedidas(pregunta)) >= 2
 
 
-def _completar_categorias_multiples(spec, pregunta):
-	"""Una sola consulta con las categorías pedidas (la tabla la pinta el chat)."""
+def _medidas_solicitadas_pregunta(pregunta):
+	"""Medidas canónicas enumeradas en la pregunta, en el orden en que se pidieron."""
+	try:
+		datos = _descomposicion.descomponer(_pregunta_det(pregunta or ""))
+	except Exception:
+		return []
+	return list(datos.get("medidas_solicitadas") or [])
+
+
+def _es_medida_soportada_tabla(medida):
+	try:
+		return bool(
+			_aggs_genericas_de_medida(
+				medida, "2026-01-01 00:00:00", "2026-01-31 23:59:59"
+			)
+		)
+	except Exception:
+		return False
+
+
+def _pide_medidas_solicitadas_multiples(pregunta, medidas=None):
+	"""True si la pregunta enumera dos o más medidas del catálogo.
+
+	Es una lectura estructural (lista canónica tipada), no una familia de
+	frase. Las familias con formato propio (fórmulas, métricas, porcentajes,
+	comparaciones, fichas, promedios, rankings/listados especiales) mantienen
+	su camino; el resto se responde con una tabla de medidas.
+	"""
+	if not pregunta:
+		return False
+	medidas = list(medidas if medidas is not None else _medidas_solicitadas_pregunta(pregunta))
+	if len(medidas) < 2:
+		return False
+	texto = _sin_acentos(pregunta)
+	if not (
+		"," in texto
+		or ";" in texto
+		or "/" in texto
+		or ":" in texto
+		or re.search(r"\b(?:y|e)\b", texto)
+		or re.search(_reglas.RE_VERBO_MEDIDA, texto)
+	):
+		# «siniestros con piezas pendientes» menciona dos términos, pero no
+		# enumera dos medidas: es una sola medida con su clasificador.
+		return False
+	detectores = [
+		_pide_formula,
+		_pide_metrica,
+		_pide_por_que,
+		_comparacion_clasificada,
+		_pide_porcentaje_de_categorias,
+		_pide_porcentaje_por_dimension,
+		_pide_ficha_taller,
+		_pide_promedio_siniestros_taller,
+		_pide_mapa_efectividad,
+		_pide_mezcla_volumen_efectividad,
+		_pide_crecimiento_siniestros,
+		_pide_crecimiento_periodos,
+		_pide_crecimiento_dimension,
+		_pide_recoleccion_por_bloque,
+		_pide_semanas,
+		_pide_anomalias,
+		_pide_piezas_de_siniestro,
+		_pide_piezas_por_estatus,
+		_pide_conteo_piezas_estatus,
+		_pide_listado_ingreso,
+		_pide_listado_no_recolectadas,
+		_pide_no_asignados,
+		_pide_prioridad_pendientes,
+		_pide_piezas_caras,
+		_pide_piezas_con_precio,
+		_pide_solo_precios,
+		_pide_resumen,
+		_pide_escenario,
+		_pide_tabla_comparativa,
+	]
+	# Los detectores de taller buscan valores de su catálogo (caro en BD): solo
+	# se consultan si la pregunta habla de taller/CDR.
+	if re.search(r"\b(?:taller|talleres|cdr|cdrs|centro\s+de\s+reparacion)\b", texto):
+		detectores.extend((
+			_pide_piezas_de_taller,
+			_pide_conteo_piezas_taller,
+			_pide_top_precio_de_taller,
+		))
+	for detector in detectores:
+		try:
+			if detector(pregunta):
+				return False
+		except Exception:
+			continue
+	try:
+		if RE_MEDIDA_VALOR.search(texto) and _perfil_medida_valor(pregunta):
+			return False
+	except Exception:
+		pass
+	return all(_es_medida_soportada_tabla(m) for m in medidas)
+
+
+def _presentacion_categorias_legacy(pregunta, medidas=None):
+	"""Tabla vertical histórica «Categoría | Piezas» para «piezas …».
+
+	Es una orientación de presentación: cuando la persona pide piezas de varias
+	categorías de estado (con el clasificador «piezas»), la tabla conserva
+	una fila por categoría. La lista tipada y el constructor son los mismos.
+	"""
+	texto = _sin_acentos(pregunta or "")
+	if not re.search(r"\bpiezas?\b", texto):
+		return False
+	medidas = list(medidas if medidas is not None else _medidas_solicitadas_pregunta(pregunta))
+	if len(medidas) < 2:
+		return False
+	return all(m in ORDEN_CATEGORIAS_MULTIPLES for m in medidas)
+
+
+def _alias_sql_de_medida(medida):
+	"""Alias principal de una medida en el constructor de tablas múltiples."""
+	if medida == "ingresadas":
+		return "total"
+	if medida == "efectividad":
+		return "efectividad"
+	try:
+		aggs = _aggs_genericas_de_medida(
+			medida, "2026-01-01 00:00:00", "2026-01-31 23:59:59"
+		)
+	except Exception:
+		aggs = []
+	if not aggs:
+		return None
+	alias = str(aggs[0].get("alias") or "").strip().lower()
+	if medida == "ingresadas" and alias == "ingresadas":
+		return "total"
+	return alias or None
+
+
+def _aggs_de_medidas_solicitadas(medidas, desde, hasta):
+	"""Agregaciones canónicas de la lista de medidas, sin sobregenerar resumen."""
+	aggs = []
+	aliases = set()
+	for medida in medidas or []:
+		clave = str(medida or "").strip().lower()
+		if clave == "total":
+			clave = "ingresadas"
+		if not clave:
+			continue
+		bloque = _aggs_genericas_de_medida(clave, desde, hasta)
+		for agg in bloque or []:
+			if not isinstance(agg, dict):
+				continue
+			item = dict(agg)
+			alias = str(item.get("alias") or "").strip().lower()
+			if clave == "ingresadas" and alias == "ingresadas":
+				item["alias"] = "total"
+				alias = "total"
+			if alias:
+				if alias in aliases:
+					continue
+				aliases.add(alias)
+			aggs.append(item)
+	return aggs
+
+
+def _dimensiones_para_medidas(pregunta, spec=None):
+	dimensiones = []
+	try:
+		datos = _descomposicion.descomponer(_pregunta_det(pregunta or ""))
+		for concepto in datos.get("agrupacion") or []:
+			campo = CONCEPTO_A_CAMPO.get(str(concepto), str(concepto))
+			if campo and campo not in dimensiones:
+				dimensiones.append(campo)
+	except Exception:
+		dimensiones = []
+	if not dimensiones:
+		dimension = _dimension_por_frase(pregunta)
+		if dimension:
+			dimensiones = [dimension]
+	if not dimensiones and isinstance(spec, dict):
+		for d in spec.get("group_by") or []:
+			if str(d) not in dimensiones:
+				dimensiones.append(str(d))
+	return dimensiones[:3]
+
+
+def _completar_medidas_solicitadas(spec, pregunta):
+	"""Constructor único de tablas de varias medidas desde la lista tipada.
+
+	Toma `medidas_solicitadas` (canónicas, ordenadas y sin duplicar), conserva
+	los filtros de valor y reemplaza las agregaciones por las definiciones
+	canónicas de esas medidas. Nunca usa las diez agregaciones del resumen si
+	la pregunta solo pidió algunas.
+	"""
 	if not isinstance(spec, dict) or spec.get("out_of_scope") or spec.get("respuesta_directa"):
 		return spec
-	if _pide_mezcla_medidas(pregunta):
-		return spec
-	categorias = _categorias_pedidas(pregunta)
-	if len(categorias) < 2:
+	medidas = _medidas_solicitadas_pregunta(pregunta)
+	if not _pide_medidas_solicitadas_multiples(pregunta, medidas):
 		return spec
 	if spec.get("doctype") not in (None, "Pieza"):
 		return spec
 	desde, hasta = _periodo_del_spec(spec) or _periodo_mes_actual()
-	# Los filtros de valor (marca, taller, estado, plaza…) se conservan; las
-	# fechas, el estatus y el recolectable los pone cada categoría.
 	filtros = dict(spec.get("filters") or {})
-	for campo in ("fecha_hora_carga", "fecha_hora_recoleccion", "recolectable", "id_estatus"):
+	for campo in (
+		"fecha_hora_carga",
+		"fecha_hora_recoleccion",
+		"recolectable",
+		"id_estatus",
+	):
 		filtros.pop(campo, None)
+	dimensiones = _dimensiones_para_medidas(pregunta, spec)
 	spec["filters"] = filtros
 	spec["fields"] = []
-	spec["group_by"] = []
-	spec["order_by"] = []
+	spec["group_by"] = list(dimensiones)
+	spec["aggregations"] = _aggs_de_medidas_solicitadas(medidas, desde, hasta)
 	spec.pop("render_chart", None)
 	spec.pop("min_ingresadas", None)
-	spec["aggregations"] = _aggs_resumen(desde, hasta)
-	spec["limit"] = 1
+	aliases = {
+		str(a.get("alias") or "").lower()
+		for a in spec["aggregations"]
+		if isinstance(a, dict) and a.get("alias")
+	}
+	if not dimensiones:
+		spec["order_by"] = []
+		spec["limit"] = 1
+		return spec
+	# Con dimensión: orden explícito si la pregunta lo nombra; si no, la
+	# primera medida pedida (o la categoría visible en la tabla histórica).
+	explicito = _orden_explicito_mezcla(pregunta)
+	if explicito:
+		alias_orden = ALIAS_SQL_MEZCLA.get(explicito)
+		if not alias_orden and explicito == "efectividad":
+			alias_orden = "efectividad"
+		if alias_orden in aliases:
+			direccion = _reglas.direccion_orden_mezcla(_sin_acentos(pregunta))
+			spec["order_by"] = [{"field": alias_orden, "dir": direccion}]
+		elif not spec.get("order_by"):
+			pass
+	if not spec.get("order_by"):
+		if _presentacion_categorias_legacy(pregunta, medidas):
+			visible = next((c for c in medidas if c != "ingresadas"), "ingresadas")
+			campo = _alias_sql_de_medida(visible)
+			# La tabla histórica fija el orden de categorías: recolectadas
+			# antes que no recolectadas y pendientes.
+			if "recolectadas" in medidas and visible not in ("recolectadas", "ingresadas"):
+				campo = "recolectadas"
+			spec["order_by"] = (
+				[{"field": campo, "dir": "desc"}] if campo else []
+			)
+		elif _pide_mezcla_medidas(pregunta):
+			orden = _orden_mezcla(pregunta, _medidas_mezcla_para_mostrar(pregunta))
+			alias_orden = ALIAS_SQL_MEZCLA.get(orden["campo"])
+			if not alias_orden and orden["campo"] == "efectividad":
+				alias_orden = "efectividad"
+			if not alias_orden:
+				alias_orden = "total" if "total" in aliases else _alias_sql_de_medida(medidas[0])
+			if alias_orden in aliases or alias_orden == "efectividad":
+				spec["order_by"] = [{"field": alias_orden, "dir": orden["dir"]}]
+		else:
+			campo = _alias_sql_de_medida(medidas[0])
+			if campo == "efectividad":
+				campo = "total" if "total" in aliases else campo
+			spec["order_by"] = (
+				[{"field": campo, "dir": "desc"}] if campo else []
+			)
+	spec["limit"] = _top_de_la_pregunta(pregunta) or 50
 	return spec
+
+
+def _completar_categorias_multiples(spec, pregunta):
+	"""Compatibilidad: las categorías múltiples usan el constructor universal."""
+	if not isinstance(spec, dict) or spec.get("out_of_scope") or spec.get("respuesta_directa"):
+		return spec
+	return _completar_medidas_solicitadas(spec, pregunta)
+
+
+def _tabla_categorias_multiples_agrupada(resultado, categorias, dimensiones):
+	"""Tabla por dimensión: una columna por categoría pedida y una fila por grupo."""
+	columnas_raw = [str(c).lower() for c in (resultado.get("columnas") or [])]
+	dims = [str(d) for d in dimensiones or []]
+	indices_dim = [columnas_raw.index(d.lower()) for d in dims if d.lower() in columnas_raw]
+	if len(indices_dim) != len(dims):
+		return _tabla_categorias_multiples(resultado, categorias)
+
+	def valor(fila, alias):
+		if alias not in columnas_raw:
+			return 0
+		try:
+			return int(float(fila[columnas_raw.index(alias)] or 0))
+		except (TypeError, ValueError, IndexError):
+			return 0
+
+	def suma(fila, *aliases):
+		return sum(valor(fila, a) for a in aliases)
+
+	cats = [c for c in categorias if c in ETIQUETAS_CATEGORIA_MULTIPLE]
+	etiquetas = [_titulo_columna(d) for d in dims] + [
+		ETIQUETAS_CATEGORIA_MULTIPLE[c] for c in cats
+	]
+	filas = []
+	for fila in resultado.get("filas") or []:
+		grupo = [fila[i] if i < len(fila) else "" for i in indices_dim]
+		valores = []
+		for categoria in cats:
+			if categoria == "ingresadas":
+				valores.append(suma(fila, "total", "ingresadas"))
+			elif categoria == "recolectadas":
+				valores.append(suma(fila, "recolectadas", "recolectadas_inconsistentes"))
+			elif categoria == "no_recolectadas":
+				valores.append(valor(fila, "no_recolectadas"))
+			elif categoria == "pendientes":
+				valores.append(valor(fila, "pendientes"))
+		filas.append(grupo + valores)
+	return etiquetas, filas
 
 
 def _titulo_categorias_multiples(categorias):
@@ -2767,6 +3313,61 @@ def _tabla_categorias_multiples(resultado, categorias):
 	return ["Categoría", "Piezas"], filas
 
 
+def _etiqueta_medida_solicitada(medida):
+	base = _medidas.definicion(medida) or {}
+	return str(
+		base.get("etiqueta")
+		or str(medida or "").replace("_", " ").capitalize()
+	)
+
+
+def _titulo_medidas_solicitadas(spec, medidas):
+	etiquetas = [_etiqueta_medida_solicitada(m) for m in medidas or []]
+	base = ", ".join(etiquetas[:-1]) + " y " + etiquetas[-1] if len(etiquetas) > 1 else (
+		etiquetas[0] if etiquetas else "Medidas"
+	)
+	dims = [str(g) for g in (spec or {}).get("group_by") or []]
+	if dims:
+		etiquetas_dim = [
+			ETIQUETAS_DIMENSION.get(d, _titulo_columna(d)) for d in dims
+		]
+		return f"{base} por " + " y ".join(etiquetas_dim)
+	return base
+
+
+def _tabla_medidas_solicitadas(spec, resultado, medidas):
+	"""Tabla ancha: dimensiones + una columna por medida canónica pedida."""
+	columnas_raw = [str(c).lower() for c in (resultado.get("columnas") or [])]
+	dims_spec = [str(d) for d in (spec or {}).get("group_by") or []]
+	dims = [d for d in dims_spec if d.lower() in columnas_raw]
+	if len(dims) != len(dims_spec) or not (resultado.get("filas") or []):
+		return None
+	medidas = [m for m in (medidas or []) if _medidas.definicion(m)]
+	if not medidas:
+		return None
+	indices_dim = [columnas_raw.index(d.lower()) for d in dims]
+	columnas = [ETIQUETAS_DIMENSION.get(d, _titulo_columna(d)) for d in dims]
+	columnas += [_etiqueta_medida_solicitada(m) for m in medidas]
+	filas = []
+	for fila in resultado.get("filas") or []:
+		valores = {
+			nombre: fila[pos] if pos < len(fila) else None
+			for nombre, pos in (
+				(c, i) for i, c in enumerate(columnas_raw)
+			)
+		}
+		nueva = []
+		for campo, pos in zip(dims, indices_dim):
+			valor = fila[pos] if pos < len(fila) else None
+			nueva.append(_valor_legible(valor, campo))
+		for medida in medidas:
+			nueva.append(
+				_medidas.valor_en_fila({"expresion": medida}, valores)
+			)
+		filas.append(nueva)
+	return columnas, filas
+
+
 PALABRAS_DE_CAMBIO = (
 	"bajo",
 	"bajaron",
@@ -2805,10 +3406,15 @@ def _pide_por_que(pregunta):
 		return False
 	if not any(palabra in texto for palabra in PALABRAS_DE_CAMBIO):
 		return False
-	if not re.search(
-		r"\b(?:recoleccion|recolectad|recuperad|efectividad|rendimiento"
-		r"|ingresad|pieza|pendiente|no\s+recolectad|no\s+entregad)",
-		texto,
+	if not (
+		_morfologia.contiene(texto, "no_recolectadas")
+		or _morfologia.contiene(texto, "no_localizadas")
+		or _morfologia.contiene(texto, "recolectadas")
+		or _morfologia.contiene(texto, "efectividad")
+		or _morfologia.contiene(texto, "ingresadas")
+		or _morfologia.contiene(texto, "piezas")
+		or _morfologia.contiene(texto, "pendientes")
+		or "recoleccion" in texto
 	):
 		return False
 	# La comparación explícita "A contra B" ya tiene su propio camino.
@@ -2820,13 +3426,11 @@ def _pide_por_que(pregunta):
 def _medida_de_por_que(pregunta):
 	"""Medida que la pregunta causal está preguntando."""
 	texto = _sin_acentos(pregunta or "").lower()
-	if re.search(r"\bno\s+(?:recolectad|entregad|recuperad)", texto):
+	if _morfologia.contiene(texto, "no_recolectadas"):
 		return "no_recolectadas"
-	if any(
+	if _morfologia.contiene(texto, "efectividad") or any(
 		p in texto
 		for p in (
-			"efectividad",
-			"rendimiento",
 			"tasa de",
 			"porcentaje",
 			"cumplimiento",
@@ -2834,11 +3438,13 @@ def _medida_de_por_que(pregunta):
 		)
 	):
 		return "efectividad"
-	if "pendiente" in texto:
+	if _morfologia.contiene(texto, "pendientes"):
 		return "pendientes"
-	if any(p in texto for p in ("recoleccion", "recolectad", "recuperad")):
+	if _morfologia.contiene(texto, "recolectadas") or "recoleccion" in texto:
 		return "recolectadas"
-	if any(p in texto for p in ("ingresad", "piezas", "volumen")):
+	if _morfologia.contiene(texto, "ingresadas") or _morfologia.contiene(
+		texto, "piezas"
+	):
 		return "ingresadas"
 	return "recolectadas"
 
@@ -2882,9 +3488,8 @@ def _completar_por_que(spec, pregunta):
 				"alias": "pendientes",
 				"filtros": {
 					"fecha_hora_carga": ["between", desde, hasta],
-					"id_estatus": ["is", "empty"],
-					"fecha_hora_recoleccion": ["is", "empty"],
 					"recolectable": ["=", 1],
+					**_estatus_semantico.filtros_pendientes(),
 				},
 			}
 		]
@@ -2947,7 +3552,15 @@ def _completar_no_recuperadas(spec, pregunta):
 		# dueño pidió apoyarse en id_estatus: el catálogo Estatus es lo único que
 		# distingue estas piezas.
 		spec["group_by"] = ["id_estatus"]
-	spec["filters"] = {}
+	filtros = dict(spec.get("filters") or {})
+	for campo in (
+		"fecha_hora_carga",
+		"fecha_hora_recoleccion",
+		"recolectable",
+		"id_estatus",
+	):
+		filtros.pop(campo, None)
+	spec["filters"] = filtros
 	spec["fields"] = []
 	spec["aggregations"] = _aggs_no_recuperadas(desde, hasta)
 	spec.setdefault("limit", 50)
@@ -2963,11 +3576,7 @@ def _pide_listado_no_recolectadas(pregunta):
 	subconjunto del período), 50 filas como máximo y ordenado por precio.
 	"""
 	texto = _sin_acentos(pregunta or "")
-	if not re.search(r"\b(?:no\s+entregad|no\s+recolectad|no\s+recuperad)", texto):
-		return False
-	if not re.search(r"\b(?:piezas?|refacciones?|autopartes?|partes?)\b", texto) and not re.search(
-		r"\bno\s+(?:entregadas|recolectadas|recuperadas)\b", texto
-	):
+	if not _reglas.es_no_recolectada(texto):
 		return False
 	if not re.search(
 		r"\b(?:lista|listar|listado|enumera|dame|dime|muestra|muestrame"
@@ -3063,7 +3672,7 @@ ESTATUS_NO_LOCALIZADA = 206
 
 def _pide_no_localizadas(pregunta):
 	""""Piezas no localizadas" = id_estatus 206 del catálogo Estatus."""
-	return "no localizad" in _sin_acentos(pregunta or "")
+	return _reglas.es_no_localizada(pregunta or "")
 
 
 def _completar_no_localizadas(spec, pregunta):
@@ -3165,9 +3774,8 @@ def _completar_siniestros_pendientes(spec, pregunta):
 			"field": "*",
 			"alias": "pendientes",
 			"filtros": {
-				"id_estatus": ["is", "null"],
-				"fecha_hora_recoleccion": ["is", "null"],
 				"recolectable": ["=", 1],
+				**_estatus_semantico.filtros_pendientes(),
 			},
 		}
 	]
@@ -3870,6 +4478,9 @@ RE_MEDIDA_VALOR = re.compile(
 	r"\b(?:cuanto\s+valen|cuanto\s+cuesta|cuanto\s+cuestan|valen|valor|"
 	r"monto|importe|precio|suma|en\s+pesos)\b"
 )
+
+# Alias de compatibilidad para el vocabulario morfológico compartido.
+PATRONES_METRICAS = _morfologia.PATRON_POR_MEDIDA
 RE_CONTEO_MEDIDA_VALOR = re.compile(
 	r"\b(?:cuantas?|cuantos?|cantidad|numero|conteo|cuenta)\b"
 )
@@ -3879,16 +4490,19 @@ ESTATUS_NO_RECOLECTADA_LISTA = [200, 201, 202, 203, 204, 205, 206]
 def _categoria_medida_valor(texto):
 	"""Categoría de piezas a la que se le pide su valor (“pendientes”, …)."""
 	texto = _sin_acentos(texto or "").lower()
-	for clave, patron in (
-		("pendientes", r"\bpendientes?\b"),
-		("no_recolectadas", r"\bno\s+(?:recolectad|entregad|recuperad)\w*"),
-		("no_localizadas", r"\bno\s+localizad\w*"),
-		("recolectadas", r"\brecolectad\w*|\brecolectaron\b"),
-		("ingresadas", r"\bingresad\w*|\bingresaron\b|\bentraron\b"),
-		("siniestros", r"\bsiniestros?\b"),
-		("ingresadas", r"\bpiezas?\b|\brefacciones?\b|\bautopartes?\b"),
+	if _morfologia.contiene(texto, "pendientes"):
+		return "pendientes"
+	if _morfologia.contiene(texto, "no_recolectadas"):
+		return "no_recolectadas"
+	if _morfologia.contiene(texto, "no_localizadas"):
+		return "no_localizadas"
+	for clave, medida in (
+		("recolectadas", "recolectadas"),
+		("ingresadas", "ingresadas"),
+		("siniestros", "siniestros"),
+		("ingresadas", "piezas"),
 	):
-		if re.search(patron, texto):
+		if _morfologia.contiene(texto, medida):
 			return clave
 	return None
 
@@ -3951,8 +4565,7 @@ def _filtros_base_medida_valor(categoria, desde, hasta):
 		"recolectable": ["=", 1],
 	}
 	if categoria == "pendientes":
-		filtros["id_estatus"] = ["is", "null"]
-		filtros["fecha_hora_recoleccion"] = ["is", "null"]
+		filtros.update(_estatus_semantico.filtros_pendientes())
 	elif categoria == "no_recolectadas":
 		filtros["fecha_hora_recoleccion"] = [
 			">=", {"campo": "fecha_hora_carga"}
@@ -4124,9 +4737,8 @@ def _completar_prioridad_pendientes(spec, pregunta):
 	spec["aggregations"] = []
 	spec["group_by"] = []
 	spec["filters"] = {
-		"id_estatus": ["is", "null"],
-		"fecha_hora_recoleccion": ["is", "null"],
 		"recolectable": ["=", 1],
+		**_estatus_semantico.filtros_pendientes(),
 	}
 	# Sin período se usa el mes en curso (2026-11-03). Con período en la frase,
 	# ese manda.
@@ -4340,7 +4952,15 @@ def _es_promedio_siniestros_taller(spec):
 
 def _pide_promedio_siniestro(pregunta):
 	texto = _sin_acentos(pregunta or "")
-	return "promedio" in texto and "siniestro" in texto and "pieza" in texto
+	if not ("promedio" in texto and "siniestro" in texto and "pieza" in texto):
+		return False
+	# «promedio de siniestros por pieza» mide siniestros agrupados por pieza,
+	# no el promedio de piezas por siniestro.
+	if re.search(r"\b(?:promedio|media)\s+de\s+siniestros?\b", texto):
+		return False
+	if re.search(r"\bsiniestros?\s+por\s+(?:piezas?|tipo\s+de\s+pieza)\b", texto):
+		return False
+	return True
 
 
 def _es_promedio_siniestro(spec):
@@ -4367,7 +4987,7 @@ def _dimensiones_tras_por(pregunta):
 			r"\b(?:en|con|que|para|entre|durante)\b|\bde\s+(?:la|el)\s+|\bdel\s+",
 			clausula,
 		)[0]
-		for dimension in _dimensiones_de_la_pregunta(corte):
+		for dimension in _dimensiones_de_la_pregunta(corte, contextuales=True):
 			if dimension not in dimensiones:
 				dimensiones.append(dimension)
 	if not dimensiones and "misma pieza" in _sin_acentos(pregunta or ""):
@@ -4705,6 +5325,12 @@ def _etiqueta_del_filtro(spec):
 		("tipo", "de la submarca"),
 		("pais_origen", "del país"),
 		("taller_asignado", "del taller"),
+		("id_plaza", "de la plaza"),
+		("estadolocalidad", "del estado"),
+		("region_pais", "de la región"),
+		("parte_pieza", "del tipo de pieza"),
+		("tipo_carga", "del tipo CDR"),
+		("modelo", "del modelo"),
 	):
 		valor = filtros.get(campo)
 		if isinstance(valor, list) and len(valor) >= 2:
@@ -4883,6 +5509,8 @@ def _completar_pais_origen(spec, pregunta):
 	Sin período, el mes en curso.
 	"""
 	if not isinstance(spec, dict) or spec.get("out_of_scope") or spec.get("respuesta_directa"):
+		return spec
+	if _pide_mezcla_medidas(pregunta):
 		return spec
 	if not _pide_pais_origen(pregunta):
 		return spec
@@ -5130,9 +5758,8 @@ def _completar_crecimiento_dimension(spec, pregunta):
 				"alias": "pendientes",
 				"filtros": {
 					"fecha_hora_carga": ["between", desde, hasta],
-					"id_estatus": ["is", "empty"],
-					"fecha_hora_recoleccion": ["is", "empty"],
 					"recolectable": ["=", 1],
+					**_estatus_semantico.filtros_pendientes(),
 				},
 			}
 		]
@@ -5382,9 +6009,8 @@ def _completar_crecimiento_periodos(spec, pregunta):
 				"alias": "pendientes",
 				"filtros": {
 					"fecha_hora_carga": ["between", rango[0], rango[1]],
-					"id_estatus": ["is", "empty"],
-					"fecha_hora_recoleccion": ["is", "empty"],
 					"recolectable": ["=", 1],
+					**_estatus_semantico.filtros_pendientes(),
 				},
 			}
 		]
@@ -5562,6 +6188,10 @@ def _pide_recolecciones_del_periodo(pregunta):
 	texto = _sin_acentos(pregunta or "")
 	if not re.search(r"\brecoleccion(?:es)?\b", texto):
 		return False
+	if _estatus_recoleccion_como_dimension(texto):
+		# «muestra las piezas por estatus de recolección» usa «estatus de
+		# recolección» como dimensión, no como listado de documentos.
+		return False
 	if _pide_por_que(pregunta):
 		# “¿Por qué bajó la recolección…?” es una pregunta causal, no el
 		# listado de recolecciones del período.
@@ -5619,6 +6249,8 @@ def _pide_conteo_recolecciones(pregunta):
 	"""
 	texto = _sin_acentos(pregunta or "")
 	if not re.search(r"\brecoleccion(?:es)?\b", texto):
+		return False
+	if _estatus_recoleccion_como_dimension(texto):
 		return False
 	if _pide_por_que(pregunta):
 		return False
@@ -6500,11 +7132,15 @@ def _parte_de_la_pregunta(pregunta):
 
 
 DIMENSIONES_POR_FRASE = _reglas.DIMENSIONES_POR_FRASE
+DIMENSIONES_POR_FRASE_CONTEXTO = {
+	**DIMENSIONES_POR_FRASE,
+	**_reglas.DIMENSIONES_POR_CONTEXTO_CAMPO,
+}
 
 RE_DIMENSION_POR = re.compile(
-	r"\bpor\s+(?:la\s+|el\s+)?("
+	r"\bpor\s+(?:(?:la|el|las|los|cada)\s+)?("
 	+ "|".join(
-		re.escape(k) for k in sorted(DIMENSIONES_POR_FRASE, key=len, reverse=True)
+		re.escape(k) for k in sorted(DIMENSIONES_POR_FRASE_CONTEXTO, key=len, reverse=True)
 	)
 	+ r")\b"
 )
@@ -6527,10 +7163,15 @@ def _dimension_por_frase(pregunta):
 	texto = _sin_acentos(pregunta or "")
 	m = RE_DIMENSION_POR.search(texto)
 	if m:
-		return DIMENSIONES_POR_FRASE.get(m.group(1))
+		return DIMENSIONES_POR_FRASE_CONTEXTO.get(m.group(1))
 	if _pide_resumen(pregunta):
 		# “resumen de todas las plazas” es un resumen global, no un desglose
 		# por plaza; un “resumen por región” explícito ya salió por el “por”.
+		return None
+	if _reglas.es_consulta_total(texto):
+		# “suma total … de todas las marcas” pide el total global: “todas las
+		# marcas” es el alcance, no una agrupación. Un “por marca” explícito ya
+		# salió arriba.
 		return None
 	return _dimension_cuantificada(texto)
 
@@ -6727,8 +7368,7 @@ def _completar_no_asignados(spec, pregunta):
 	if "pendiente" in _sin_acentos(pregunta or ""):
 		# "pendientes sin taller": además de la dimensión vacía, la definición
 		# de pendiente de Pieza (sin estatus y sin fecha de recolección).
-		filtros["id_estatus"] = ["is", "empty"]
-		filtros["fecha_hora_recoleccion"] = ["is", "empty"]
+		filtros.update(_estatus_semantico.filtros_pendientes())
 	spec["filters"] = filtros
 	spec["fields"] = []
 	spec.pop("render_chart", None)
@@ -6883,7 +7523,29 @@ _SECCIONES_ANALISIS_DEPURABLES = {
 }
 
 
-def _depurar_lectura_analitica(texto):
+def _quitar_concentracion_temporal(texto, analisis):
+	"""Descarta frases de concentración cuando el análisis es una serie temporal.
+
+	Aunque el modelo insista en una redacción vieja; la concentración no aplica
+	al eje temporal y el dato va ausente por diseño en el análisis.
+	"""
+	if not isinstance(analisis, dict):
+		return texto
+	rol = str(analisis.get("rol_dimension") or "").lower()
+	serie = analisis.get("serie")
+	if rol not in ("temporal", "tiempo", "mixto") and not (
+		isinstance(serie, dict) and serie.get("puntos")
+	):
+		return texto
+	lineas = []
+	for linea in str(texto or "").splitlines():
+		if re.search(r"\bconcentr\w*", _sin_acentos(linea)):
+			continue
+		lineas.append(linea)
+	return "\n".join(lineas)
+
+
+def _depurar_lectura_analitica(texto, preservar_cifras=False):
 	"""Quita duplicados entre secciones de la lectura y elimina En palabras simples.
 
 	- “En palabras simples” se retira completa (no aporta en respuestas de datos).
@@ -6891,6 +7553,9 @@ def _depurar_lectura_analitica(texto):
 	  (o el mismo texto) ya mostrada en el texto previo o en una sección anterior
 	  se omite. Dentro de una misma sección no se compara para no borrar hechos
 	  distintos que comparten una cifra por coincidencia.
+	- En tendencia (`preservar_cifras=True`) las secciones comparan la misma
+	  serie desde ángulos distintos (regresión, SMA/EMA, volatilidad): una cifra
+	  puede repetirse entre secciones sin que el hecho sea redundante.
 	"""
 	texto = str(texto or "")
 	if not texto or "**" not in texto:
@@ -6911,10 +7576,32 @@ def _depurar_lectura_analitica(texto):
 	resultado = [pre_rstrip] if pre_rstrip else []
 	vistos = set(_cifras_clave_texto(previo))
 	vistos_txt = {_texto_normalizado(previo)}
+	indices = {}
+	tokens_por_seccion = {}
+
+	def _tokens_linea(linea):
+		return {
+			t for t in re.findall(r"[a-z0-9]+", _texto_normalizado(linea))
+			if len(t) > 3
+		}
+
+	def _casi_repetida(nombre, linea):
+		tokens = _tokens_linea(linea)
+		if len(tokens) < 4:
+			return False
+		for previos in tokens_por_seccion.get(nombre, []):
+			if len(previos) < 4:
+				continue
+			interseccion = len(tokens & previos)
+			if interseccion / min(len(tokens), len(previos)) >= 0.72:
+				return True
+		return False
+
 	for i in range(1, len(bloques), 2):
 		titulo = bloques[i].strip()
 		cuerpo = bloques[i + 1] if i + 1 < len(bloques) else ""
 		nombre = titulo.strip("*").strip().lower()
+		clave_seccion = _texto_normalizado(titulo.strip("*"))
 		clave = _SECCIONES_ANALISIS_DEPURABLES.get(nombre)
 		if clave == "en_palabras":
 			continue
@@ -6933,20 +7620,44 @@ def _depurar_lectura_analitica(texto):
 					# aunque citen cifras ya mostradas (son la explicación).
 					es_causa = "confianza:" in norm
 					if not es_causa and (
-						norm in base_txt or (cifras and cifras & base_cifras)
+						norm in base_txt
+						or (
+							not preservar_cifras
+							and cifras and cifras & base_cifras
+						)
 					):
+						continue
+					if _casi_repetida(clave_seccion, limpia):
 						continue
 					cifras_seccion.update(cifras)
 				nuevas.append(linea)
 			if not any(linea.strip() for linea in nuevas):
 				continue
-			resultado.append(titulo + "\n" + "\n".join(nuevas).strip("\n"))
+			cuerpo_nuevo = "\n".join(nuevas).strip("\n")
+			if clave_seccion in indices:
+				idx = indices[clave_seccion]
+				resultado[idx] = resultado[idx].rstrip() + "\n" + cuerpo_nuevo
+			else:
+				indices[clave_seccion] = len(resultado)
+				resultado.append(titulo + "\n" + cuerpo_nuevo)
+			tokens_por_seccion.setdefault(clave_seccion, []).extend(
+				_tokens_linea(linea)
+				for linea in nuevas
+				if re.match(r"^[-*]\s+", linea.strip())
+			)
 			vistos.update(cifras_seccion)
 			vistos_txt.update(
 				_texto_normalizado(linea) for linea in nuevas if linea.strip()
 			)
 		else:
-			resultado.append(titulo + "\n" + cuerpo.strip("\n"))
+			cuerpo_nuevo = cuerpo.strip("\n")
+			if clave_seccion in indices:
+				idx = indices[clave_seccion]
+				if cuerpo_nuevo:
+					resultado[idx] = resultado[idx].rstrip() + "\n" + cuerpo_nuevo
+			else:
+				indices[clave_seccion] = len(resultado)
+				resultado.append(titulo + "\n" + cuerpo_nuevo)
 			vistos.update(_cifras_clave_texto(cuerpo))
 			vistos_txt.add(_texto_normalizado(cuerpo))
 	return "\n\n".join(p for p in resultado if p.strip())
@@ -6985,6 +7696,25 @@ def _causa_ya_mencionada(causa, texto_norm):
 		if presentes / len(tokens) >= 0.65:
 			return True
 	return False
+
+
+def _asegurar_lectura_analitica(texto, pack, con_comparativo=True):
+	"""Si el modelo omitió la lectura, la agrega desde el paquete de análisis.
+
+	No duplica nada cuando la respuesta ya trae «Lo que veo». Aplica a
+	cualquier métrica analizable (conteo, dinero, recolección, fórmulas o
+	efectividad), no solo a efectividad.
+	"""
+	if not isinstance(pack, dict) or pack.get("solo_sugerencias"):
+		return texto
+	lectura = _lectura_en_codigo(pack, con_comparativo=con_comparativo)
+	if not lectura:
+		return texto
+	texto = str(texto or "")
+	if re.search(r"(?im)^\s*(?:\*\*)?\s*lo que veo\b", _sin_acentos(texto)):
+		return texto
+	base = texto.rstrip()
+	return f"{base}\n\n{lectura}" if base else lectura
 
 
 def _agregar_causas_a_lectura(texto, pack):
@@ -7199,18 +7929,44 @@ def _completar_parte(spec, pregunta):
 		"recolectadas_inconsistentes",
 		"recolectadas_periodo",
 	}
+	union_no_recolectadas = {
+		"no_recolectadas",
+		"inconsistentes_no_recolectadas",
+		"rezagadas_no_recolectadas",
+	}
 	alias = {
 		str(a.get("alias") or "").lower()
 		for a in (spec.get("aggregations") or [])
 		if isinstance(a, dict)
 	}
-	es_union = bool(alias) and alias <= union
+	# Las medidas canónicas de Pieza (recolectadas, no recolectadas, pendientes,
+	# no localizadas, siniestros, precios) no se reemplazan por un conteo
+	# genérico al agregar el filtro de parte. Solo se conserva lo que ya es una
+	# medida de negocio; un alias suelto ("n", "x", "piezas") se normaliza.
+	medidas_canonicas = {
+		"pendientes",
+		"no_localizadas",
+		"siniestros",
+		"precios",
+		"precio_promedio",
+	}
+	es_union = bool(alias) and (
+		alias <= union
+		or alias <= union_no_recolectadas
+		or alias <= medidas_canonicas
+	)
 	filtros = dict(spec.get("filters") or {})
 	if valor:
-		# La parte específica se busca en el concepto (`piezades`), que distingue
-		# delantera/trasera/lado ("FACIA DEL.", "FARO I.CPL.").
-		filtros.pop("parte_pieza", None)
-		filtros["piezades"] = ["like", _patron_piezades(valor, pregunta)]
+		# La categoría del catálogo (`parte_pieza`) es la definición de negocio:
+		# incluye todas las piezas de MOTOR/FARO/FACIA aunque su descripción
+		# (`piezades`) no empiece por esa palabra ("MONOBLOCK", "ALMA FACIA…").
+		# Solo si la pregunta pide posición/lado se restringe además por
+		# `piezades` (delantera/trasera/izquierda/derecha…).
+		filtros.pop("piezades", None)
+		filtros["parte_pieza"] = ["=", valor]
+		patron = _patron_piezades(valor, pregunta)
+		if patron != f"{valor}%":
+			filtros["piezades"] = ["like", patron]
 		filtros.pop("fecha_hora_carga", None)
 		periodo = _periodo_del_spec(spec) or _periodo_mes_actual()
 		filtros["fecha_hora_carga"] = ["between", periodo[0], periodo[1]]
@@ -7225,16 +7981,24 @@ def _completar_parte(spec, pregunta):
 				"filtros": {"recolectable": ["=", 1]},
 			}
 		]
-		if dimension:
-			spec["group_by"] = [dimension]
-			spec.setdefault("limit", 50)
-		else:
-			spec["group_by"] = []
-			spec["limit"] = 1
-			spec.pop("order_by", None)
+	if dimension:
+		spec["group_by"] = [dimension]
+		spec.setdefault("limit", 50)
+	else:
+		spec["group_by"] = []
+		spec["limit"] = 1
+		spec.pop("order_by", None)
 	spec.pop("render_chart", None)
 	if spec.get("group_by") and not spec.get("order_by"):
-		spec["order_by"] = [{"field": "piezas", "dir": "desc"}]
+		if es_union and alias <= union_no_recolectadas:
+			campo_orden = "no_recolectadas"
+		elif es_union and alias <= union:
+			campo_orden = "recolectadas"
+		elif es_union and len(alias) == 1:
+			campo_orden = next(iter(alias))
+		else:
+			campo_orden = "piezas"
+		spec["order_by"] = [{"field": campo_orden, "dir": "desc"}]
 	return spec
 
 
@@ -7374,6 +8138,11 @@ def _valor_mencionado(pregunta, valores, permitir_genericas=False):
 		plano = _sin_acentos(str(valor)).upper()
 		if len(plano) < 3 or plano in genericas:
 			continue
+		# Prefiltro barato: si el valor no aparece ni como subcadena, el regex
+		# con límites de palabra tampoco puede encontrarlo. Evita compilar un
+		# regex por cada valor de catálogos grandes (talleres, submarcas).
+		if plano not in texto:
+			continue
 		if re.search(r"(?<![A-Z0-9])" + re.escape(plano) + r"(?![A-Z0-9])", texto):
 			return valor
 	return None
@@ -7445,13 +8214,21 @@ def _cada_como_por(pregunta):
 	Trabaja sobre el texto normalizado para encontrar la mención y reconstruye
 	la pregunta original con “por X”: así no se pierden acentos ni mayúsculas del
 	resto de la frase. Solo aplica cuando sigue una dimensión conocida
-	(`NOMBRES_DIMENSION`), para no tocar “cada 1,000 piezas”.
+	(`NOMBRES_DIMENSION` o alias contextuales como “pieza”), para no tocar
+	“cada 1,000 piezas”.
 	"""
 	if not pregunta:
 		return pregunta
 	plano = _sin_acentos(pregunta)
 	nombres = "|".join(
-		sorted({_sin_acentos(nombre) for nombre in NOMBRES_DIMENSION}, key=len, reverse=True)
+		sorted(
+			{
+			_sin_acentos(nombre)
+			for nombre in NOMBRES_DIMENSION_CONTEXTO
+		},
+			key=len,
+			reverse=True,
+		)
 	)
 	patron = re.compile(rf"\b(?:por\s+)?cada\s+({nombres})\b", re.IGNORECASE)
 	trozos, ultimo = [], 0
@@ -7473,6 +8250,228 @@ def _pregunta_det(pregunta):
 	"""
 	reglas = _vocabulario.reglas_activas()
 	return _cada_como_por(_sinonimo_de_que(_vocabulario.normalizar(pregunta, reglas)))
+
+
+CLAVE_TOKENS_LEXICO = "molduplastic_ia:lexico:tokens_catalogo"
+_TOKENS_LEXICO_MEMO = {"valor": None}
+_TOKENS_TERRITORIO_MEMO = {"valor": None}
+_TOKENS_TENANT_MEMO = {"valor": None}
+
+
+def _tokens_de_texto(valor, minimo=3):
+	return {
+		t for t in re.findall(r"[a-z0-9]+", _vocabulario.normalizar_termino(str(valor or "")))
+		if len(t) >= minimo
+	}
+
+
+def _palabras_territorios_lexico():
+	"""Estados, regiones y ciudades del código que no son huecos léxicos."""
+	if _TOKENS_TERRITORIO_MEMO.get("valor") is not None:
+		return _TOKENS_TERRITORIO_MEMO["valor"]
+	tokens = set()
+	try:
+		for valor in (*REGIONES, *ESTADOS.keys(), *CIUDADES, *PLAZAS_POR_REGION):
+			tokens |= _tokens_de_texto(valor)
+		for clave, valor in (ALIAS_ESTADO or {}).items():
+			tokens |= _tokens_de_texto(clave)
+			if isinstance(valor, str):
+				tokens |= _tokens_de_texto(valor)
+	except Exception:
+		pass
+	_TOKENS_TERRITORIO_MEMO["valor"] = frozenset(tokens)
+	return _TOKENS_TERRITORIO_MEMO["valor"]
+
+
+def _palabras_aseguradoras_lexico():
+	"""Nombres de las aseguradoras configuradas (GNP, Afirme, HDI…)."""
+	if _TOKENS_TENANT_MEMO.get("valor") is not None:
+		return _TOKENS_TENANT_MEMO["valor"]
+	tokens = set()
+	try:
+		for fila in lista_aseguradoras():
+			tokens |= _tokens_de_texto(fila.get("name"))
+			tokens |= _tokens_de_texto(fila.get("nombre"))
+			tokens |= {
+				p for p in re.findall(r"[a-z0-9]+", str(fila.get("name") or "").lower())
+				if len(p) >= 3
+			}
+	except Exception:
+		pass
+	_TOKENS_TENANT_MEMO["valor"] = frozenset(tokens)
+	return _TOKENS_TENANT_MEMO["valor"]
+
+
+def _valores_conocidos_de_cache_lexico():
+	"""Tokens de catálogos ya cacheados que no deben tratarse como desconocidos."""
+	if _TOKENS_LEXICO_MEMO.get("valor") is not None:
+		return _TOKENS_LEXICO_MEMO["valor"]
+	try:
+		guardados = frappe.cache().get_value(CLAVE_TOKENS_LEXICO)
+	except Exception:
+		guardados = None
+	if guardados:
+		_TOKENS_LEXICO_MEMO["valor"] = frozenset(guardados)
+		return _TOKENS_LEXICO_MEMO["valor"]
+	try:
+		datos = _CATALOGOS_MEMO.get("valor") or frappe.cache().get_value(CACHE_CATALOGOS)
+	except Exception:
+		datos = _CATALOGOS_MEMO.get("valor")
+	if not isinstance(datos, dict):
+		return ()
+	tokens = set()
+	for campo, valores in datos.items():
+		if campo == "tipo_carga_map":
+			continue
+		if isinstance(valores, dict):
+			iterable = list(valores.keys()) + list(valores.values())
+		elif isinstance(valores, (list, tuple, set)):
+			iterable = list(valores)
+		else:
+			iterable = []
+		for valor in iterable:
+			for token in re.findall(
+				r"[a-z0-9]{3,}", _vocabulario.normalizar_termino(str(valor or ""))
+			):
+				tokens.add(token)
+	resultado = frozenset(tokens)
+	_TOKENS_LEXICO_MEMO["valor"] = resultado
+	try:
+		frappe.cache().set_value(
+			CLAVE_TOKENS_LEXICO, sorted(resultado), expires_in_sec=86400
+		)
+	except Exception:
+		pass
+	return resultado
+
+
+def _llamada_normalizacion_lexica(texto, desconocidos, contexto_previo=None):
+	"""Una sola llamada al modelo para traducir huecos léxicos al vocabulario."""
+	return _llm_factory.normalizar_lexico(
+		texto, desconocidos=desconocidos, contexto_previo=contexto_previo
+	)
+
+
+def _normalizar_pregunta_asistida(
+	pregunta, user=None, aseguradora_log="", consulta_id="", contexto_previo=None,
+):
+	"""Detecta palabras fuera del vocabulario y las traduce con el modelo.
+
+	Es fail-open: si no hay huecos, el modelo falla o la respuesta no valida,
+	devuelve la pregunta original y el flujo normal continúa. El texto
+	original nunca se modifica; el resultado es la copia canónica que usan las
+	detecciones (`pregunta_det`). Los mapas estables se aprenden solos en
+	`IA Vocabulario` para no volver a llamar al modelo en preguntas futuras.
+	"""
+	original = str(pregunta or "")
+	info = {
+		"version": _lexico_asistido.VERSION_LEXICO_ASISTIDO,
+		"aplicado": False,
+		"desconocidos": [],
+		"aceptados": [],
+		"rechazados": [],
+		"aprendidos": [],
+	}
+	if not original.strip():
+		return original, info
+	try:
+		base = _vocabulario.normalizar(original, _vocabulario.reglas_activas())
+	except Exception:
+		base = original
+	try:
+		conocidas_extra = set(_valores_conocidos_de_cache_lexico())
+		conocidas_extra |= set(_palabras_territorios_lexico())
+		conocidas_extra |= set(_palabras_aseguradoras_lexico())
+		desconocidos = _lexico_asistido.detectar_desconocidos(
+			base, conocidas_extra=conocidas_extra
+		)
+	except Exception:
+		desconocidos = []
+	try:
+		desconocidos = _filtrar_desconocidos_en_valores_catalogo(
+			base, desconocidos
+		)
+	except Exception:
+		pass
+	if not desconocidos:
+		return original, info
+	info["desconocidos"] = [d.get("termino") or "" for d in desconocidos if isinstance(d, dict)]
+	try:
+		respuesta, log_llamada = _llamada_normalizacion_lexica(
+			base, desconocidos, contexto_previo=contexto_previo
+		)
+	except Exception as exc:
+		info["error"] = str(exc)[:300]
+		_registrar_evento_lexico(original, consulta_id, info, severidad="Advertencia")
+		return original, info
+	try:
+		_log_llamada(
+			log_llamada if isinstance(log_llamada, dict) else {},
+			"normalizar_lexico", "Éxito", consulta_id, user or "",
+			aseguradora_log or "",
+		)
+	except Exception:
+		pass
+	aceptados, rechazados = _lexico_asistido.validar_respuesta(respuesta, base)
+	texto_norm, aplicados = _lexico_asistido.aplicar_mapeos(base, aceptados)
+	aprendibles = _lexico_asistido.mapeos_aprendibles(aceptados)
+	aprendidos = []
+	if aprendibles:
+		try:
+			aprendidos = _vocabulario.registrar_aprendidos(aprendibles)
+		except Exception:
+			aprendidos = []
+	resumen = _lexico_asistido.resumen_para_log(
+		desconocidos, aceptados, rechazados, aplicados
+	)
+	info.update(
+		{
+			"aplicado": bool(aplicados),
+			"aceptados": resumen["aceptados"],
+			"rechazados": resumen["rechazados"],
+			"aplicados": resumen["aplicados"],
+			"aprendidos": [
+				{"termino": a.get("termino"), "canonico": a.get("canonico")}
+				for a in (aprendidos or []) if isinstance(a, dict)
+			],
+			"normalizada": texto_norm if aplicados else base,
+			"llm": {
+				"proveedor": (log_llamada or {}).get("proveedor") or "",
+				"modelo": (log_llamada or {}).get("modelo") or "",
+				"tokens_entrada": (log_llamada or {}).get("tokens_entrada") or 0,
+				"tokens_salida": (log_llamada or {}).get("tokens_salida") or 0,
+			} if isinstance(log_llamada, dict) else {},
+		}
+	)
+	_registrar_evento_lexico(original, consulta_id, info, severidad="Info")
+	if aplicados:
+		return texto_norm, info
+	return original, info
+
+
+def _registrar_evento_lexico(pregunta, consulta_id, info, severidad="Info"):
+	try:
+		detalle = {
+			"version": (info or {}).get("version"),
+			"aplicado": bool((info or {}).get("aplicado")),
+			"desconocidos": list((info or {}).get("desconocidos") or [])[:12],
+			"aceptados": list((info or {}).get("aceptados") or [])[:12],
+			"rechazados": list((info or {}).get("rechazados") or [])[:12],
+			"aprendidos": list((info or {}).get("aprendidos") or [])[:12],
+			"normalizada": (info or {}).get("normalizada") or "",
+		}
+		if (info or {}).get("error"):
+			detalle["error"] = info["error"]
+		_observabilidad.registrar_evento(
+			"lexico_asistido",
+			severidad=severidad,
+			pregunta=pregunta or "",
+			consulta_id=consulta_id or "",
+			operacion="normalizacion_lexica",
+			detalle=detalle,
+		)
+	except Exception:
+		pass
 
 
 def _clave_pregunta(pregunta):
@@ -7536,7 +8535,7 @@ def _resultado_vacio(spec, resultado):
 	filas = (resultado or {}).get("filas") or []
 	if not filas:
 		return True
-	columnas = [str(c).lower() for c in (resultado or {}).get("columnas") or []]
+	columnas = list((resultado or {}).get("columnas") or [])
 	alias = [
 		str(agg.get("alias") or "").lower()
 		for agg in spec.get("aggregations") or []
@@ -7544,13 +8543,33 @@ def _resultado_vacio(spec, resultado):
 	]
 	if not alias:
 		return False
+	indices = [
+		_indice_columna_medida(columnas, nombre) for nombre in alias
+	]
+	if any(i is None for i in indices):
+		# Columnas proyectadas con etiquetas propias: no confundir "sin alias"
+		# con "todo en cero". Se revisan las columnas que no son dimensión.
+		dims = {
+			_texto_normalizado(g) for g in (spec.get("group_by") or [])
+		}
+		dims |= {
+			_texto_normalizado(_titulo_columna(g))
+			for g in (spec.get("group_by") or [])
+		}
+		dims |= {
+			_texto_normalizado(c) for c in (spec.get("fields") or [])
+		}
+		indices = [
+			i for i, columna in enumerate(columnas)
+			if _texto_normalizado(columna) not in dims
+		]
+		if not indices:
+			return False
 	for fila in filas:
-		for nombre in alias:
-			if nombre not in columnas:
-				continue
+		for indice in indices:
 			try:
-				valor = fila[columnas.index(nombre)]
-			except (IndexError, ValueError):
+				valor = fila[indice]
+			except (IndexError, TypeError):
 				continue
 			try:
 				if float(valor or 0) != 0:
@@ -7592,6 +8611,21 @@ def _registrar_resultado_vacio(pregunta, user, intencion, spec, resultado):
 		"usuario": user,
 		"ultima_vez": ahora,
 	}
+	try:
+		_observabilidad.registrar_evento(
+			"respuesta_vacia",
+			severidad="Info",
+			pregunta=pregunta or "",
+			usuario=user,
+			operacion="respuesta",
+			detalle={
+				"intencion": intencion or "",
+				"rango": list(rango),
+				"aggregations": contexto.get("aggregations") or [],
+			},
+		)
+	except Exception:
+		pass
 	try:
 		clave = _clave_pregunta(f"{pregunta}|vacio|{rango[0]}|{rango[1]}")
 		nombre = frappe.db.get_value("IA Pregunta No Entendida", {"clave": clave}, "name")
@@ -7701,6 +8735,10 @@ def _sanear_order_by(spec):
 	}
 	validos = alias | {str(g).strip().lower() for g in spec.get("group_by") or []}
 	validos |= {str(f).strip().lower() for f in spec.get("fields") or []}
+	if _spec_admite_orden_efectividad(spec):
+		# `efectividad` no es una columna: es la tasa calculada que valida y
+		# ejecuta el SQL cuando están las tres agregaciones canónicas.
+		validos.add("efectividad")
 	orden = spec.get("order_by")
 	if not orden:
 		return spec
@@ -7755,6 +8793,10 @@ def _completar_dimension(spec, pregunta):
 		# El cruce necesita sus dos dimensiones: no se colapsan a la de "por …".
 		return spec
 	spec["group_by"] = [dimension]
+	if int(spec.get("limit") or 0) <= 1 and not _pregunta_pide_un_solo_resultado(pregunta):
+		# Si el modelo había leído la pregunta como una cifra (limit 1) y la
+		# sintaxis pide agrupación, la tabla necesita todos los grupos.
+		spec["limit"] = 50
 	return spec
 
 
@@ -7762,63 +8804,57 @@ PALABRAS_GENERICAS = _reglas.PALABRAS_GENERICAS
 
 
 
+# Mapa derivado de la fuente única (`modelo_semantico.DIMENSIONES_TEXTO`).
+# Se excluyen mes/año (los maneja el parser temporal/series) y estatus/status
+# (solo tienen sentido como dimensión en contexto, se agregan abajo).
+_DIMENSIONES_API_EXCLUIDAS = {
+	"mes", "meses", "anio", "anios", "anos", "ano", "estatus", "status",
+}
 NOMBRES_DIMENSION = {
-	"tipos de refacciones": "parte_pieza",
-	"tipos de refaccion": "parte_pieza",
-	"tipos de autopartes": "parte_pieza",
-	"tipos de autoparte": "parte_pieza",
-	"tipos de piezas": "parte_pieza",
-	"tipos de pieza": "parte_pieza",
-	"misma pieza": "parte_pieza",
-	"tipo de autopartes": "parte_pieza",
-	"tipo de autoparte": "parte_pieza",
-	"tipo de refacciones": "parte_pieza",
-	"tipo de refaccion": "parte_pieza",
-	"tipo de piezas": "parte_pieza",
-	"tipo de pieza": "parte_pieza",
-	"refacciones": "parte_pieza",
-	"refaccion": "parte_pieza",
-	"tipo cdr": "tipo_carga",
-	"tipo carga": "tipo_carga",
-	"pais de origen": "pais_origen",
-	"paises de origen": "pais_origen",
-	"submarcas": "tipo",
-	"submarca": "tipo",
-	"marcas": "marca",
-	"marca": "marca",
-	"talleres": "taller_asignado",
-	"taller": "taller_asignado",
-	"regiones": "region_pais",
-	"region": "region_pais",
-	"plazas": "id_plaza",
-	"plaza": "id_plaza",
-	"estados": "estadolocalidad",
-	"estado": "estadolocalidad",
-	"modelos": "modelo",
-	"modelo": "modelo",
+	frase: campo
+	for frase, campo in _modelo_semantico.frases_dimensiones_por_campo().items()
+	if frase not in _DIMENSIONES_API_EXCLUIDAS
+}
+NOMBRES_DIMENSION.update({
+	# Alias históricos que no vienen de DIMENSIONES_TEXTO o que se conservan
+	# por compatibilidad de API.
 	"semanal": "semana",
-	"semanas": "semana",
-	"semana": "semana",
-	"siniestros": "siniestro",
-	"siniestro": "siniestro",
-	"partes": "parte_pieza",
-	"parte": "parte_pieza",
-	"agencias": "tipo_carga",
-	"agencia": "tipo_carga",
+})
+
+NOMBRES_DIMENSION_CONTEXTO = {
+	**NOMBRES_DIMENSION,
+	"estatus": "id_estatus",
+	"status": "id_estatus",
+	**_reglas.DIMENSIONES_POR_CONTEXTO_CAMPO,
 }
 
 
-def _dimensiones_de_la_pregunta(pregunta):
-	"""Dimensiones nombradas, en el orden en que aparecen (máximo 3)."""
+def _dimensiones_de_la_pregunta(pregunta, contextuales=False):
+	"""Dimensiones nombradas, en el orden en que aparecen (máximo 3).
+
+	Con `contextuales=True` se reconocen también los alias que solo son
+	dimensión después de «por …» («por pieza» → `parte_pieza`), sin convertir
+	«¿cuántas piezas ingresaron?» en un desglose por pieza.
+
+	Los nombres más largos ganan y no se solapan: «tipo de taller» es
+	`tipo_carga` y no además `taller_asignado` por su subcadena «taller».
+	"""
 	texto = _sin_acentos(pregunta or "")
+	mapa = NOMBRES_DIMENSION_CONTEXTO if contextuales else NOMBRES_DIMENSION
+	nombres = sorted(mapa, key=len, reverse=True)
 	encontradas = []
-	nombres = sorted(NOMBRES_DIMENSION, key=len, reverse=True)
 	for nombre in nombres:
 		for m in re.finditer(r"\b" + re.escape(nombre) + r"\b", texto):
-			encontradas.append((m.start(), NOMBRES_DIMENSION[nombre]))
-	encontradas.sort()
+			encontradas.append((m.start(), m.end(), mapa[nombre]))
+	# Primero por inicio y, a igual inicio, por el nombre más largo; luego se
+	# descartan los solapamientos ya cubiertos por una mención más específica.
+	encontradas.sort(key=lambda item: (item[0], -(item[1] - item[0])))
 	vistas = []
-	for _, campo in encontradas:
+	cubierto_hasta = -1
+	for inicio, fin, campo in encontradas:
+		if inicio < cubierto_hasta:
+			continue
+		cubierto_hasta = fin
 		if campo not in vistas:
 			vistas.append(campo)
 	return vistas[:3]
@@ -8109,8 +9145,12 @@ def _rango_de_lado(texto):
 	bloque = _bloque_de_la_pregunta(texto)
 	if bloque:
 		return bloque
-	# Las semanas van antes que el mes: "semana 1 de septiembre" es la primera
-	# semana, no todo septiembre.
+	# Las semanas numeradas van antes que el mes: "semana 1 de septiembre" es
+	# la primera semana, no todo septiembre.
+	if not re.search(r"\bsemana\s+\d+\b", texto):
+		analizado = _periodo_temporal.parsear(texto)
+		if analizado and analizado.get("desde") and analizado.get("hasta"):
+			return analizado["desde"], analizado["hasta"]
 	semana = _rango_de_semana_del_texto(texto)
 	if semana:
 		return semana
@@ -8377,6 +9417,8 @@ def _lado_comparado(lado):
 	if not nucleo:
 		return None
 	nucleo_plano = _sin_acentos(nucleo)
+	if _reglas.es_no_recolectada(nucleo_plano):
+		return None
 	for palabra, medida, etiqueta in MEDIDAS_CONTRA:
 		if re.search(rf"\b{palabra}", nucleo_plano):
 			return ("medida", medida, etiqueta) if medida else None
@@ -8440,16 +9482,16 @@ def _heredar_mes_de_semana(texto_a, clas_a, texto_b, clas_b):
 
 
 def _medida_de_la_pregunta(pregunta):
-	""""Piezas" por defecto; recolectadas/pendientes/no localizadas si se nombran."""
+	""""Piezas" por defecto; la medida que nombre la pregunta."""
 	texto = _sin_acentos(pregunta or "")
-	for palabra, medida in (
-		("no localizada", "no_localizadas"),
-		("recolectad", "recolectadas"),
-		("pendiente", "pendientes"),
-		("no recolectad", "ingresadas"),
-	):
-		if palabra in texto:
-			return medida
+	if _morfologia.contiene(texto, "no_localizadas"):
+		return "no_localizadas"
+	if _morfologia.contiene(texto, "no_recolectadas"):
+		return "no_recolectadas"
+	if _morfologia.contiene(texto, "recolectadas"):
+		return "recolectadas"
+	if _morfologia.contiene(texto, "pendientes"):
+		return "pendientes"
 	return "ingresadas"
 
 
@@ -8457,9 +9499,11 @@ def _aggs_de_medida(medida, desde, hasta):
 	"""Agregaciones de una medida de la comparación, con su período adentro."""
 	if medida == "recolectadas":
 		return _aggs_recolectadas(desde, hasta)
+	if medida == "no_recolectadas":
+		return _aggs_no_recuperadas(desde, hasta)
 	filtros = {"fecha_hora_carga": ["between", desde, hasta], "recolectable": ["=", 1]}
 	if medida == "pendientes":
-		filtros.update({"id_estatus": ["is", "empty"], "fecha_hora_recoleccion": ["is", "empty"]})
+		filtros.update(_estatus_semantico.filtros_pendientes())
 	elif medida == "no_localizadas":
 		filtros["id_estatus"] = ["=", 206]
 	return [{"func": "count", "field": "*", "alias": medida, "filtros": filtros}]
@@ -8678,10 +9722,7 @@ def _aggs_semanales(medida, desde, hasta):
 				"func": "count",
 				"field": "*",
 				"alias": "pendientes",
-				"filtros": {
-					"id_estatus": ["is", "empty"],
-					"fecha_hora_recoleccion": ["is", "empty"],
-				},
+				"filtros": _estatus_semantico.filtros_pendientes(),
 			}
 		]
 	return [{"func": "count", "field": "*", "alias": "piezas"}]
@@ -8964,42 +10005,24 @@ def _tiene_formato_propio(pregunta):
 
 # --- Piezas por estatus y taller (2026-11-29) ---------------------------
 _ESTATUS_MEMO = {}
-# Alias inequívocos de un estatus; se aceptan sin la palabra "estatus" cuando la
-# pregunta es un listado y nombra un taller ("lista las piezas no localizadas
-# del taller X"). "no recolectadas"/"recolectadas" (femenino) NO entran: son
-# medidas del asistente, no el estatus.
-ALIAS_ESTATUS_LISTADO = (
-	("pieza no localizada", "206"),
-	("no localizada", "206"),
-	("no localizadas", "206"),
-	("perdida total", "202"),
-	("vehiculo en reparacion", "201"),
-	("pago de danos", "203"),
-	("incidencia", "204"),
-	("recolectado", "100"),
-	("no recolectado", "200"),
-)
-ALIAS_ESTATUS = (
-	("pieza no localizada", "206"),
-	("no localizada", "206"),
-	("no localizadas", "206"),
-	("no recolectado", "200"),
-	("no recolectada", "200"),
-	("no recolectadas", "200"),
-	("perdida total", "202"),
-	("vehiculo en reparacion", "201"),
-	("pago de danos", "203"),
-	("recolectado", "100"),
-	("recolectada", "100"),
-	("incidencia", "204"),
-)
+# Alias y pseudovalores viven en `estatus_semantico.py` (fuente única).
+ALIAS_ESTATUS_LISTADO = _estatus_semantico.ALIAS_ESTATUS_LISTADO
+ALIAS_ESTATUS = _estatus_semantico.ALIAS_ESTATUS
 
 
 def _estatus_catalogo():
 	"""[(id, nombre)] del catálogo Estatus, los nombres más largos primero."""
 	if _ESTATUS_MEMO.get("valor"):
 		return _ESTATUS_MEMO["valor"]
-	filas = frappe.get_all("Estatus", fields=["name", "nombre"], order_by="name")
+	try:
+		filas = frappe.get_all("Estatus", fields=["name", "nombre"], order_by="name")
+	except Exception:
+		filas = []
+	if not filas:
+		filas = [
+			{"name": estatus_id, "nombre": nombre}
+			for estatus_id, nombre in _estatus_semantico.CATALOGO_ESTATUS.items()
+		]
 	catalogo = [
 		(str(f.get("name")), str(f.get("nombre") or f.get("name")))
 		for f in filas
@@ -9008,6 +10031,45 @@ def _estatus_catalogo():
 	catalogo.sort(key=lambda par: len(_sin_acentos(par[1])), reverse=True)
 	_ESTATUS_MEMO["valor"] = catalogo
 	return catalogo
+
+
+def _resultado_estatus(
+	condicion, etiqueta, valor=None, filtros=None, pseudovalor=None, medida=None
+):
+	"""Resultado homogéneo para cualquier estatus (catálogo o pseudovalor)."""
+	filtros = filtros if isinstance(filtros, dict) else {"id_estatus": condicion}
+	return {
+		"condicion": list(condicion),
+		"filtros": filtros,
+		"etiqueta": etiqueta,
+		"valor": valor if valor is not None else etiqueta,
+		"pseudovalor": pseudovalor,
+		"medida": str(medida or ""),
+	}
+
+
+def _resultado_estatus_catalogo(estatus_id, nombre):
+	filtros = _estatus_semantico.filtros_de_valor(estatus_id) or {
+		"id_estatus": ["=", estatus_id]
+	}
+	condicion = filtros.get("id_estatus") or ["=", estatus_id]
+	return _resultado_estatus(
+		condicion, nombre, valor=estatus_id, filtros=filtros
+	)
+
+
+def _resultado_estatus_pseudovalor(clave):
+	datos = _estatus_semantico.PSEUDOVALORES_ESTATUS.get(clave) or {}
+	filtros = _estatus_semantico.filtros_de_valor(clave) or {}
+	condicion = filtros.get("id_estatus") or ["is", "empty"]
+	return _resultado_estatus(
+		condicion,
+		datos.get("etiqueta") or clave.title(),
+		valor=clave,
+		filtros=filtros,
+		pseudovalor=clave,
+		medida=datos.get("medida") or "",
+	)
 
 
 def _estatus_mencionado(pregunta):
@@ -9020,8 +10082,9 @@ def _estatus_mencionado(pregunta):
 	if not re.search(r"\b(?:estatus|status)\b", texto):
 		return None
 	if re.search(r"\b(?:estatus|status)\b[^.]{0,20}\bpendientes?\b", texto):
-		# En Pieza el pendiente es no tener estatus (300 es de Recolección).
-		return {"condicion": ["is", "empty"], "etiqueta": "Pendiente"}
+		# En Pieza el pendiente es no tener estatus ni fecha de recolección
+		# (300 es el estatus de Recolección).
+		return _resultado_estatus_pseudovalor("pendiente")
 	m = re.search(
 		r"\b(?:estatus|status)\b[\"'“”]?\s*"
 		r"(?:=|:|#|n[uú]m(?:ero)?|no\.?)?\s*[\"'“”]?\s*(\d{3})\b",
@@ -9030,17 +10093,17 @@ def _estatus_mencionado(pregunta):
 	if m:
 		for estatus_id, nombre in _estatus_catalogo():
 			if estatus_id == m.group(1):
-				return {"condicion": ["=", estatus_id], "etiqueta": nombre}
+				return _resultado_estatus_catalogo(estatus_id, nombre)
 	for estatus_id, nombre in _estatus_catalogo():
 		plano = _sin_acentos(nombre)
 		if len(plano) >= 3 and _contiene_frase(texto, plano):
-			return {"condicion": ["=", estatus_id], "etiqueta": nombre}
+			return _resultado_estatus_catalogo(estatus_id, nombre)
 	for alias, estatus_id in ALIAS_ESTATUS:
 		if _contiene_frase(texto, alias):
 			nombre = next(
 				(n for i, n in _estatus_catalogo() if i == estatus_id), estatus_id
 			)
-			return {"condicion": ["=", estatus_id], "etiqueta": nombre}
+			return _resultado_estatus_catalogo(estatus_id, nombre)
 	return None
 
 
@@ -9050,7 +10113,7 @@ def _estatus_por_alias(texto, alias):
 			nombre = next(
 				(n for i, n in _estatus_catalogo() if i == estatus_id), estatus_id
 			)
-			return {"condicion": ["=", estatus_id], "etiqueta": nombre}
+			return _resultado_estatus_catalogo(estatus_id, nombre)
 	return None
 
 
@@ -9182,6 +10245,7 @@ def _completar_piezas_por_estatus(spec, pregunta):
 		return spec
 	estatus = _estatus_de_la_pregunta(pregunta) if hay_estatus else None
 	taller, _ = _taller_mencionado(pregunta)
+	rango = _periodo_del_spec(spec) or _periodo_mes_actual()
 	filtros = dict(spec.get("filters") or {})
 	for campo in (
 		"fecha_hora_carga",
@@ -9192,7 +10256,7 @@ def _completar_piezas_por_estatus(spec, pregunta):
 	):
 		filtros.pop(campo, None)
 	if estatus:
-		filtros["id_estatus"] = estatus["condicion"]
+		filtros.update(estatus.get("filtros") or {"id_estatus": estatus["condicion"]})
 	if taller:
 		filtros["taller_asignado"] = ["=", taller]
 	# Período: si la pregunta lo trae, se toma del spec; si no, lo pone
@@ -9213,16 +10277,27 @@ def _completar_piezas_por_estatus(spec, pregunta):
 	spec.pop("render_chart", None)
 	spec.pop("min_ingresadas", None)
 	dimensiones = _dimensiones_tras_por(pregunta)[:2]
+	medida_canonica = str((estatus or {}).get("medida") or "")
 	if dimensiones:
 		# "piezas con estatus 206 por taller/marca/región…": desglose por la
 		# dimensión que pida la pregunta (dueño, 2026-12-01), no un listado de 100
 		# piezas ni un solo total.
 		spec["group_by"] = dimensiones
-		spec["aggregations"] = [{"func": "count", "field": "*", "alias": "piezas"}]
-		spec["order_by"] = [{"field": "piezas", "dir": "desc"}]
+		if medida_canonica:
+			spec["aggregations"] = _aggs_genericas_de_medida(
+				medida_canonica, rango[0], rango[1]
+			)
+		else:
+			spec["aggregations"] = [{"func": "count", "field": "*", "alias": "piezas"}]
+		spec["order_by"] = [{"field": medida_canonica or "piezas", "dir": "desc"}]
 		spec["limit"] = _top_de_la_pregunta(pregunta) or 50
 	elif _pide_conteo_piezas_estatus(pregunta) or _pide_conteo_piezas_taller(pregunta):
-		spec["aggregations"] = [{"func": "count", "field": "*", "alias": "piezas"}]
+		if medida_canonica:
+			spec["aggregations"] = _aggs_genericas_de_medida(
+				medida_canonica, rango[0], rango[1]
+			)
+		else:
+			spec["aggregations"] = [{"func": "count", "field": "*", "alias": "piezas"}]
 		spec["limit"] = 1
 	else:
 		spec["fields"] = [
@@ -9277,6 +10352,8 @@ ESTATUS_NO_RECOLECTADAS = ["200", "201", "202", "203", "204", "205", "206"]
 def _categoria_de_taller(pregunta):
 	"""Categoría de piezas que nombra la pregunta, o (None, None)."""
 	texto = _sin_acentos(pregunta or "")
+	if _reglas.es_no_recolectada(texto):
+		return "no_recolectadas", "No recolectadas"
 	for raiz, clave, etiqueta in CATEGORIAS_DE_TALLER_POR_PRECIO:
 		if re.search(rf"\b{raiz}", texto):
 			return clave, etiqueta
@@ -9352,8 +10429,7 @@ def _filtros_de_categoria_de_taller(categoria, taller, desde, hasta):
 		filtros["id_estatus"] = ["=", "100"]
 		filtros["fecha_hora_recoleccion"] = ["<", {"campo": "fecha_hora_carga"}]
 	elif categoria == "pendientes":
-		filtros["id_estatus"] = ["is", "empty"]
-		filtros["fecha_hora_recoleccion"] = ["is", "empty"]
+		filtros.update(_estatus_semantico.filtros_pendientes())
 	elif categoria == "no_recolectadas":
 		filtros["id_estatus"] = ["in", list(ESTATUS_NO_RECOLECTADAS)]
 	# "ingresadas": solo recolectable y el período de carga.
@@ -9989,6 +11065,21 @@ def _pide_metrica(pregunta):
 		return None
 
 
+def _pide_calculo_declarativo(pregunta):
+	"""Pregunta que pide explícitamente un cálculo o fórmula compuesta.
+
+	No decide el resultado: solo evita que la aclaración por “varias medidas”
+	intercepte una pregunta que debe resolver el motor de cálculo genérico.
+	"""
+	texto = _sin_acentos(pregunta or "")
+	return bool(re.search(
+		r"\b(?:calcula(?:me|lo|nos)?|calcular|computa(?:me)?|deriva(?:me)?|"
+		r"formula|razon|proporcion|porcentaje|tasa|indicador|ratio|"
+		r"participacion|combinacion)\b",
+		texto,
+	))
+
+
 def _pide_formula(pregunta):
 	"""Fórmula declarativa entre dos medidas del catálogo (o None).
 
@@ -10597,6 +11688,110 @@ def _escenario_publico(plan, info):
 	}
 
 
+MEDIDAS_SPEC_CANONICO = frozenset({
+	"siniestros",
+	"piezas",
+	"ingresadas",
+	"pendientes",
+	"no_localizadas",
+	"precio_total",
+	"precio_promedio",
+})
+DIMENSIONES_SPEC_CANONICO_EXCLUIDAS = frozenset({"semana", "mes", "siniestro"})
+
+
+def _spec_canonico_desde_marco(marco, pregunta):
+	"""Query Spec determinista para una medida y dimensión canónicas simples.
+
+	Actúa solo cuando el marco semántico es coherente, hay UNA medida canónica
+	y UNA dimensión directa, sin filtros de valor ni familia con formato propio.
+	Así preguntas como «siniestros por tipo CDR» no dependen del modelo ni de
+	su latencia; el modelo queda para lo ambiguo o abierto.
+	"""
+	if not isinstance(marco, dict) or not marco or not pregunta:
+		return None
+	if not _marco_semantico.es_coherente(marco):
+		return None
+	try:
+		if _pregunta_tiene_medida_propia(pregunta):
+			return None
+	except Exception:
+		pass
+	medida = str(marco.get("medida") or "").strip().lower()
+	if medida not in MEDIDAS_SPEC_CANONICO:
+		return None
+	if len(marco.get("medidas") or []) > 1:
+		return None
+	dimensiones = list(marco.get("dimensiones") or [])
+	if len(dimensiones) != 1:
+		return None
+	campo = str(dimensiones[0] or "").strip()
+	if not campo or campo in DIMENSIONES_SPEC_CANONICO_EXCLUIDAS:
+		return None
+	if marco.get("filtros") or marco.get("comparacion") or marco.get("seguimiento"):
+		return None
+	if (
+		marco.get("proyeccion")
+		or marco.get("orden")
+		or marco.get("limite")
+		or marco.get("min_ingresadas")
+	):
+		return None
+	for detector in (
+		_pide_efectividad,
+		_pide_promedio,
+		_pide_porcentaje_de_categorias,
+		_pide_porcentaje_por_dimension,
+		_pide_resumen,
+		_pide_mezcla_volumen_efectividad,
+		_pide_mapa_efectividad,
+		_pide_semanas,
+		_pide_anomalias,
+		_pide_recoleccion_por_bloque,
+		_pide_siniestros_pendientes,
+		_pide_piezas_de_siniestro,
+		_pide_por_que,
+		_comparacion_clasificada,
+		_pide_formula,
+		_pide_metrica,
+		_pide_calculo_declarativo,
+		_pide_mezcla_medidas,
+		_pide_categorias_multiples,
+		_pide_tabla_comparativa,
+	):
+		try:
+			if detector(pregunta):
+				return None
+		except Exception:
+			continue
+	try:
+		if _filtros_para_descomposicion(pregunta):
+			return None
+	except Exception:
+		pass
+	try:
+		permitidos = _campos_del_doctype("Pieza")
+	except Exception:
+		permitidos = set()
+	if permitidos and campo not in permitidos:
+		return None
+	desde, hasta = _periodo_mes_actual()
+	aggs = _aggs_genericas_de_medida(medida, desde, hasta)
+	if len(aggs) != 1:
+		return None
+	alias = str(aggs[0].get("alias") or "").strip()
+	return {
+		"doctype": "Pieza",
+		"fields": [],
+		"filters": {},
+		"aggregations": aggs,
+		"group_by": [campo],
+		"order_by": [{"field": alias, "dir": "desc"}] if alias else [],
+		"limit": 50,
+		"render_chart": None,
+	}
+
+
 def _spec_sin_modelo(pregunta):
 	"""Spec base de las familias que el código arma completo (sin el modelo).
 
@@ -10613,7 +11808,8 @@ def _spec_sin_modelo(pregunta):
 	if inexistente:
 		return inexistente
 	if not (
-		_comparacion_clasificada(pregunta)
+		_pide_tendencia_efectividad(pregunta)
+		or _comparacion_clasificada(pregunta)
 		or _pide_porcentaje_de_categorias(pregunta)
 		or bool(_pide_porcentaje_por_dimension(pregunta))
 		or _pide_ficha_taller(pregunta)
@@ -10644,11 +11840,16 @@ def _spec_sin_modelo(pregunta):
 		or (_pide_listado_no_recolectadas(pregunta) and not _trae_rango_de_fechas(pregunta))
 		# Piezas con una dimensión vacía/sin asignar (taller, marca, plaza…).
 		or _pide_no_asignados(pregunta)
+		# Listado de nombres de una dimensión ("dame las marcas", "dame los tipos
+		# cdr"): el código fija la dimensión y ejecuta sin depender del modelo.
+		or _es_listado(pregunta)
 		# Varias categorías a la vez (recolectadas + no recolectadas + pendientes):
 		# el spec se arma completo y también se contesta sin el modelo.
 		or _pide_categorias_multiples(pregunta)
 		# Varias medidas + dimensión ("por estado, efectividad, recolectadas…").
 		or _pide_mezcla_medidas(pregunta)
+		# Cualquier enumeración de dos o más medidas del catálogo.
+		or _pide_medidas_solicitadas_multiples(pregunta)
 		# Pregunta causal (“¿por qué bajó la recolección…?”): el spec de la
 		# medida se arma aquí y el análisis hace los comparativos.
 		or _pide_por_que(pregunta)
@@ -10706,6 +11907,330 @@ def _campo_catalogo(nombre):
 	}.get(nombre)
 
 
+def _pide_conteo_entidad(pregunta):
+	"""Conteos de entidades del catálogo (delegado al núcleo semántico único)."""
+	info = _nucleo_semantico.detectar_consulta_entidad(pregunta)
+	if not info:
+		return None
+	return {
+		"entidad": info.get("entidad_catalogo") or "",
+		"dimension": info.get("dimension"),
+		"etiqueta_dimension": info.get("etiqueta_dimension") or "",
+		"titulo": info.get("titulo") or "",
+	}
+
+
+def _permitir_lectura_abierta():
+	"""True si el proveedor de lectura abierta puede consultar al modelo."""
+	if getattr(frappe.flags, "ia_desactivar_lectura_abierta", False):
+		return False
+	flag = getattr(frappe.flags, "ia_lectura_abierta", None)
+	if flag is not None:
+		return bool(flag)
+	try:
+		if frappe.conf.get("ia_lectura_abierta"):
+			return True
+	except Exception:
+		pass
+	if getattr(frappe.flags, "in_test", False):
+		return False
+	return True
+
+
+def _llamada_lectura_abierta(pregunta, contexto_previo=None):
+	"""Una llamada al modelo para interpretar la pregunta completa."""
+	resumen = ""
+	try:
+		from fc_molduplastic_frappe_ia.molduplastic_ia import semantica_gobernada as _sg
+
+		resumen = _sg.resumen_para_prompt()
+	except Exception:
+		resumen = ""
+	return _llm_factory.interpretar_lectura_abierta(
+		pregunta,
+		contexto_previo=contexto_previo,
+		catalogo_resumen=resumen,
+	)
+
+
+def _lectura_determinista_fuerte(pregunta):
+	"""True si la lectura determinista ya tiene contenido semántico suficiente.
+
+	También es fuerte cuando la pregunta cae en una familia/intención que el
+	servidor ya sabe construir en código (p. ej. «tendencia»): en ese caso no
+	hace falta pedir al modelo abierto una lectura que podría declararla no
+	resuelta y disparar una aclaración falsa.
+	"""
+	try:
+		if _pide_tendencia_efectividad(pregunta):
+			return True
+	except Exception:
+		pass
+	try:
+		if intencion_de_pregunta(pregunta) not in ("", "general"):
+			return True
+	except Exception:
+		pass
+	try:
+		lectura = _nucleo_semantico.construir_lectura(pregunta)
+	except Exception:
+		return False
+	if not isinstance(lectura, dict):
+		return False
+	if lectura.get("entidad_conteo"):
+		return True
+	medida = str(lectura.get("medida") or "").strip().lower()
+	if medida and medida != "otra":
+		return True
+	return False
+
+
+def _proveedor_llm_abierto(pregunta, contexto_previo=None):
+	"""Proveedor candidato de lectura abierta (solo si la ruta determinista es débil)."""
+	if not _permitir_lectura_abierta():
+		return None
+	if _lectura_determinista_fuerte(pregunta):
+		return None
+	try:
+		respuesta, info_log = _llamada_lectura_abierta(
+			pregunta, contexto_previo=contexto_previo
+		)
+	except Exception:
+		return None
+	lectura, errores = _interpretacion_abierta.validar_respuesta(respuesta)
+	if not isinstance(lectura, dict):
+		return None
+	tiene_contenido = bool(
+		lectura.get("medida")
+		or lectura.get("agrupacion")
+		or lectura.get("filtros")
+		or lectura.get("operacion") not in ("", "otra")
+	)
+	if not tiene_contenido:
+		return None
+	lectura["texto"] = str(pregunta or "")
+	lectura["proveedor"] = "modelo_abierto"
+	confianza = float(lectura.get("confianza") or 0.0)
+	puntaje = min(75.0, 40.0 + 35.0 * confianza)
+	try:
+		_observabilidad.registrar_evento(
+			"lectura_abierta",
+			severidad="Info",
+			pregunta=pregunta or "",
+			operacion="interpretacion_abierta",
+			detalle={
+				"aceptada": True,
+				"confianza": confianza,
+				"errores": list(errores or [])[:8],
+				"medida": lectura.get("medida") or "",
+				"agrupacion": list(lectura.get("agrupacion") or [])[:3],
+				"no_resueltos": list(lectura.get("terminos_no_resueltos") or [])[:6],
+				"proveedor": (info_log or {}).get("proveedor") if isinstance(info_log, dict) else "",
+			},
+		)
+	except Exception:
+		pass
+	return {
+		"lectura": lectura,
+		"puntaje": round(puntaje, 2),
+		"fuente": "modelo_abierto",
+		"datos": {
+			"errores": list(errores or []),
+			"llm": {
+				"proveedor": (info_log or {}).get("proveedor") if isinstance(info_log, dict) else "",
+				"modelo": (info_log or {}).get("modelo") if isinstance(info_log, dict) else "",
+				"tokens_entrada": (info_log or {}).get("tokens_entrada") if isinstance(info_log, dict) else 0,
+				"tokens_salida": (info_log or {}).get("tokens_salida") if isinstance(info_log, dict) else 0,
+			},
+		},
+	}
+
+
+def _spec_desde_lectura_abierta(lectura, pregunta=""):
+	"""Convierte una lectura abierta validada en Query Spec base."""
+	if not isinstance(lectura, dict):
+		return None
+	operacion = str(lectura.get("operacion") or "").lower()
+	if operacion == "fuera_de_alcance":
+		return {"out_of_scope": True}
+	doctype = lectura.get("entidad") if lectura.get("entidad") in ("Pieza", "Recoleccion", "Taller") else "Pieza"
+	interp = _interpretacion_abierta.a_interpretacion(lectura, pregunta)
+	inexistente = _valor_inexistente_interpretacion(interp)
+	if inexistente:
+		return {"respuesta_directa": inexistente}
+	periodo = lectura.get("periodo") if isinstance(lectura.get("periodo"), dict) else {}
+	rango = None
+	if periodo.get("desde") and periodo.get("hasta"):
+		rango = [str(periodo["desde"]), str(periodo["hasta"])]
+	elif periodo.get("texto"):
+		try:
+			rango = _rango_de_comparacion(periodo["texto"])
+		except Exception:
+			rango = None
+	if not rango:
+		rango = _periodo_mes_actual()
+	desde, hasta = rango
+	spec = {
+		"doctype": doctype,
+		"fields": [],
+		"filters": {},
+		"aggregations": [],
+		"group_by": [],
+		"order_by": [],
+		"limit": int(lectura.get("limite") or 50),
+		"render_chart": None,
+		"out_of_scope": False,
+	}
+	spec = _aplicar_filtros_interpretacion(spec, interp)
+	permitidos = _campos_del_doctype(doctype)
+	group_by = []
+	for concepto in list(lectura.get("agrupacion") or []):
+		campo = _campo_de_dimension(concepto, doctype)
+		if campo and campo in permitidos and campo not in group_by:
+			group_by.append(campo)
+	spec["group_by"] = group_by[:3]
+	medida = str(lectura.get("medida") or "").strip().lower()
+	if doctype != "Pieza":
+		spec["aggregations"] = [{"func": "count", "field": "*", "alias": "piezas"}]
+	elif medida == "efectividad":
+		spec["aggregations"] = _aggs_efectividad(desde, hasta)
+	elif medida:
+		aggs = _aggs_genericas_de_medida(medida, desde, hasta)
+		spec["aggregations"] = aggs or _aggs_genericas_de_medida(
+			"piezas", desde, hasta
+		)
+	else:
+		spec["aggregations"] = _aggs_genericas_de_medida("piezas", desde, hasta)
+	if isinstance(spec.get("filters"), dict) and "fecha_hora_carga" in permitidos and "fecha_hora_carga" not in spec["filters"]:
+		spec["filters"]["fecha_hora_carga"] = ["between", desde, hasta]
+	if lectura.get("orden") and spec.get("aggregations"):
+		alias = str(spec["aggregations"][0].get("alias") or "piezas")
+		spec["order_by"] = [{"field": alias, "dir": lectura["orden"]}]
+	return spec
+
+
+def _planificar_turno(
+	pregunta, pregunta_det=None, contexto_previo=None,
+	permitir_lectura_abierta=True,
+):
+	"""Ejecuta el planificador semántico (proveedores + selección + acción)."""
+	texto = pregunta_det or pregunta or ""
+	proveedores_extra = (
+		[_proveedor_llm_abierto] if permitir_lectura_abierta else []
+	)
+	try:
+		return _planificador_semantico.planificar(
+			texto,
+			contexto_previo=contexto_previo,
+			catalog_resolver=_pide_catalogo,
+			proveedores_extra=proveedores_extra,
+		)
+	except Exception:
+		return {
+			"version": _planificador_semantico.VERSION_PLANIFICADOR,
+			"accion": "continuar_flujo",
+			"fuente": "",
+			"lectura": None,
+			"seleccion": {
+				"estado": "sin_lectura", "elegida": None,
+				"elegida_meta": None, "candidatos": [],
+				"requiere_aclaracion": False, "conflictos": [], "proveedores": [],
+			},
+			"requiere_aclaracion": False,
+			"proveedores": [],
+			"candidatos": [],
+		}
+
+
+def _seleccionar_lectura_semantica(pregunta, pregunta_det=None, contexto_previo=None):
+	"""Compatibilidad: devuelve la selección del planificador para el turno."""
+	plan = _planificar_turno(pregunta, pregunta_det, contexto_previo)
+	return plan.get("seleccion") or {}
+
+
+# Dimensiones que se pueden listar como valores de catálogo, sin medida ni
+# período. La llave es el nombre canónico del campo de salida y coincide con
+# `validate_spec.CAMPOS_CATALOGO_VALORES`; las frases se derivan de la fuente
+# única `modelo_semantico.DIMENSIONES_TEXTO`.
+_CATALOGO_LISTA_CONCEPTO = {
+	"estado": "estado",
+	"region": "region",
+	"tipo_carga": "tipo_carga",
+	"taller": "taller",
+	"plaza": "plaza",
+	"marca": "marca",
+	"submarca": "submarca",
+	"pais": "pais",
+	"parte": "parte",
+	"estatus": "estatus",
+}
+
+# Palabras de petición/relleno que no convierten una lista de catálogo en una
+# consulta de datos. Cualquier otro token restante (un filtro, "por", una
+# medida, un análisis...) hace que la pregunta siga su flujo normal.
+_PALABRAS_RELLENO_CATALOGO = frozenset("""
+	dame dime lista listar listado enumerar enumera muestra muestrame ensename
+	indica indicame cual cuales que son es los las la el un una unos unas de del
+	al a en y e o u por favor quiero ver todos todas todo toda disponibles
+	disponible existentes existente catalogo catalogos valores valor hay existen
+	republica mexicana mexico pais registrados registradas actuales vigentes sus
+	segun solo solamente
+""".split())
+
+
+def _pide_valores_catalogo(pregunta):
+	"""Detecta una solicitud pura de valores de catálogo de una dimensión.
+
+	Es independiente de medidas y análisis: no exige medida, no aplica el
+	selector de período y solo acepta preguntas cuyo texto, tras quitar la
+	dimensión y palabras de petición, no deje filtros, agrupaciones ni medidas.
+	Si hay dos dimensiones distintas (p. ej. "estados por región" o
+	"talleres de la marca Nissan") devuelve None para no pisar el flujo normal.
+	"""
+	texto = _sin_acentos(pregunta or "").lower()
+	texto = re.sub(r"[?¿!¡.,;:]+$", "", texto).strip()
+	if not texto:
+		return None
+	if _trae_periodo(pregunta) or _trae_rango_de_fechas(pregunta):
+		# Si el texto pide un período explícito, no es una lista de catálogo
+		# intemporal: se conserva el camino de consulta que ya lo interpreta.
+		return None
+	if re.search(r"\b(?:cuantos?|cuantas?|cantidad|numero|conteo|total)\b", texto):
+		return None
+	if re.search(r"\b(?:que\s+es|que\s+significa|explica|definicion|como\s+funciona)\b", texto):
+		return None
+	texto = re.sub(r"\bpor\s+favor\b", " ", texto)
+	restante = texto
+	hallazgos = []
+	for frase, concepto in sorted(
+		_modelo_semantico.DIMENSIONES_TEXTO,
+		key=lambda par: len(par[0]),
+		reverse=True,
+	):
+		campo = _CATALOGO_LISTA_CONCEPTO.get(concepto)
+		if not campo:
+			continue
+		patron = r"\b" + re.escape(frase) + r"\b"
+		if re.search(patron, restante):
+			hallazgos.append(campo)
+			restante = re.sub(patron, " ", restante)
+	campos = set(hallazgos)
+	if not campos:
+		return None
+	sobrantes = re.findall(r"[a-z0-9]+", restante)
+	if any(token not in _PALABRAS_RELLENO_CATALOGO for token in sobrantes):
+		return None
+	if campos == {"region", "estado"} or (
+		{"region", "estado"} <= campos and campos <= {"region", "estado", "pais"}
+	):
+		# “regiones del país y sus estados” ya tenía una tabla propia que
+		# relaciona cada región con sus estados; se conserva.
+		return ("tabla_regiones", None, "")
+	if len(campos) != 1:
+		return None
+	return ("lista_valores", next(iter(campos)), "")
+
+
 def _pide_catalogo(pregunta):
 	"""Pregunta sobre el catálogo (¿existe la plaza X?, ¿cuál es la plaza de Y?).
 
@@ -10714,6 +12239,10 @@ def _pide_catalogo(pregunta):
 	"""
 	texto = _sin_acentos(pregunta or "").lower()
 	if not texto:
+		return None
+	if _pide_conteo_entidad(pregunta):
+		# “cuántos talleres existen por plaza” es un conteo agrupado, no un
+		# listado de plazas: el atajo de catálogo no puede interceptarlo.
 		return None
 	texto = re.sub(r"[?¿!¡.,;:]+$", "", texto).strip()
 	if re.search(
@@ -10798,7 +12327,11 @@ def _pide_catalogo(pregunta):
 		valor = _catalogo_valor_limpio(m.group(2))
 		if campo and valor:
 			return ("existe", campo, valor)
-	return None
+	# "¿cuántas piezas..." u otra pregunta de datos: nunca es lista de catálogo.
+	# Al final, una pregunta que solo pide los valores de una dimensión de
+	# catálogo ("estados de la república", "regiones", "lista de talleres",
+	# "tipos cdr", "lista de plazas"...) no necesita medida ni período.
+	return _pide_valores_catalogo(pregunta)
 
 
 def _spec_catalogo(pregunta):
@@ -10814,6 +12347,10 @@ def _spec_catalogo(pregunta):
 		return {"respuesta_directa": f"CATALOGO_PLAZAS_DE: {valor}"}
 	if accion == "lista_plazas":
 		return {"respuesta_directa": "CATALOGO_LISTA: plazas"}
+	if accion == "lista_valores":
+		return {"respuesta_directa": f"CATALOGO_VALORES: {campo}"}
+	if accion == "tabla_regiones":
+		return {"respuesta_directa": "REGIONES"}
 	if accion == "existe":
 		return {"respuesta_directa": f"EXISTE_CATALOGO: {campo}|{valor}"}
 	return None
@@ -11038,7 +12575,74 @@ def _catalogo_lista(campo):
 	return "No tengo esa lista de catálogo."
 
 
+MAX_VALORES_CATALOGO_TEXTO = 500
+
+ETIQUETAS_CATALOGO_VALORES = {
+	"estado": "Estados de la República",
+	"region": "Regiones",
+	"tipo_carga": "Tipos CDR",
+	"taller": "Talleres",
+	"plaza": "Plazas",
+	"marca": "Marcas",
+	"submarca": "Submarcas",
+	"pais": "Países",
+	"parte": "Tipos de pieza",
+	"estatus": "Estatus",
+}
+
+
+def _valores_catalogo_lista(campo):
+	"""Valores únicos del catálogo para una dimensión listable."""
+	catalogos = _catalogos_de_valores()
+	if campo == "estado":
+		return sorted(ESTADOS.keys(), key=lambda v: _sin_acentos(v))
+	if campo == "region":
+		return list(REGIONES)
+	if campo == "tipo_carga":
+		return sorted((catalogos.get("tipo_carga_map") or {}).keys(), key=lambda v: _sin_acentos(v))
+	if campo == "taller":
+		return sorted(catalogos.get("taller_asignado") or [], key=lambda v: _sin_acentos(str(v)))
+	if campo == "plaza":
+		return sorted(catalogos.get("id_plaza") or [], key=lambda v: _sin_acentos(str(v)))
+	if campo == "marca":
+		return sorted(catalogos.get("marca") or [], key=lambda v: _sin_acentos(str(v)))
+	if campo == "submarca":
+		return sorted(catalogos.get("tipo") or [], key=lambda v: _sin_acentos(str(v)))
+	if campo == "pais":
+		return sorted(PAISES_CATALOGO, key=lambda v: _sin_acentos(v))
+	if campo == "parte":
+		return sorted(_valores_parte_pieza(), key=lambda v: _sin_acentos(str(v)))
+	if campo == "estatus":
+		return sorted(
+			{str(nombre) for _ident, nombre in _estatus_catalogo() if nombre},
+			key=lambda v: _sin_acentos(v),
+		)
+	return []
+
+
+def _texto_catalogo_valores(campo):
+	"""Lista legible de los valores de catálogo de una dimensión."""
+	campo = str(campo or "").strip().lower()
+	if campo == "plaza":
+		return _catalogo_lista("plazas")
+	etiqueta = ETIQUETAS_CATALOGO_VALORES.get(campo)
+	if not etiqueta:
+		return "No tengo esa lista de catálogo."
+	valores = _valores_catalogo_lista(campo)
+	if not valores:
+		return f"No encontré {etiqueta.lower()} en el catálogo."
+	total = len(valores)
+	mostrados = valores[:MAX_VALORES_CATALOGO_TEXTO]
+	lineas = [f"{etiqueta} ({total:,}):"]
+	lineas.extend(f"- {valor}" for valor in mostrados)
+	if total > len(mostrados):
+		lineas.append(f"... y {total - len(mostrados):,} más.")
+	return "\n".join(lineas)
+
+
 def _texto_catalogo(token):
+	if token.upper() in ("REGIONES", "TABLA_REGIONES"):
+		return tabla_regiones()
 	if token.startswith("REGION_DE:"):
 		lugar = token[len("REGION_DE:") :].strip()
 		region = region_de(lugar)
@@ -11053,6 +12657,8 @@ def _texto_catalogo(token):
 		return _catalogo_plazas_de(token[len("CATALOGO_PLAZAS_DE:") :].strip())
 	if token.startswith("CATALOGO_LISTA:"):
 		return _catalogo_lista(token[len("CATALOGO_LISTA:") :].strip())
+	if token.startswith("CATALOGO_VALORES:"):
+		return _texto_catalogo_valores(token[len("CATALOGO_VALORES:") :].strip())
 	if token.startswith("VALOR_INEXISTENTE:"):
 		resto = token[len("VALOR_INEXISTENTE:") :].strip()
 		campo, _, valor = resto.partition("|")
@@ -11202,6 +12808,10 @@ def _texto_valor_inexistente(campo, valor):
 		"modelo": "el modelo",
 	}
 	existe, sugerencias, mapeadas = _valor_en_catalogo(campo, valor)
+	if not existe and (sugerencias or mapeadas):
+		_registrar_valor_catalogo_faltante(
+			campo, valor, sugerencias=sugerencias, mapeadas=mapeadas
+		)
 	if campo == "plaza" and mapeadas:
 		plazas = _texto_plazas(mapeadas)
 		region = _region_de_codigo_plaza(mapeadas[0][0])
@@ -11221,6 +12831,103 @@ def _texto_valor_inexistente(campo, valor):
 			f"parecidas son: {', '.join(sugerencias)}."
 		)
 	return f"No encontré {etiqueta} «{nombre}» en el catálogo. Revisa el nombre."
+
+
+ETIQUETA_PREFIJO_CATALOGO = {
+	"plaza": "Plaza",
+	"taller": "Taller",
+	"marca": "Marca",
+	"submarca": "Submarca",
+	"estado": "Estado",
+	"region": "Región",
+	"parte": "Parte",
+	"tipo_carga": "Tipo CDR",
+	"pais": "País",
+	"modelo": "Modelo",
+}
+
+
+def _valor_canonico_catalogo(campo, valor):
+	"""Forma legible/canónica del valor sugerido para un campo de catálogo."""
+	catalogos = _catalogos_de_valores()
+	if campo == "plaza":
+		opciones = catalogos.get("id_plaza") or []
+	elif campo == "marca":
+		opciones = catalogos.get("marca") or []
+	elif campo == "taller":
+		opciones = catalogos.get("taller_asignado") or []
+	elif campo == "submarca":
+		opciones = sum(_prefijos_submarca().values(), [])
+	elif campo == "estado":
+		opciones = list(ESTADOS) + list(ALIAS_ESTADO.values())
+	elif campo == "region":
+		opciones = list(REGIONES)
+	elif campo == "parte":
+		opciones = _valores_parte_pieza()
+	elif campo == "tipo_carga":
+		opciones = list((catalogos.get("tipo_carga_map") or {}).keys())
+	elif campo == "pais":
+		opciones = list(PAISES_CATALOGO)
+	else:
+		opciones = []
+	norm = _sin_acentos(str(valor or "")).strip().lower()
+	for opcion in opciones:
+		if _sin_acentos(str(opcion)).strip().lower() == norm:
+			return str(opcion)
+	if campo in ("plaza", "estado", "region"):
+		return _nombre_lugar_legible(valor)
+	return str(valor or "")
+
+
+def _reemplazar_mencion_valor(pregunta, valor, candidato):
+	"""Sustituye la mención inválida por el valor canónico sugerido."""
+	texto = str(pregunta or "")
+	if not valor:
+		return texto
+	patron = re.compile(
+		rf"(?<!\w){re.escape(str(valor))}(?!\w)", re.IGNORECASE
+	)
+	nuevo, cuantos = patron.subn(str(candidato), texto)
+	if cuantos:
+		return nuevo
+	nuevo, cuantos = re.subn(
+		re.escape(str(valor)), str(candidato), texto, flags=re.IGNORECASE
+	)
+	return nuevo if cuantos else texto
+
+
+def _opciones_de_valor_inexistente(pregunta, campo, valor, maximo=5):
+	"""Chips para continuar cuando un valor de catálogo no existe tal cual.
+
+	Si el valor es un lugar que corresponde a una o varias plazas (Monterrey →
+	MTY) o hay valores parecidos en el catálogo, se ofrecen preguntas-prefijo
+	con el valor canónico ya sustituido. Así el turno siguiente se ejecuta sin
+	volver a caer en el aviso de catálogo.
+	"""
+	existe, sugerencias, mapeadas = _valor_en_catalogo(campo, valor)
+	if existe:
+		return []
+	if campo == "plaza" and mapeadas:
+		candidatos = []
+		for plaza, _ in mapeadas:
+			texto = str(plaza or "").strip()
+			if texto and texto not in candidatos:
+				candidatos.append(texto)
+	else:
+		candidatos = [str(v).strip() for v in (sugerencias or []) if str(v).strip()]
+	etiqueta = ETIQUETA_PREFIJO_CATALOGO.get(campo)
+	if not etiqueta:
+		return []
+	opciones = []
+	for candidato in candidatos[:maximo]:
+		canonico = _valor_canonico_catalogo(campo, candidato)
+		pregunta_corregida = _reemplazar_mencion_valor(
+			pregunta, valor, canonico
+		)
+		opcion = f"{etiqueta} {canonico}: {pregunta_corregida}"
+		if opcion not in opciones:
+			opciones.append(opcion)
+	return opciones
 
 
 def _pide_valor_inexistente(pregunta):
@@ -11740,6 +13447,324 @@ def _pivot(dimensiones, resultado, tope_columnas=12, vacio=0):
 	return [etiqueta] + cols, filas, len(totales_col)
 
 
+# Registro estructural de filtros por valor de catálogo con pista de campo.
+# Cada entrada declara de dónde salen los valores (mapa nombre -> valor
+# canónico guardado) y qué concepto semántico aporta las frases-pista. Agregar
+# otro campo es sumar una entrada; el detector de menciones es el mismo.
+FILTROS_VALOR_CATALOGO = {
+	"tipo_carga": {
+		"concepto": "tipo_carga",
+		"mapa": "tipo_carga_map",
+		"condicion": lambda valor: ["=", str(valor)],
+		"requiere_pista_para": frozenset({"taller"}),
+		# Un valor de tipo_carga (Agencia, Taller, Audavales, Equipo Pesado)
+		# identifica una clase de centros de reparación: al listar o rankear
+		# esas entidades, las filas son talleres (`taller_asignado`) filtrados
+		# por el valor, no el catálogo de tipos.
+		"dimension_entidad": "taller_asignado",
+		# La ubicación de la entidad (un taller) es su plaza, no el estado del
+		# asegurado: "agencias en Guadalajara" filtra la plaza GDL.
+		"dimension_ubicacion": "id_plaza",
+	},
+}
+
+_PISTAS_CATALOGO_MEMO = {}
+_VALORES_CONECTOR_FILTRO = frozenset({
+	"en", "por", "con", "de", "del", "para", "segun", "entre", "hasta",
+	"y", "o", "e", "u", "a", "al", "la", "el", "los", "las", "un", "una",
+	"unos", "unas", "que", "su", "sus", "se", "es", "son",
+})
+
+
+def _pistas_filtro_catalogo(campo, mapa):
+	"""Frases-pista del campo, derivadas de `DIMENSIONES_TEXTO`.
+
+	Se excluyen las que son exactamente un valor del catálogo (p. ej.
+	«agencia»): así la palabra del valor no se elimina como si fuera la pista y
+	luego no se pierde el filtro. Se conservan las frases compuestas como
+	«tipo de carga», «tipos de cdr» o «tipo de taller».
+	"""
+	valores_norm = {
+		re.sub(r"s$", "", _sin_acentos(str(nombre)).lower())
+		for nombre in (mapa or {})
+		if str(nombre).strip()
+	}
+	clave = (campo, tuple(sorted(str(nombre) for nombre in (mapa or {}))))
+	if clave in _PISTAS_CATALOGO_MEMO:
+		return _PISTAS_CATALOGO_MEMO[clave]
+	frases = set()
+	for frase, concepto in _modelo_semantico.DIMENSIONES_TEXTO:
+		if _modelo_semantico.CONCEPTO_A_CAMPO.get(concepto) != campo:
+			continue
+		norm = _sin_acentos(frase).lower()
+		if norm in valores_norm or re.sub(r"s$", "", norm) in valores_norm:
+			continue
+		frases.add(norm)
+	salida = sorted(frases, key=len, reverse=True)
+	_PISTAS_CATALOGO_MEMO[clave] = salida
+	return salida
+
+
+def _patron_valor_catalogo(norm):
+	"""Patrón con límites de palabra y plurales simples para un valor de catálogo."""
+	palabras = [p for p in str(norm or "").split() if p]
+	if not palabras:
+		return ""
+	partes = []
+	for palabra in palabras:
+		if palabra.endswith("s"):
+			partes.append(re.escape(palabra[:-1]) + r"(?:s|es)?")
+		elif palabra.endswith(("a", "e", "i", "o", "u")):
+			partes.append(re.escape(palabra) + r"s?")
+		elif palabra.endswith("z"):
+			partes.append("(?:" + re.escape(palabra) + "|" + re.escape(palabra[:-1]) + r"ces)")
+		else:
+			partes.append(re.escape(palabra) + r"(?:es)?")
+	return r"\s+".join(partes)
+
+
+def _pregunta_rankea_entidades_por_valor(pregunta):
+	"""True si la pregunta lista/rankea entidades mencionando su valor de tipo.
+
+	Ejemplo: «cuáles son las 10 agencias con mejor efectividad en Guadalajara»:
+	«agencias» es el valor Agencia de `tipo_carga` y las filas esperadas son
+	talleres (cada agencia es un taller), no tipos CDR.
+	"""
+	texto = _sin_acentos(pregunta or "")
+	if not texto:
+		return False
+	if (
+		_comparacion_clasificada(pregunta)
+		or _es_comparacion(pregunta)
+		or " contra " in texto
+		or re.search(r"\bvs\b|\bversus\b|\bcompar", texto)
+	):
+		return False
+	if not (_es_top_recoleccion(pregunta) or _pide_efectividad(pregunta)):
+		return False
+	return bool(
+		re.search(
+			r"\b(?:mejor|peor|mayor|menor|mas|menos|top|ranking|ordenad\w*)\b",
+			texto,
+		)
+	)
+
+
+def _filtro_catalogo_por_pista(campo, pregunta, catalogos, permitir_sujeto=False):
+	"""Condición de filtro para un valor de catálogo mencionado en la pregunta.
+
+	Detecta las frases-pista del campo y busca valores del catálogo fuera de
+	esas frases. Acepta varios valores en la misma pregunta (`Agencia y
+	Audavales` -> `in`). Los valores genéricos (`Taller`) solo se toman si hay
+	pista o si aparecen como «de tipo ...»; nunca con «del taller X». Con
+	`permitir_sujeto=True` también acepta el valor como sujeto de un ranking
+	(`las 10 agencias...`), salvo que venga precedido de «por» (agrupación).
+	"""
+	cfg = FILTROS_VALOR_CATALOGO.get(campo)
+	if not cfg:
+		return None
+	mapa = catalogos.get(cfg["mapa"]) or {}
+	if not mapa:
+		return None
+	if _comparacion_clasificada(pregunta):
+		return None
+	plano = _sin_acentos(pregunta or "").lower()
+	pistas = _pistas_filtro_catalogo(campo, mapa)
+	con_pista = any(
+		re.search(r"\b" + re.escape(pista) + r"\b", plano) for pista in pistas
+	)
+	restante = plano
+	if con_pista:
+		for pista in pistas:
+			restante = re.sub(r"\b" + re.escape(pista) + r"\b", " ", restante)
+	# Mapa normalizado -> (nombre original, valor canónico). Los nombres más
+	# largos se consumen primero para que "Equipo Pesado" no se parta.
+	valores = sorted(
+		(
+			(_sin_acentos(str(nombre)).lower(), str(nombre), str(ident))
+			for nombre, ident in mapa.items()
+			if str(nombre).strip()
+		),
+		key=lambda item: len(item[0]),
+		reverse=True,
+	)
+	requieren_pista = cfg.get("requiere_pista_para") or frozenset()
+	menciones = []
+	ocupados = []
+	for norm, _nombre, ident in valores:
+		if not norm:
+			continue
+		patron = _patron_valor_catalogo(norm)
+		if not patron:
+			continue
+		for m in re.finditer(
+			r"(?<![a-z0-9])" + patron + r"(?![a-z0-9])", restante
+		):
+			inicio, fin = m.span()
+			if any(not (fin <= a or inicio >= b) for a, b in ocupados):
+				continue
+			previo = restante[max(0, inicio - 12):inicio]
+			posterior = restante[fin:fin + 24].strip()
+			siguiente = posterior.split()[0] if posterior.split() else ""
+			# "del taller CELLINI" es taller_asignado, no tipo_carga=Taller.
+			if norm in requieren_pista and re.search(
+				r"\b(?:del|de\s+la|de\s+el)\s*$", previo
+			):
+				continue
+			if norm == "taller" and siguiente and siguiente not in _VALORES_CONECTOR_FILTRO:
+				continue
+			if not con_pista:
+				previo_cercano = restante[max(0, inicio - 24):inicio]
+				if re.search(
+					r"\bpor\s+(?:el\s+|la\s+|los\s+|las\s+)?(?:todos\s+los\s+|todas\s+las\s+)?$",
+					previo_cercano,
+				):
+					# "por agencia" es agrupación, no filtro.
+					continue
+				if permitir_sujeto:
+					# Sujeto de un ranking: "las 10 agencias…", "los talleres…".
+					pass
+				elif not re.search(
+					r"\b(?:de|del|con)\s+(?:el\s+|la\s+)?$", previo_cercano
+				):
+					continue
+				if norm in requieren_pista and not permitir_sujeto:
+					if not re.search(r"\b(?:de|del)\s+(?:tipo\s+)?$", previo_cercano):
+						# "de taller X" sería el taller, no el tipo CDR Taller.
+						continue
+			ocupados.append((inicio, fin))
+			menciones.append((inicio, cfg["condicion"](ident)))
+			break
+	if not menciones:
+		return None
+	menciones.sort(key=lambda item: item[0])
+	condiciones = []
+	for _inicio, condicion in menciones:
+		if condicion not in condiciones:
+			condiciones.append(condicion)
+	if len(condiciones) == 1:
+		return condiciones[0]
+	valores_in = []
+	for condicion in condiciones:
+		valor = condicion[1] if len(condicion) >= 2 else None
+		if valor not in (None, "") and valor not in valores_in:
+			valores_in.append(valor)
+	return ["in", valores_in] if valores_in else None
+
+
+def _filtro_catalogo_especifico(condicion):
+	"""True si la condición ya fija un valor concreto (no es un «not null»)."""
+	if not isinstance(condicion, list) or len(condicion) < 2:
+		return False
+	if str(condicion[0]).lower() == "is" and str(condicion[1]).lower() == "not null":
+		return False
+	return True
+
+
+def _spec_admite_orden_efectividad(spec):
+	"""True si el SQL puede ordenar por la tasa de efectividad calculada."""
+	alias = {
+		str(a.get("alias") or "").strip().lower()
+		for a in (spec.get("aggregations") or [])
+		if isinstance(a, dict) and a.get("alias")
+	}
+	return {"total", "recolectadas", "recolectadas_inconsistentes"} <= alias
+
+
+def _plazas_de_entidad_para_pregunta(pregunta):
+	"""Plazas de la ciudad mencionada cuando se rankean entidades.
+
+	En un ranking de entidades («las 10 agencias … en Guadalajara») la
+	ubicación es la del taller/agencia, que se expresa con su plaza. El
+	`_lugar_mencionado` genérico traduce una ciudad a su estado (pensado para
+	piezas/asegurado), así que aquí se usa `_plazas_de_lugar` con la mención
+	concreta. Si la pregunta ya dice «estado», «plaza» o «región», esa
+	dimensión explícita manda y devuelve [].
+	"""
+	texto = _sin_acentos(pregunta or "").lower()
+	if re.search(r"\b(?:estado|plaza|region)\b", texto):
+		return []
+	_estado, mencion = _ciudad_mencionada(pregunta)
+	if not _estado or not mencion:
+		return []
+	return [p for p, _ in (_plazas_de_lugar(mencion) or []) if p]
+
+
+def _entidad_catalogo_activa(pregunta, catalogos=None):
+	"""(campo, cfg, condición) del ranking de entidades, o None.
+
+	Es la fuente única para el completer y para la descomposición/contrato:
+	un valor de catálogo usado como sujeto de un ranking («las 10 agencias…»)
+	filtra por ese valor y las filas son la entidad configurada.
+	"""
+	if not _pregunta_rankea_entidades_por_valor(pregunta):
+		return None
+	catalogos = catalogos or _catalogos_de_valores()
+	for campo, cfg in FILTROS_VALOR_CATALOGO.items():
+		if not cfg.get("dimension_entidad"):
+			continue
+		condicion = _filtro_catalogo_por_pista(
+			campo, pregunta, catalogos, permitir_sujeto=True
+		)
+		if condicion:
+			return campo, cfg, condicion
+	return None
+
+
+def _ubicar_entidad_catalogo(pregunta, filtros, dimension_ubicacion):
+	"""Cambia una ciudad suelta por la plaza de la entidad (taller)."""
+	if not dimension_ubicacion:
+		return False
+	plazas = _plazas_de_entidad_para_pregunta(pregunta)
+	if not plazas:
+		return False
+	for otro in ("estadolocalidad", "id_plaza", "region_pais"):
+		filtros.pop(otro, None)
+	filtros[dimension_ubicacion] = ["=", plazas[0]] if len(plazas) == 1 else ["in", plazas]
+	return True
+
+
+def _aplicar_entidad_catalogo(spec, pregunta, filtros, catalogos):
+	"""Ranking de entidades por un valor de catálogo (tipo carga → talleres).
+
+	«las 10 agencias con mejor efectividad…»: Agencia es un valor de
+	`tipo_carga`; las entidades que agrupa son talleres (`taller_asignado`), así
+	que se filtra `tipo_carga = 11` y se agrupa por `taller_asignado` en lugar
+	de agrupar por el catálogo de tipos. Es configurable por campo en
+	`FILTROS_VALOR_CATALOGO[...]["dimension_entidad"]` y su ubicación en
+	`["dimension_ubicacion"]`.
+	"""
+	activa = _entidad_catalogo_activa(pregunta, catalogos)
+	if not activa:
+		return spec, filtros, False
+	campo, cfg, condicion = activa
+	dimension_entidad = cfg["dimension_entidad"]
+	filtros[campo] = condicion
+	filtros.setdefault(dimension_entidad, ["is", "not null"])
+	_ubicar_entidad_catalogo(
+		pregunta, filtros, cfg.get("dimension_ubicacion")
+	)
+	grupos = [str(g) for g in (spec.get("group_by") or [])]
+	if not grupos or grupos == [campo]:
+		spec["group_by"] = [dimension_entidad]
+	elif campo in grupos:
+		spec["group_by"] = [
+			dimension_entidad if g == campo else g for g in grupos
+		]
+	if _spec_admite_orden_efectividad(spec):
+		direccion = _reglas.direccion_orden_mezcla(_sin_acentos(pregunta or ""))
+		spec["order_by"] = [{"field": "efectividad", "dir": direccion}]
+	top = _top_de_la_pregunta(pregunta)
+	if top:
+		spec["limit"] = top
+	elif int(spec.get("limit") or 0) <= 1 and not _pregunta_pide_un_solo_resultado(pregunta):
+		spec["limit"] = (
+			_numero_por_singular_o_plural(pregunta)
+			or 10
+		)
+	return spec, filtros, True
+
+
 def _completar_valor_especifico(spec, pregunta):
 	"""Filtra por el valor concreto que nombre la pregunta.
 
@@ -11854,10 +13879,14 @@ def _completar_valor_especifico(spec, pregunta):
 	# necesaria; las palabras ambiguas quedan en PARTES_GENERICAS.
 	valor_parte = _parte_mencionada(texto_busqueda)
 	if valor_parte:
-		# El concepto manda: `piezades` distingue la posición ("FACIA DEL.") y
-		# reemplaza cualquier patrón que haya puesto el modelo ("%faro izquierdo").
-		filtros.pop("parte_pieza", None)
-		filtros["piezades"] = ["like", _patron_piezades(valor_parte, pregunta)]
+		# La categoría canónica manda (parte_pieza = MOTOR incluye MONOBLOCK,
+		# TOLVA, etc.); `piezades` solo acota cuando la pregunta pide posición o
+		# lado ("facia delantera", "faro izquierdo").
+		filtros.pop("piezades", None)
+		filtros["parte_pieza"] = ["=", valor_parte]
+		patron = _patron_piezades(valor_parte, pregunta)
+		if patron != f"{valor_parte}%":
+			filtros["piezades"] = ["like", patron]
 		puesto = True
 
 	# 4) Estados, plazas y regiones: el dueño los pidió siempre (2026-11-07),
@@ -11935,6 +13964,9 @@ def _completar_valor_especifico(spec, pregunta):
 		puesto = True
 
 	# 5) Las demás dimensiones, solo con una pista de campo.
+	spec, filtros, puesto = _aplicar_entidad_catalogo(
+		spec, pregunta, filtros, catalogos
+	)
 	if not any(
 		x in texto
 		for x in (
@@ -11997,14 +14029,13 @@ def _completar_valor_especifico(spec, pregunta):
 			puesto = True
 
 	texto_plano = _sin_acentos(pregunta or "")
-	if "tipo_carga" not in filtros and re.search(r"tipo\s*(?:cdr|carga)", texto_plano):
-		# Solo con la frase "tipo CDR/carga": "por taller" no es tipo_carga.
-		etiquetas = catalogos.get("tipo_carga_map") or {}
-		for nombre, ident in etiquetas.items():
-			if re.search(r"\b" + re.escape(_sin_acentos(nombre)) + r"\b", texto_plano):
-				filtros["tipo_carga"] = ["=", ident]
-				puesto = True
-				break
+	for campo in FILTROS_VALOR_CATALOGO:
+		if _filtro_catalogo_especifico(filtros.get(campo)):
+			continue
+		condicion = _filtro_catalogo_por_pista(campo, pregunta, catalogos)
+		if condicion:
+			filtros[campo] = condicion
+			puesto = True
 
 	if "modelo" not in filtros and re.search(r"\bmodelo\b|\ba[nñ]o modelo\b", _sin_acentos(pregunta or "")):
 		anio = re.search(r"\b(19[5-9]\d|20[0-4]\d)\b", pregunta or "")
@@ -12183,6 +14214,36 @@ def _pide_ficha_taller(pregunta):
 	return bool(taller)
 
 
+def _es_spec_ficha_taller(spec):
+	"""True si el Query Spec es una ficha individual vertical.
+
+	La ficha se reconoce por su forma (sin agrupación ni campos, con las
+	agregaciones canónicas de la ficha y `marcas`), no por la frase del turno.
+	Así un seguimiento como «en septiembre» después de una ficha conserva la
+	presentación Concepto | Valor y el título del taller aunque la pregunta
+	del turno ya no diga «ficha».
+	"""
+	if not isinstance(spec, dict) or spec.get("out_of_scope") or spec.get("respuesta_directa"):
+		return False
+	if spec.get("group_by") or spec.get("fields"):
+		return False
+	if spec.get("doctype") not in (None, "Pieza"):
+		return False
+	alias = {
+		str(a.get("alias") or "").strip().lower()
+		for a in (spec.get("aggregations") or [])
+		if isinstance(a, dict) and a.get("alias")
+	}
+	return {
+		"ingresadas",
+		"recolectadas",
+		"recolectadas_inconsistentes",
+		"no_recolectadas",
+		"pendientes",
+		"marcas",
+	} <= alias and "total" not in alias
+
+
 def _es_mes_en_curso_parcial(rango, hoy=None):
 	"""True si el rango es el mes calendario en curso y todavía no termina."""
 	try:
@@ -12277,13 +14338,14 @@ def _periodo_anterior(rango):
 
 
 def _completar_ficha_taller(spec, pregunta):
-	"""Ficha del taller: una tabla vertical con las siete cifras (2026-11-10).
+	"""Ficha del taller: una tabla vertical con sus cifras principales.
 
-	Ingresadas, recolectadas, no recolectadas, pendientes, efectividad, marcas y
-	crecimiento contra el mes anterior, todo para el taller que nombre la
-	pregunta y el período vigente. Las diez agregaciones caben en el máximo del
-	validador (`MAX_AGGS`): las tres de recolectadas, las tres de no
-	recolectadas, pendientes, marcas e ingresadas del período anterior.
+	Ingresadas, recolectadas, rezagadas recolectadas, no recolectadas,
+	pendientes, efectividad, marcas y variación contra el período anterior,
+	todo para el taller que nombre la pregunta y el período vigente. Las ocho
+	agregaciones caben en el máximo del validador (`MAX_AGGS`): las tres de
+	recolectadas, rezagadas recolectadas, no recolectadas, pendientes, marcas
+	e ingresadas.
 	"""
 	if not isinstance(spec, dict) or spec.get("out_of_scope") or spec.get("respuesta_directa"):
 		return spec
@@ -12321,6 +14383,7 @@ def _completar_ficha_taller(spec, pregunta):
 			"filtros": {"fecha_hora_carga": ["between", desde, hasta], "recolectable": ["=", 1]},
 		},
 		*_aggs_recolectadas(desde, hasta),
+		_agg_rezagadas_recolectadas(desde, hasta),
 		{
 			# Subconjunto de las ingresadas del período (estatus de no entrega
 			# del catálogo): con la unión de tres categorías el número podía
@@ -12340,9 +14403,8 @@ def _completar_ficha_taller(spec, pregunta):
 			"alias": "pendientes",
 			"filtros": {
 				"fecha_hora_carga": ["between", desde, hasta],
-				"id_estatus": ["is", "empty"],
-				"fecha_hora_recoleccion": ["is", "empty"],
 				"recolectable": ["=", 1],
+				**_estatus_semantico.filtros_pendientes(),
 			},
 		},
 		{"func": "count_distinct", "field": "marca", "alias": "marcas"},
@@ -12358,20 +14420,93 @@ def _completar_ficha_taller(spec, pregunta):
 	return spec
 
 
+def _tipo_cdr_en_ficha(spec):
+	"""Tipo CDR del taller de la ficha (o «—» si no hay taller filtrado).
+
+	Primero lee la clasificación del maestro `Taller` (taller/agencia/equipo
+	pesado); si el maestro no tiene ninguna bandera, consulta los `tipo_carga`
+	presentes en las piezas del taller dentro del período de la ficha (p. ej.
+	Audavales) y los traduce con el catálogo. Si hay más de uno, los lista.
+	"""
+	filtros = spec.get("filters") if isinstance(spec, dict) else {}
+	cond = (filtros or {}).get("taller_asignado")
+	taller = None
+	if isinstance(cond, str):
+		taller = cond.strip()
+	elif isinstance(cond, list) and len(cond) >= 2 and str(cond[0]).lower() in ("=", "like"):
+		taller = str(cond[1] or "").strip().strip("%")
+	if not taller:
+		return "—"
+	try:
+		fila = frappe.db.get_value(
+			"Taller",
+			taller,
+			["tipo_taller", "tipo_agencia", "tipo_ep"],
+			as_dict=True,
+		)
+	except Exception:
+		fila = None
+	nombres = []
+	if isinstance(fila, dict) or hasattr(fila, "get"):
+		for campo, etiqueta in (
+			("tipo_taller", "Taller"),
+			("tipo_agencia", "Agencia"),
+			("tipo_ep", "Equipo Pesado"),
+		):
+			if fila.get(campo):
+				nombres.append(etiqueta)
+	if nombres:
+		return ", ".join(nombres)
+	# Respaldo: tipo_carga presente en las piezas del taller en el período.
+	where = "taller_asignado = %s AND tipo_carga IS NOT NULL AND tipo_carga <> ''"
+	params = [taller]
+	fecha = (filtros or {}).get("fecha_hora_carga")
+	if isinstance(fecha, list) and len(fecha) >= 3 and str(fecha[0]).lower() == "between":
+		where += " AND fecha_hora_carga BETWEEN %s AND %s"
+		params.extend([fecha[1], fecha[2]])
+	try:
+		filas = frappe.db.sql(
+			f"SELECT DISTINCT tipo_carga FROM `tabPieza` WHERE {where} LIMIT 16",
+			params,
+			as_dict=False,
+		)
+	except Exception:
+		filas = []
+	ids = [str(f[0]) for f in (filas or []) if f and f[0] not in (None, "")]
+	if not ids:
+		return "—"
+	mapa = _mapa_tipo_carga(
+		{"columnas": ["tipo_carga"], "filas": [[ident] for ident in ids]}
+	)
+	orden = {"Taller": 0, "Agencia": 1, "Audavales": 2, "Equipo Pesado": 3}
+	nombres = sorted(
+		{mapa.get(ident, ident) for ident in ids},
+		key=lambda nombre: (orden.get(nombre, 99), nombre),
+	)
+	return ", ".join(nombres)
+
+
 def _tabla_ficha_taller(spec, resultado, efectividad_previa):
-	"""Tabla vertical Concepto | Valor con las siete cifras de la ficha."""
+	"""Tabla vertical Concepto | Valor con las cifras de la ficha."""
 	columnas = [str(c).lower() for c in (resultado.get("columnas") or [])]
 	filas_datos = resultado.get("filas") or []
 	if not filas_datos:
 		return None
 
 	def valor(alias):
-		return (filas_datos[0][columnas.index(alias)] or 0) if alias in columnas else 0
+		nombres = alias if isinstance(alias, (tuple, list)) else (alias,)
+		for nombre in nombres:
+			if nombre in columnas:
+				return filas_datos[0][columnas.index(nombre)] or 0
+		return 0
 
 	ingresadas = valor("ingresadas")
 	# Recolectadas = en periodo + inconsistentes; las rezagadas no suman
 	# (dueño, 2026-11-21). La varianza de efectividad se mide con esta cifra.
 	recolectadas = valor("recolectadas") + valor("recolectadas_inconsistentes")
+	rezagadas_recolectadas = valor(
+		("rezagadas_recolectadas", "recolectadas_periodo")
+	)
 	no_recolectadas = valor("no_recolectadas")
 	efectividad = (recolectadas / ingresadas * 100) if ingresadas else 0.0
 	if efectividad_previa is None:
@@ -12382,13 +14517,149 @@ def _tabla_ficha_taller(spec, resultado, efectividad_previa):
 	filas = [
 		["Ingresadas", ingresadas],
 		["Recolectadas", recolectadas],
+		["Rezagadas recolectadas", rezagadas_recolectadas],
 		["No recolectadas", no_recolectadas],
 		["Pendientes", valor("pendientes")],
 		["Efectividad", f"{efectividad:.1f}%"],
 		["Marcas", valor("marcas")],
+		["Tipo CDR", _tipo_cdr_en_ficha(spec)],
 		["Variación de efectividad vs período anterior", variacion],
 	]
 	return ["Concepto", "Valor"], filas
+
+
+CAMPOS_COMANDO_FILTRO = {
+	"taller": ("taller_asignado", "Taller", "del taller", "el taller"),
+	"cdr": ("taller_asignado", "Taller", "del taller", "el taller"),
+	"plaza": ("id_plaza", "Plaza", "de la plaza", "la plaza"),
+	"region": ("region_pais", "Región", "de la región", "la región"),
+	"estado": ("estadolocalidad", "Estado", "del estado", "el estado"),
+	"marca": ("marca", "Marca", "de la marca", "la marca"),
+	"submarca": ("tipo", "Submarca", "de la submarca", "la submarca"),
+	"modelo": ("modelo", "Modelo", "del modelo", "el modelo"),
+	"tipo de pieza": ("parte_pieza", "Tipo de pieza", "del tipo de pieza", "el tipo de pieza"),
+	"tipo pieza": ("parte_pieza", "Tipo de pieza", "del tipo de pieza", "el tipo de pieza"),
+	"parte": ("parte_pieza", "Tipo de pieza", "del tipo de pieza", "el tipo de pieza"),
+	"tipo cdr": ("tipo_carga", "Tipo CDR", "del tipo CDR", "el tipo CDR"),
+	"tipo carga": ("tipo_carga", "Tipo CDR", "del tipo CDR", "el tipo CDR"),
+	"pais de origen": ("pais_origen", "País de origen", "del país de origen", "el país de origen"),
+	"pais": ("pais_origen", "País de origen", "del país de origen", "el país de origen"),
+	"estatus": ("id_estatus", "Estatus", "del estatus", "el estatus"),
+	"siniestro": ("siniestro", "Siniestro", "del siniestro", "el siniestro"),
+}
+
+CONCEPTO_CATALOGO_COMANDO = {
+	"taller_asignado": "taller",
+	"id_plaza": "plaza",
+	"region_pais": "region",
+	"estadolocalidad": "estado",
+	"marca": "marca",
+	"tipo": "submarca",
+	"modelo": "modelo",
+	"parte_pieza": "parte",
+	"tipo_carga": "tipo_carga",
+	"pais_origen": "pais",
+}
+
+
+def _parse_comando_filtro(pregunta):
+	"""Lee una instrucción “Filtrar <Dimensión>: <valor>” del chat.
+
+	La manda el clic en una celda de la tabla, pero también puede escribirse
+	sin contexto. Devuelve el campo real de Pieza, el valor canónico de
+	catálogo y la condición para el spec.
+	"""
+	texto = str(pregunta or "").strip()
+	m = re.match(r"^\s*filtrar\s+([^:]+?)\s*:\s*(.*?)\s*$", texto, re.IGNORECASE)
+	if not m:
+		return None
+	etiqueta = _sin_acentos(m.group(1)).strip().lower()
+	info = CAMPOS_COMANDO_FILTRO.get(etiqueta)
+	if not info:
+		return None
+	campo, etiqueta_dim, preposicion, articulo = info
+	valor = m.group(2).strip().strip('"\'“”')
+	if not valor:
+		return None
+	valor = valor[:140]
+	concepto = CONCEPTO_CATALOGO_COMANDO.get(campo)
+	if concepto:
+		try:
+			existe, _sugerencias, mapeadas = _valor_en_catalogo(concepto, valor)
+			if existe:
+				valor = _valor_canonico_catalogo(concepto, valor)
+			elif concepto == "plaza" and mapeadas:
+				valor = str(mapeadas[0][0])
+		except Exception:
+			pass
+	cond = None
+	try:
+		cond = _valores_de_condicion(campo, [valor])
+	except Exception:
+		cond = None
+	if not cond:
+		cond = ["=", valor]
+	return {
+		"campo": campo,
+		"valor": valor,
+		"cond": cond,
+		"etiqueta": etiqueta_dim,
+		"preposicion": preposicion,
+		"articulo": articulo,
+	}
+
+
+def _spec_ficha_entidad(campo, cond, desde, hasta):
+	"""Spec determinista de ficha individual para un valor de cualquier dimensión."""
+	estatus_no = [200, 201, 202, 203, 204, 205, 206]
+	filtros = {
+		"fecha_hora_carga": ["between", desde, hasta],
+		"recolectable": ["=", 1],
+		campo: cond,
+	}
+	aggs = [
+		{
+			"func": "count",
+			"field": "*",
+			"alias": "ingresadas",
+			"filtros": {
+				"fecha_hora_carga": ["between", desde, hasta],
+				"recolectable": ["=", 1],
+			},
+		},
+		*_aggs_recolectadas(desde, hasta),
+		_agg_rezagadas_recolectadas(desde, hasta),
+		{
+			"func": "count",
+			"field": "*",
+			"alias": "no_recolectadas",
+			"filtros": {
+				"fecha_hora_carga": ["between", desde, hasta],
+				"recolectable": ["=", 1],
+				"id_estatus": ["in", list(estatus_no)],
+			},
+		},
+		{
+			"func": "count",
+			"field": "*",
+			"alias": "pendientes",
+			"filtros": {
+				"fecha_hora_carga": ["between", desde, hasta],
+				"recolectable": ["=", 1],
+				**_estatus_semantico.filtros_pendientes(),
+			},
+		},
+		{"func": "count_distinct", "field": "marca", "alias": "marcas"},
+	]
+	return {
+		"doctype": "Pieza",
+		"fields": [],
+		"filters": filtros,
+		"aggregations": aggs,
+		"group_by": [],
+		"limit": 1,
+		"out_of_scope": False,
+	}
 
 
 def _completar_sin_lista_de_precios(spec, pregunta):
@@ -13251,6 +15522,11 @@ def _pide_mezcla_medidas(pregunta):
 		return False
 	if _pide_formula(pregunta) or _pide_metrica(pregunta):
 		return False
+	if _pide_categorias_multiples(pregunta):
+		# Varias categorías (recolectadas + no recolectadas + pendientes) tiene
+		# su propia tabla, no la mezcla de medidas. Se decide antes de recorrer
+		# detectores de otras familias.
+		return False
 	if (
 		_pide_resumen(pregunta)
 		or _pide_ficha_taller(pregunta)
@@ -13310,49 +15586,15 @@ def _completar_mezcla_medidas(spec, pregunta):
 	spec["order_by"] = []
 	spec.pop("render_chart", None)
 	spec.pop("min_ingresadas", None)
-	aggs = []
+	orden_medidas = []
 	if "total" in medidas or "efectividad" in medidas:
-		aggs.append(
-			{
-				"func": "count",
-				"field": "*",
-				"alias": "total",
-				"filtros": {
-					"fecha_hora_carga": ["between", desde, hasta],
-					"recolectable": ["=", 1],
-				},
-			}
-		)
+		orden_medidas.append("total")
 	if "recolectadas" in medidas or "efectividad" in medidas:
-		aggs.extend(_aggs_recolectadas(desde, hasta))
-	if "no_recolectadas" in medidas:
-		aggs.extend(_aggs_no_recuperadas(desde, hasta))
-	if "pendientes" in medidas:
-		aggs.append(
-			{
-				"func": "count",
-				"field": "*",
-				"alias": "pendientes",
-				"filtros": {
-					"fecha_hora_carga": ["between", desde, hasta],
-					"id_estatus": ["is", "null"],
-					"fecha_hora_recoleccion": ["is", "null"],
-					"recolectable": ["=", 1],
-				},
-			}
-		)
-	if "siniestros" in medidas:
-		aggs.append(
-			{
-				"func": "count_distinct",
-				"field": "siniestro",
-				"alias": "siniestros",
-				"filtros": {
-					"fecha_hora_carga": ["between", desde, hasta],
-					"recolectable": ["=", 1],
-				},
-			}
-		)
+		orden_medidas.append("recolectadas")
+	for clave in ("no_recolectadas", "pendientes", "siniestros"):
+		if clave in medidas:
+			orden_medidas.append(clave)
+	aggs = _aggs_de_medidas_solicitadas(orden_medidas, desde, hasta)
 	spec["aggregations"] = aggs
 	spec["limit"] = 50
 	orden = _orden_mezcla(pregunta, medidas_mostrar)
@@ -13568,7 +15810,7 @@ def _log_llamada(
 			"modelo": info.get("modelo") or "",
 			"operacion": operacion,
 			"es_fallback": 1 if info.get("es_fallback") else 0,
-			"motivo_fallback": info.get("motivo_fallback") or "",
+			"motivo_fallback": _seguridad_finops.redactar_texto(info.get("motivo_fallback") or ""),
 			"max_turnos_contexto": turnos_max,
 			"max_chars_contexto": chars_max,
 			"turnos_previos": len(historial or []),
@@ -13576,8 +15818,8 @@ def _log_llamada(
 				len(t.get("pregunta") or "") + len(t.get("respuesta") or "")
 				for t in (historial or [])
 			),
-			"prompt": info.get("prompt") or "",
-			"respuesta": info.get("respuesta") or "",
+			"prompt": _seguridad_finops.redactar_texto(info.get("prompt") or ""),
+			"respuesta": _seguridad_finops.redactar_texto(info.get("respuesta") or ""),
 			"tokens_entrada": info.get("tokens_entrada") or 0,
 			"tokens_salida": info.get("tokens_salida") or 0,
 			"latencia_ms": info.get("latencia_ms") or 0,
@@ -13585,9 +15827,9 @@ def _log_llamada(
 			"latencia_bd_ms": info.get("latencia_bd_ms") or 0,
 			"latencia_total_ms": info.get("latencia_total_ms") or 0,
 			"motivo_consulta": info.get("motivo_consulta") or "",
-			"consulta_spec": info.get("consulta_spec") or "",
+			"consulta_spec": _seguridad_finops.redactar_texto(info.get("consulta_spec") or ""),
 			"costo_estimado_usd": info.get("costo_estimado_usd") or 0,
-			"error": error,
+			"error": _seguridad_finops.redactar_texto(error or ""),
 			# Modo efectivo: el del explain cuando lo hubo; "Código" cuando la
 			# respuesta la armó el servidor. La intención viene del clasificador.
 			"modo_respuesta": modo or info.get("modo") or "",
@@ -13601,6 +15843,39 @@ def _log_llamada(
 		}
 	)
 	doc.insert(ignore_permissions=True)
+	try:
+		base_evento = {
+			"consulta_id": consulta_id,
+			"usuario": user,
+			"aseguradora": aseguradora,
+			"operacion": operacion,
+		}
+		if estado == "Spec rechazada":
+			_observabilidad.registrar_evento(
+				"spec_rechazada",
+				severidad="Critica",
+				detalle={"error": str(error or "")[:500], "operacion": operacion},
+				**base_evento,
+			)
+		elif estado == "Fallo":
+			_observabilidad.registrar_evento(
+				"fallo_llm",
+				severidad="Advertencia",
+				detalle={"error": str(error or "")[:500], "operacion": operacion},
+				**base_evento,
+			)
+		if info.get("es_fallback"):
+			_observabilidad.registrar_evento(
+				"fallback",
+				severidad="Info",
+				detalle={
+					"motivo": info.get("motivo_fallback") or "",
+					"error": str(error or "")[:500],
+				},
+				**base_evento,
+			)
+	except Exception:
+		pass
 	return doc.name
 
 
@@ -13703,6 +15978,7 @@ def _reglas_de_intencion():
 		("metodologia", lambda p: _ayuda.detectar_tipo(p) == "metodologia"),
 		("definicion", lambda p: _ayuda.detectar_tipo(p) == "definicion"),
 		("sincronizacion", lambda p: bool(_pide_sincronizacion(p))),
+		("conteo_entidad", lambda p: bool(_pide_conteo_entidad(p))),
 		("catalogo", lambda p: bool(_pide_catalogo(p))),
 		("valor_inexistente", lambda p: bool(_pide_valor_inexistente(p))),
 		("no_asignados", lambda p: bool(_pide_no_asignados(p))),
@@ -13725,6 +16001,7 @@ def _reglas_de_intencion():
 		("semanas", lambda p: bool(_pide_semanas(p) or _pide_semana_simple(p))),
 		("listado_no_recolectadas", _pide_listado_no_recolectadas),
 		("listado_ingreso", _pide_listado_ingreso),
+		("categorias_multiples", _pide_categorias_multiples),
 		("piezas_de_siniestro", lambda p: bool(
 			_pide_piezas_de_siniestro(p) or _pide_conteo_piezas_siniestro(p)
 		)),
@@ -13736,8 +16013,9 @@ def _reglas_de_intencion():
 			_pide_piezas_de_taller(p) or _pide_conteo_piezas_taller(p)
 		)),
 		("mezcla_medidas", _pide_mezcla_medidas),
+		("tendencia_efectividad", _pide_tendencia_efectividad),
 		("efectividad", _pide_efectividad),
-		("categorias_multiples", _pide_categorias_multiples),
+		("medidas_multiples", _pide_medidas_solicitadas_multiples),
 		("no_recolectadas", _pide_no_recuperadas),
 		("no_localizadas", _pide_no_localizadas),
 		("siniestros_pendientes", _pide_siniestros_pendientes),
@@ -14100,10 +16378,21 @@ def _comparativo(actual, medida, rango, inicio):
 	}
 
 
-def _calcular_efectividad(spec, resultado, universo, user, alcance, deadline, cfg, consultas, registro=None):
+def _calcular_efectividad(
+	spec, resultado, universo, user, alcance, deadline, cfg, consultas, registro=None,
+	dimensiones_roles=None,
+):
 	rango = _rango_del_spec(spec) or _periodo_mes_actual()
 	filtros = _filtros_sin_fecha(spec)
 	inicio = _inicio_de_datos(universo)
+	dimensiones = [
+		str(g).strip() for g in (spec.get("group_by") or []) if str(g).strip()
+	]
+	clasificacion = _clasificar_dimensiones_de_spec(dimensiones, dimensiones_roles)
+	temporales = list(clasificacion.get("temporales") or [])
+	categoricas = list(clasificacion.get("categoricas") or [])
+	rol_dimension = str(clasificacion.get("tipo") or "ninguno")
+	con_tiempo = bool(temporales)
 	actual = _medir_efectividad(
 		filtros, rango, user, alcance, deadline, consultas, registro=registro,
 		motivo="efectividad del período",
@@ -14138,7 +16427,7 @@ def _calcular_efectividad(spec, resultado, universo, user, alcance, deadline, cf
 	]
 
 	# Tendencia: períodos anteriores encadenados, del más viejo al actual.
-	serie = []
+	serie_tendencia = []
 	cursor = rango
 	for _ in range(cfg["tendencia_periodos"]):
 		cursor = _periodo_anterior(cursor)
@@ -14148,37 +16437,76 @@ def _calcular_efectividad(spec, resultado, universo, user, alcance, deadline, cf
 			filtros, cursor, user, alcance, deadline, consultas, registro=registro,
 			motivo="efectividad de la tendencia",
 		)
-		serie.insert(0, (_fecha_legible(cursor[0]), medida["pct"]))
-	serie.append((_fecha_legible(rango[0]), actual["pct"]))
-	tendencia = _calc.tendencia(serie) if len(serie) > 1 else []
+		serie_tendencia.insert(0, (_fecha_legible(cursor[0]), medida["pct"]))
+	serie_tendencia.append((_fecha_legible(rango[0]), actual["pct"]))
+	tendencia = _calc.tendencia(serie_tendencia) if len(serie_tendencia) > 1 else []
 
 	no_recolectadas = actual["ingresadas"] - actual["recolectadas"]
 	concentracion = None
 	extremos = {"mejor": None, "peor": None, "atipicos": []}
 	descomposicion = None
-	if spec.get("group_by"):
+	serie_temporal = None
+	if dimensiones:
 		# Sin agrupar hay una sola fila (el total): no hay grupos que comparar ni
 		# que concentren nada. Con agrupación, los grupos salen de una consulta
 		# propia sobre todo el período; el total de la concentración es el de la
 		# base sin agrupar, no la suma de las filas.
 		filas = _medir_grupos_efectividad(
-			filtros, rango, spec["group_by"], user, alcance, deadline, consultas,
+			filtros, rango, dimensiones, user, alcance, deadline, consultas,
 			registro=registro,
 		)
-		pares = [(f["grupo"], (f["total"] or 0) - (f["recuperadas"] or 0)) for f in filas]
-		concentracion = _calc.concentracion(pares, no_recolectadas, 3)
-		if concentracion and no_recolectadas < cfg["min_base"]:
-			concentracion = None
-		extremos = _calc.extremos(
-			[{"grupo": f["grupo"], "pct": f["pct"], "base": f["total"]} for f in filas],
-			cfg["min_base"],
-		)
-		if filas and anterior is not None and (
-			inicio is None
-			or frappe.utils.getdate(anterior_rango[1]) >= inicio
+		filas_analisis = filas
+		if con_tiempo:
+			# El eje temporal es una serie: se ordena cronológicamente, se
+			# calculan variaciones, tendencia, mejor/peor período con base y
+			# huecos. Nunca se trata como grupos para concentración.
+			serie_temporal = _serie_efectividad_de_filas(
+				filas, temporales[0], rango, cfg
+			)
+		if categoricas and con_tiempo:
+			# Consulta mixta (p. ej. mes × taller): el ranking categórico se
+			# calcula en su marginal, separado de la serie y nunca sobre
+			# combinaciones mes × categoría.
+			if len(categoricas) == 1:
+				filas_analisis = _agregado_efectividad_por_dimension(
+					filas, categoricas[0]
+				)
+			else:
+				filas_analisis = []
+		if not con_tiempo and categoricas:
+			pares = [
+				(f["grupo"], (f["total"] or 0) - (f["recuperadas"] or 0))
+				for f in filas_analisis
+			]
+			concentracion = _calc.concentracion_categorica(
+				pares,
+				no_recolectadas,
+				dimensiones,
+				top_n=3,
+				base_minima=cfg["min_base"],
+				permitida=True,
+				roles=clasificacion.get("roles"),
+			)
+		if filas_analisis and not (con_tiempo and not categoricas):
+			extremos = _calc.extremos(
+				[
+					{"grupo": f["grupo"], "pct": f["pct"], "base": f["total"]}
+					for f in filas_analisis
+				],
+				cfg["min_base"],
+			)
+		if (
+			not con_tiempo
+			and categoricas
+			and filas_analisis
+			and anterior is not None
+			and (
+				inicio is None
+				or frappe.utils.getdate(anterior_rango[1]) >= inicio
+			)
 		):
 			filas_prev = _medir_grupos_efectividad(
-				filtros, anterior_rango, spec["group_by"], user, alcance, deadline,
+				filtros, anterior_rango, dimensiones, user, alcance, deadline,
 				consultas, registro=registro,
 				motivo="efectividad por grupo del período anterior",
 			)
@@ -14187,7 +16515,7 @@ def _calcular_efectividad(spec, resultado, universo, user, alcance, deadline, cf
 					"numerador": f.get("recuperadas") or 0,
 					"denominador": f.get("total") or 0,
 				}
-				for f in filas
+				for f in filas_analisis
 			}
 			previos = {
 				f["grupo"]: {
@@ -14238,6 +16566,11 @@ def _calcular_efectividad(spec, resultado, universo, user, alcance, deadline, cf
 			"origen": "IA Meta" if meta_objetivo else "Objetivo de efectividad",
 			"name": (meta_objetivo or {}).get("name") or "",
 		},
+		"dimensiones": dimensiones,
+		"dimensiones_temporales": temporales,
+		"dimensiones_categoricas": categoricas,
+		"rol_dimension": rol_dimension,
+		"serie": serie_temporal,
 		"concentracion": concentracion,
 		"extremos": extremos,
 		"pronostico": pronostico,
@@ -14262,8 +16595,167 @@ ALIAS_MEDIDA_RECOLECTADAS = ("recolectadas", "recolectadas_inconsistentes")
 # La medida "no recolectadas" publicada es solo la del período (dueño
 # 2026-12-07). Las inconsistentes y rezagadas se miden aparte y no suman.
 ALIAS_MEDIDA_NO_RECOLECTADAS = ("no_recolectadas",)
-# Una serie (mes a mes) no se analiza como si fuera un desglose de grupos.
-DIMS_DE_SERIE = ("mes", "semana")
+# Dimensiones temporales derivadas de la fuente única (`modelo_semantico`).
+# El análisis ya no decide por una lista paralela: usa el rol de cada campo.
+DIMS_DE_SERIE = tuple(_modelo_semantico.dimensiones_temporales())
+
+
+def _clasificar_dimensiones_de_spec(dimensiones, roles=None):
+	"""Clasificación por rol semántico; consume el marco si lo trae el turno."""
+	return _modelo_semantico.clasificar_dimensiones(dimensiones, roles=roles)
+
+
+def _roles_de_dimensiones(spec, marco=None):
+	"""Roles de las dimensiones del spec, tomados del marco semántico del turno."""
+	dimensiones = [
+		str(g).strip() for g in (spec.get("group_by") or []) if str(g).strip()
+	]
+	roles = {}
+	if isinstance(marco, dict):
+		roles.update({
+			str(k).strip(): str(v).strip().lower()
+			for k, v in (marco.get("roles_dimension") or {}).items()
+			if str(k).strip() and str(v).strip()
+		})
+	for campo in dimensiones:
+		roles.setdefault(campo, _modelo_semantico.rol_dimension(campo))
+	return roles
+
+
+def _periodo_parcial_en_rango(rango, campo="mes"):
+	"""Clave YYYY-MM del período parcial cuando la serie termina en el mes en curso."""
+	if str(campo or "").lower() != "mes" or not rango:
+		return None
+	try:
+		hoy = frappe.utils.getdate(frappe.utils.nowdate())
+		hasta = frappe.utils.getdate(str(rango[1])[:10])
+	except Exception:
+		return None
+	if (hasta.year, hasta.month) != (hoy.year, hoy.month):
+		return None
+	fin_mes = frappe.utils.getdate(frappe.utils.get_last_day(hoy))
+	if hasta >= fin_mes:
+		return None
+	return f"{hoy.year:04d}-{hoy.month:02d}"
+
+
+def _valor_dimension_de_fila(fila, campo):
+	"""(clave, etiqueta) de una dimensión en una fila de `_porcentajes`/medida."""
+	info = ((fila or {}).get("dimensiones") or {}).get(campo)
+	if isinstance(info, dict):
+		return info.get("valor"), info.get("etiqueta") or info.get("valor")
+	if fila is not None and campo not in (fila.get("dimensiones") or {}):
+		# Compatibilidad con filas de prueba que solo traen `grupo` de una dimensión.
+		return fila.get("grupo"), fila.get("grupo")
+	return None, None
+
+
+def _serie_efectividad_de_filas(filas, campo, rango, cfg):
+	entrada = []
+	for fila in filas or []:
+		clave, etiqueta = _valor_dimension_de_fila(fila, campo)
+		if clave is None or str(clave).strip() == "":
+			continue
+		entrada.append({
+			"periodo": clave,
+			"etiqueta": etiqueta or clave,
+			"total": fila.get("total"),
+			"recuperadas": fila.get("recuperadas"),
+		})
+	return _calc.serie_efectividad(
+		entrada,
+		min_base=cfg.get("min_base", 0),
+		rango=rango,
+		periodo_parcial=_periodo_parcial_en_rango(rango, campo),
+		granularidad=campo,
+		umbral_pp=cfg.get("umbral_pp", 0.05),
+	)
+
+
+def _agregado_efectividad_por_dimension(filas, campo):
+	"""Marginal de efectividad por una dimensión (agrega sobre las demás)."""
+	agrupado = {}
+	for fila in filas or []:
+		clave, etiqueta = _valor_dimension_de_fila(fila, campo)
+		if clave is None or str(clave).strip() == "":
+			continue
+		clave = str(clave)
+		item = agrupado.setdefault(
+			clave,
+			{"grupo": str(etiqueta or clave), "total": 0, "recuperadas": 0},
+		)
+		item["total"] += fila.get("total") or 0
+		item["recuperadas"] += fila.get("recuperadas") or 0
+	salida = []
+	for item in agrupado.values():
+		total = item["total"]
+		rec = item["recuperadas"]
+		item["pct"] = round(rec / total * 100, 1) if total else None
+		salida.append(item)
+	return salida
+
+
+def _filas_de_medida(spec, resultado, medida):
+	"""Filas de la medida principal con sus dimensiones crudas y legibles."""
+	columnas = [str(c).lower() for c in resultado.get("columnas") or []]
+	columnas_raw = list(resultado.get("columnas") or [])
+	dimensiones = [str(g) for g in spec.get("group_by") or []]
+	indices_dim = []
+	for campo in dimensiones:
+		if campo.lower() not in columnas:
+			return []
+		indices_dim.append((campo, columnas.index(campo.lower())))
+	indices_medida = [
+		_indice_columna_medida(columnas_raw, alias) for alias in medida.get("aliases") or []
+	]
+	if any(i is None for i in indices_medida):
+		return []
+	salida = []
+	for fila in resultado.get("filas") or []:
+		valores = {}
+		for campo, indice in indices_dim:
+			valor = fila[indice] if indice < len(fila) else None
+			valores[campo] = {
+				"valor": valor,
+				"etiqueta": _valor_legible(valor, columnas_raw[indice]),
+			}
+		valor_medida = 0
+		for indice in indices_medida:
+			if indice is not None and indice < len(fila):
+				valor_medida += fila[indice] or 0
+		salida.append({"dimensiones": valores, "valor": valor_medida})
+	return salida
+
+
+def _serie_medida_de_filas(filas, campo, rango, cfg=None):
+	entrada = []
+	for fila in filas or []:
+		clave, etiqueta = _valor_dimension_de_fila(fila, campo)
+		if clave is None or str(clave).strip() == "":
+			continue
+		entrada.append({
+			"periodo": clave,
+			"etiqueta": etiqueta or clave,
+			"valor": fila.get("valor"),
+		})
+	return _calc.serie_medida(
+		entrada,
+		min_base=0,
+		rango=rango,
+		periodo_parcial=_periodo_parcial_en_rango(rango, campo),
+		granularidad=campo,
+	)
+
+
+def _pares_medida_por_dimension(filas, campo):
+	agrupado = {}
+	for fila in filas or []:
+		clave, etiqueta = _valor_dimension_de_fila(fila, campo)
+		if clave is None or str(clave).strip() == "":
+			continue
+		etiqueta = str(etiqueta or clave)
+		agrupado[etiqueta] = agrupado.get(etiqueta, 0) + (fila.get("valor") or 0)
+	return list(agrupado.items())
 
 
 def _spec_con_rango(spec, actual, objetivo):
@@ -14316,15 +16808,58 @@ def _spec_de_medida(spec, actual, objetivo, agrupado, limite=1):
 	return validar_spec(nuevo)
 
 
+_ALIAS_MEDIDA_PRINCIPAL = (
+	"total", "ingresadas", "piezas", "rezagadas", "recolectadas",
+	"no_recolectadas", "pendientes", "no_localizadas", "siniestros",
+)
+
+
+def _agregado_principal_de_medida(aggs, order_by=None):
+	"""Agregado que representa la medida principal de una tabla multi-medida.
+
+	Si hay un solo agregado se usa tal cual. Con varios (p. ej. una tabla de
+	rezagadas con recolectadas y no recolectadas), se usa el campo de `order_by`
+	si corresponde a una agregación (la métrica que ordena la respuesta); si no,
+	la primera medida conocida presente o el primer agregado válido.
+	"""
+	aggs = [a for a in (aggs or []) if isinstance(a, dict)]
+	if len(aggs) == 1:
+		return aggs[0]
+	por_alias = {
+		str(a.get("alias") or "").lower(): a for a in aggs
+		if a.get("alias")
+	}
+	for orden in order_by or []:
+		if isinstance(orden, dict):
+			campo = str(orden.get("field") or "").lower()
+			if campo in por_alias:
+				return por_alias[campo]
+	for alias in _ALIAS_MEDIDA_PRINCIPAL:
+		if alias in por_alias:
+			return por_alias[alias]
+	for agg in aggs:
+		func = str(agg.get("func") or "").lower()
+		if func in ("count", "count_distinct", "sum", "avg"):
+			return agg
+	return aggs[0] if aggs else {}
+
+
 def _medida_analizable(spec):
 	"""Qué medida del spec se puede analizar (conteo, dinero, recolectadas…)."""
 	if spec.get("fields") or not spec.get("aggregations"):
 		return None
-	if any(str(g).lower() in DIMS_DE_SERIE for g in spec.get("group_by") or []):
-		return None
 	aggs = [a for a in spec["aggregations"] if isinstance(a, dict)]
 	alias = {str(a.get("alias") or "").lower(): a for a in aggs}
 
+	if _estatus_semantico.es_spec_pivot(spec):
+		# Pivote de estatus: la medida base es el total de piezas ingresadas.
+		return {
+			"tipo": "conteo",
+			"aliases": ["ingresadas"],
+			"etiqueta": "piezas",
+			"func": "count",
+			"concentracion": True,
+		}
 	if "recolectadas" in alias:
 		# Spec de la unión de recolectadas: el total publicado es A1 + A2.
 		aliases = [a for a in ALIAS_MEDIDA_RECOLECTADAS if a in alias]
@@ -14343,9 +16878,10 @@ def _medida_analizable(spec):
 			"func": "count",
 			"concentracion": True,
 		}
-	if len(aggs) != 1:
-		return None
-	agg = aggs[0]
+	# Varias medidas en la misma tabla (p. ej. rezagadas recolectadas +
+	# rezagadas no recolectadas): se analiza la medida principal, no se
+	# descarta todo el análisis. La tabla sigue mostrando todas sus columnas.
+	agg = _agregado_principal_de_medida(aggs, spec.get("order_by"))
 	nombre = str(agg.get("alias") or "").lower()
 	func = str(agg.get("func") or "").lower()
 	campo = str(agg.get("field") or "").lower()
@@ -14367,21 +16903,47 @@ def _medida_analizable(spec):
 	}
 
 
+def _indice_columna_medida(columnas, alias):
+	"""Índice de la columna de una medida, aunque la proyección la haya rotulado.
+
+	`_proyectar_resultado` cambia los alias del spec por etiquetas legibles
+	("rezagadas_recolectadas" → "Rezagadas recolectadas"). El análisis debe
+	encontrar la columna por alias o por su título legible.
+	"""
+	alias_norm = str(alias or "").lower()
+	for i, columna in enumerate(columnas or []):
+		if str(columna).lower() == alias_norm:
+			return i
+	try:
+		etiqueta = _texto_normalizado(_titulo_columna(alias))
+	except Exception:
+		etiqueta = ""
+	if etiqueta:
+		for i, columna in enumerate(columnas or []):
+			if _texto_normalizado(columna) == etiqueta:
+				return i
+	return None
+
+
 def _valor_de_medida(resultado, medida):
 	"""Valor de la medida en la primera fila (suma de sus alias, si son varios)."""
-	columnas = [str(c).lower() for c in resultado.get("columnas") or []]
+	columnas = list(resultado.get("columnas") or [])
 	filas = resultado.get("filas") or []
 	if not filas:
 		return None
 	fila = filas[0]
-	if medida["func"] == "avg" and len(medida["aliases"]) == 1:
-		alias = medida["aliases"][0]
-		return fila[columnas.index(alias)] if alias in columnas else None
+	indices = [
+		_indice_columna_medida(columnas, alias) for alias in medida["aliases"]
+	]
+	if any(i is None for i in indices):
+		return None
+	if medida["func"] == "avg" and len(indices) == 1:
+		return fila[indices[0]] if indices[0] < len(fila) else None
 	total = 0
-	for alias in medida["aliases"]:
-		if alias not in columnas:
+	for indice in indices:
+		if indice >= len(fila):
 			return None
-		total += fila[columnas.index(alias)] or 0
+		total += fila[indice] or 0
 	return total
 
 
@@ -14389,19 +16951,24 @@ def _pares_de_medida(spec, resultado, medida):
 	"""[(etiqueta, valor)] de las filas agrupadas de la consulta principal."""
 	columnas = [str(c).lower() for c in resultado.get("columnas") or []]
 	dims = [str(g).lower() for g in spec.get("group_by") or []]
-	indices = [columnas.index(d) for d in dims if d in columnas]
-	if not dims or len(indices) != len(dims):
+	indices_dim = [columnas.index(d) for d in dims if d in columnas]
+	if not dims or len(indices_dim) != len(dims):
+		return []
+	columnas_raw = list(resultado.get("columnas") or [])
+	indices_medida = [
+		_indice_columna_medida(columnas_raw, alias) for alias in medida["aliases"]
+	]
+	if any(i is None for i in indices_medida):
 		return []
 	pares = []
 	for fila in resultado.get("filas") or []:
 		etiqueta = " / ".join(
-			str(_valor_legible(fila[i], resultado["columnas"][i])) for i in indices
+			str(_valor_legible(fila[i], resultado["columnas"][i])) for i in indices_dim
 		)
 		valor = 0
-		for alias in medida["aliases"]:
-			if alias not in columnas:
-				return []
-			valor += fila[columnas.index(alias)] or 0
+		for indice in indices_medida:
+			if indice < len(fila):
+				valor += fila[indice] or 0
 		pares.append((etiqueta, valor))
 	return pares
 
@@ -14901,7 +17468,7 @@ def _agregar_seguimiento_analisis(
 
 def _calcular_medida(
 	spec, resultado, medida, universo, user, alcance, deadline, cfg, consultas,
-	registro=None,
+	registro=None, dimensiones_roles=None,
 ):
 	"""Análisis de un conteo, un monto o una suma de categorías (3A)."""
 	# Una medida sin período no tiene comparación posible: no se inventa.
@@ -14909,6 +17476,14 @@ def _calcular_medida(
 		return None
 	rango = _rango_del_spec(spec)
 	inicio = _inicio_de_datos(universo)
+	dimensiones = [
+		str(g).strip() for g in (spec.get("group_by") or []) if str(g).strip()
+	]
+	clasificacion = _clasificar_dimensiones_de_spec(dimensiones, dimensiones_roles)
+	temporales = list(clasificacion.get("temporales") or [])
+	categoricas = list(clasificacion.get("categoricas") or [])
+	rol_dimension = str(clasificacion.get("tipo") or "ninguno")
+	con_tiempo = bool(temporales)
 
 	total = _valor_de_medida(resultado, medida)
 	if total is None or spec.get("group_by"):
@@ -14948,21 +17523,53 @@ def _calcular_medida(
 		if c["sin_datos"] and not c.get("desactivado")
 	]
 
-	pares = _pares_de_medida(spec, resultado, medida) if spec.get("group_by") else []
-	concentracion = (
-		_calc.concentracion(pares, total, 3)
-		if pares and medida.get("concentracion")
-		else None
+	pares = _pares_de_medida(spec, resultado, medida) if dimensiones else []
+	filas_medida = (
+		_filas_de_medida(spec, resultado, medida) if dimensiones else []
 	)
+	serie_temporal = None
+	if con_tiempo:
+		# El eje temporal se analiza como serie cronológica (variaciones entre
+		# períodos, tendencia, mejor/peor período, huecos y parcialidad).
+		serie_temporal = _serie_medida_de_filas(
+			filas_medida, temporales[0], rango, cfg
+		)
+	pares_categoricos = pares
+	if con_tiempo and categoricas:
+		# Mixta: el ranking categórico sale del marginal, nunca de combinaciones
+		# mes × categoría.
+		pares_categoricos = (
+			_pares_medida_por_dimension(filas_medida, categoricas[0])
+			if len(categoricas) == 1
+			else []
+		)
+	concentracion = None
+	if categoricas and not con_tiempo:
+		concentracion = _calc.concentracion_categorica(
+			pares,
+			total,
+			dimensiones,
+			top_n=3,
+			base_minima=cfg["min_base"],
+			permitida=bool(medida.get("concentracion")),
+			roles=clasificacion.get("roles"),
+		)
 	extremos = (
-		_calc.extremos_de_valores([{"grupo": e, "valor": v, "base": 1} for e, v in pares])
-		if pares
+		_calc.extremos_de_valores(
+			[{"grupo": e, "valor": v, "base": 1} for e, v in pares_categoricos]
+		)
+		if pares_categoricos and not (con_tiempo and not categoricas)
 		else {"mejor": None, "peor": None, "atipicos": []}
 	)
 
 	variaciones = []
 	previos = None
-	if pares and (inicio is None or frappe.utils.getdate(anterior_rango[1]) >= inicio):
+	if (
+		pares
+		and not con_tiempo
+		and categoricas
+		and (inicio is None or frappe.utils.getdate(anterior_rango[1]) >= inicio)
+	):
 		previos = _medir_grupos_de_medida(
 			spec, rango, anterior_rango, medida, user, alcance, deadline, consultas,
 			registro=registro, motivo="grupos del período anterior",
@@ -14982,13 +17589,13 @@ def _calcular_medida(
 				)
 	drivers = (
 		_calc.drivers_de_cambio(dict(pares), previos)
-		if pares and previos
+		if pares and previos and not con_tiempo
 		else None
 	)
 	pronostico = _pronostico_periodo(spec, total)
 
 	# Tendencia: períodos anteriores encadenados, del más viejo al actual.
-	serie = []
+	serie_tendencia = []
 	cursor = rango
 	for _ in range(cfg["tendencia_periodos"]):
 		cursor = _periodo_anterior(cursor)
@@ -15000,9 +17607,11 @@ def _calcular_medida(
 		)
 		if valor is None:
 			break
-		serie.insert(0, (_fecha_legible(cursor[0]), valor))
-	serie.append((_fecha_legible(rango[0]), total))
-	tendencia = _calc.tendencia(serie) if len(serie) > 1 else []
+		serie_tendencia.insert(0, (_fecha_legible(cursor[0]), valor))
+	serie_tendencia.append((_fecha_legible(rango[0]), total))
+	tendencia = (
+		_calc.tendencia(serie_tendencia) if len(serie_tendencia) > 1 else []
+	)
 
 	analisis = {
 		"tipo": medida["tipo"],
@@ -15013,6 +17622,11 @@ def _calcular_medida(
 		"total": {"valor": total},
 		"comparativos": comparativos,
 		"objetivo": None,
+		"dimensiones": dimensiones,
+		"dimensiones_temporales": temporales,
+		"dimensiones_categoricas": categoricas,
+		"rol_dimension": rol_dimension,
+		"serie": serie_temporal,
 		"concentracion": concentracion,
 		"extremos": extremos,
 		"variaciones": variaciones,
@@ -15029,17 +17643,240 @@ def _calcular_medida(
 	)
 
 
-def _calcular_analisis(spec, resultado, universo, user, alcance, deadline, registro=None):
+def _puntos_tendencia_efectividad(spec, resultado):
+	"""Filas mensuales con ingresadas del período, dentro del rango consultado.
+
+	La unión SQL de recolección puede devolver meses anteriores solo con
+	rezagadas (`total = 0`): esos meses no aportan efectividad y se excluyen.
+	"""
+	porcentajes = [
+		p for p in (_porcentajes(spec, resultado) or [])
+		if p.get("total") is not None
+	]
+	rango = _rango_del_spec(spec)
+	if rango:
+		inicio = str(rango[0])[:7]
+		fin = str(rango[1])[:7]
+		porcentajes = [
+			p for p in porcentajes
+			if inicio <= str(p.get("grupo") or "")[:7] <= fin
+		]
+	porcentajes = [p for p in porcentajes if (p.get("total") or 0) > 0]
+	return sorted(
+		porcentajes, key=lambda p: str(p.get("grupo") or p.get("periodo") or "")
+	)
+
+
+def _resumen_punto_tendencia(punto):
+	if not isinstance(punto, dict):
+		return None
+	return {
+		"periodo": punto.get("periodo"),
+		"etiqueta": punto.get("etiqueta") or _mes_legible(punto.get("periodo")),
+		"pct": punto.get("efectividad_pct", punto.get("pct")),
+		"ingresadas": punto.get("ingresadas"),
+		"recolectadas": punto.get("recolectadas"),
+		"parcial": bool(punto.get("parcial")),
+		"base_suficiente": bool(punto.get("base_suficiente")),
+	}
+
+
+def _seguimiento_tendencia_efectividad(
+	puntos, elegibles, tendencia, formulas, estadisticas
+):
+	"""Estado de seguimiento de la serie: último mes, cambios y señales suavizadas."""
+	todos = [p for p in puntos or [] if p.get("efectividad_pct") is not None]
+	ultimo = todos[-1] if todos else None
+	anterior = todos[-2] if len(todos) >= 2 else None
+	ultimo_elegible = elegibles[-1] if elegibles else None
+	anterior_elegible = elegibles[-2] if len(elegibles) >= 2 else None
+	cambios_elegibles = []
+	for i in range(1, len(elegibles or [])):
+		actual, previo = elegibles[i], elegibles[i - 1]
+		cambios_elegibles.append({
+			"periodo": actual.get("periodo"),
+			"etiqueta": actual.get("etiqueta"),
+			"variacion_pp": _calc.puntos_pp(
+				actual.get("efectividad_pct"), previo.get("efectividad_pct")
+			),
+		})
+	sma = _tendencias.resultado_de(formulas, "sma")
+	ema = _tendencias.resultado_de(formulas, "ema")
+	polinomica = _tendencias.resultado_de(formulas, "regresion_polinomica")
+	return {
+		"tipo": "tendencia",
+		"unidad": "Porcentaje",
+		"ultimo_periodo": _resumen_punto_tendencia(ultimo),
+		"anterior_periodo": _resumen_punto_tendencia(anterior),
+		"ultimo_cambio_pp": (
+			_calc.puntos_pp(
+				ultimo.get("efectividad_pct"), anterior.get("efectividad_pct")
+			)
+			if ultimo and anterior else None
+		),
+		"ultimo_elegible": _resumen_punto_tendencia(ultimo_elegible),
+		"anterior_elegible": _resumen_punto_tendencia(anterior_elegible),
+		"cambios_elegibles": cambios_elegibles,
+		"sma": sma if sma.get("aplicable") else None,
+		"ema": ema if ema.get("aplicable") else None,
+		"polinomica": polinomica if polinomica.get("aplicable") else None,
+		"pendiente_pp_periodo": tendencia.get("pendiente_pp_periodo"),
+		"pendiente_reciente_pp_periodo": estadisticas.get(
+			"pendiente_reciente_pp_periodo"
+		),
+		"aceleracion_pp_periodo": estadisticas.get("aceleracion_pp_periodo"),
+		"racha": estadisticas.get("racha") or {},
+		"volatilidad_pp": estadisticas.get("volatilidad_pp"),
+		"n_total": len(todos),
+		"n_elegibles": len(elegibles or []),
+		"periodo_parcial": next(
+			(
+				p.get("etiqueta")
+				for p in todos
+				if p.get("parcial")
+			),
+			None,
+		),
+	}
+
+
+def _calcular_tendencia_efectividad(spec, resultado, cfg):
+	"""Análisis específico de tendencia: serie mensual, fórmulas y seguimiento.
+
+	No es el análisis escalar de efectividad: no calcula un total único, ni
+	comparativos contra el período anterior, ni meta/presupuesto del mes. Todo
+	sale de los meses de la serie y de las fórmulas estadísticas registradas.
+	"""
+	rango = _rango_del_spec(spec) or _periodo_mes_actual()
+	porcentajes = _puntos_tendencia_efectividad(spec, resultado)
+	if not porcentajes:
+		return None
+	filas = []
+	for p in porcentajes:
+		clave = p.get("grupo")
+		filas.append({
+			"dimensiones": {
+				"mes": {"valor": clave, "etiqueta": _mes_legible(clave)},
+			},
+			"total": p.get("total"),
+			"recuperadas": p.get("recuperadas"),
+		})
+	serie = _serie_efectividad_de_filas(filas, "mes", rango, cfg)
+	por_periodo = {str(p.get("grupo")): p for p in porcentajes}
+	for punto in serie.get("puntos") or []:
+		periodo = str(punto.get("periodo"))
+		extra = por_periodo.get(periodo) or {}
+		punto["etiqueta"] = _mes_legible(periodo)
+		punto["pct"] = punto.get("efectividad_pct")
+		for campo in (
+			"wilson_bajo", "wilson_alto", "margen_pp", "intervalo",
+			"vs_objetivo", "meta_valor", "meta_etiqueta", "meta_cumplimiento",
+			"recolectadas_ingreso", "recolectadas_inconsistentes",
+			"recolectadas_periodo",
+		):
+			if campo in extra:
+				punto[campo] = extra[campo]
+	puntos = serie.get("puntos") or []
+	elegibles = [
+		p for p in puntos
+		if p.get("base_suficiente") and p.get("efectividad_pct") is not None
+	]
+	datos_motor = [
+		{
+			"periodo": p.get("periodo"),
+			"etiqueta": p.get("etiqueta"),
+			"valor": p.get("efectividad_pct"),
+			"ingresadas": p.get("ingresadas"),
+			"recolectadas": p.get("recolectadas"),
+		}
+		for p in elegibles
+	]
+	motor = _tendencias.analizar(
+		datos_motor,
+		umbral_pp=cfg.get("umbral_pp", 5),
+		estacionalidad=12,
+		periodos_por_anio=12,
+	)
+	formulas = motor.get("formulas") or []
+	estadisticas = motor.get("estadisticas") or {}
+	tendencia = dict(serie.get("tendencia") or {})
+	tendencia.update({
+		"n_total": len(puntos),
+		"n_elegibles": len(elegibles),
+		"inicio": _resumen_punto_tendencia(elegibles[0]) if elegibles else None,
+		"fin": _resumen_punto_tendencia(elegibles[-1]) if elegibles else None,
+		"formulas": formulas,
+		"estadisticas": estadisticas,
+	})
+	lineal = _tendencias.resultado_de(formulas, "regresion_lineal")
+	if lineal.get("aplicable"):
+		tendencia["r2"] = lineal.get("r2")
+		if tendencia.get("pendiente_pp_periodo") is None:
+			tendencia["pendiente_pp_periodo"] = lineal.get(
+				"pendiente_pp_periodo"
+			)
+	seguimiento = _seguimiento_tendencia_efectividad(
+		puntos, elegibles, tendencia, formulas, estadisticas
+	)
+	base_total = elegibles or puntos
+	total_ing = sum((p.get("ingresadas") or 0) for p in base_total)
+	total_rec = sum((p.get("recolectadas") or 0) for p in base_total)
+	return {
+		"tipo": "tendencia",
+		"medida": "efectividad",
+		"etiqueta": "Tendencia de efectividad",
+		"periodo": {"desde": rango[0], "hasta": rango[1]},
+		"periodo_parcial": _es_mes_en_curso_parcial(rango),
+		"total": {
+			"ingresadas": total_ing,
+			"recolectadas": total_rec,
+			"no_recolectadas": max(total_ing - total_rec, 0),
+			"pct": (
+				round(total_rec / total_ing * 100, 1) if total_ing else None
+			),
+			"ultimo_pct": (
+				puntos[-1].get("efectividad_pct") if puntos else None
+			),
+		},
+		"comparativos": {},
+		"objetivo": None,
+		"dimensiones": ["mes"],
+		"dimensiones_temporales": ["mes"],
+		"dimensiones_categoricas": [],
+		"rol_dimension": "temporal",
+		"serie": serie,
+		"tendencia": tendencia,
+		"formulas": formulas,
+		"estadisticas": estadisticas,
+		"seguimiento": seguimiento,
+		"concentracion": None,
+		"extremos": {"mejor": None, "peor": None, "atipicos": []},
+		"pronostico": None,
+		"min_base": cfg["min_base"],
+		"sin_base": [],
+	}
+
+
+def _calcular_analisis(
+	spec, resultado, universo, user, alcance, deadline, registro=None, marco=None,
+	intencion=None,
+):
 	"""Análisis determinista de la consulta principal, o None si no aplica."""
 	cfg = _config_analisis()
 	consultas = []
+	roles_dimension = _roles_de_dimensiones(spec, marco)
 	if _es_spec_efectividad(spec):
-		if not _porcentajes(spec, resultado):
-			return None
-		analisis = _calcular_efectividad(
-			spec, resultado, universo, user, alcance, deadline, cfg, consultas,
-			registro=registro,
-		)
+		if intencion == "tendencia_efectividad":
+			analisis = _calcular_tendencia_efectividad(spec, resultado, cfg)
+			if analisis is None:
+				return None
+		else:
+			if not _porcentajes(spec, resultado):
+				return None
+			analisis = _calcular_efectividad(
+				spec, resultado, universo, user, alcance, deadline, cfg, consultas,
+				registro=registro, dimensiones_roles=roles_dimension,
+			)
 	elif (spec.get("doctype") or "Pieza") != "Pieza":
 		# La base de comparación (`periodo_datos`) es de Pieza; en otras tablas
 		# las fechas no son comparables y el análisis podría inventar una caída.
@@ -15050,7 +17887,7 @@ def _calcular_analisis(spec, resultado, universo, user, alcance, deadline, regis
 			return None
 		analisis = _calcular_medida(
 			spec, resultado, medida, universo, user, alcance, deadline, cfg, consultas,
-			registro=registro,
+			registro=registro, dimensiones_roles=roles_dimension,
 		)
 		if analisis is None:
 			return None
@@ -15060,7 +17897,6 @@ def _calcular_analisis(spec, resultado, universo, user, alcance, deadline, regis
 	}
 	analisis["consultas"] = len(consultas)
 	return analisis
-
 
 def _catalogo_causas_para(universo, spec):
 	"""Causas validadas activas compatibles con universo y filtros del spec."""
@@ -15159,6 +17995,42 @@ def _metricas_de_causas(spec, analisis=None):
 	return familias
 
 
+def _condicion_valor_especifico(cond):
+	"""True si la condición fija un solo valor de una entidad/dimensión."""
+	if isinstance(cond, str):
+		return bool(cond.strip())
+	if not isinstance(cond, list) or not cond or isinstance(cond[0], list):
+		return False
+	op = str(cond[0] or "").lower()
+	if op == "=" and len(cond) >= 2:
+		valor = cond[1]
+		return not isinstance(valor, dict) and valor not in (None, "")
+	if op in ("in", "in_like") and len(cond) >= 2 and isinstance(cond[1], (list, tuple)):
+		return len(cond[1]) == 1
+	return False
+
+
+def _es_consulta_individual(spec):
+	"""Consulta sin agrupación centrada en un valor específico (taller, plaza…).
+
+	No confunde totales globales (sin filtros de entidad) ni los filtros de
+	período/universo/estatus que definen una medida.
+	"""
+	if not isinstance(spec, dict):
+		return False
+	if spec.get("group_by") or spec.get("fields") or not spec.get("aggregations"):
+		return False
+	filtros_excluidos = set(CAMPOS_DE_FECHA) | {
+		"recolectable", "rutas_validas", "id_estatus", "fecha_hora_recoleccion",
+	}
+	for campo, cond in (spec.get("filters") or {}).items():
+		if campo in filtros_excluidos:
+			continue
+		if _condicion_valor_especifico(cond):
+			return True
+	return False
+
+
 def _evaluar_causas_del_analisis(
 	analisis, spec, universo, user=None, alcance=None, spec_contexto=None
 ):
@@ -15167,6 +18039,8 @@ def _evaluar_causas_del_analisis(
 	`spec_contexto` es la consulta completa de la pregunta cuando el análisis se
 	hizo sobre una medida principal reducida (mezcla de medidas): de ahí salen
 	todas las métricas y dimensiones presentes para acotar/ordenar las causas.
+	En una consulta individual (un valor específico sin agrupación) no se
+	adjuntan evidencias operativas/de rezago globales del universo.
 	"""
 	try:
 		catalogo = _catalogo_causas_para(universo, spec)
@@ -15174,12 +18048,15 @@ def _evaluar_causas_del_analisis(
 		dimensiones = _dimensiones_de_causas(contexto)
 		dimension_principal = dimensiones[0] if dimensiones else ""
 		metricas = _metricas_de_causas(contexto, analisis)
+		individual = _es_consulta_individual(spec) or _es_consulta_individual(contexto)
 		permite_recoleccion = bool(metricas & {"recoleccion", "efectividad"})
-		reglas_operativas = {
-			str(causa.get("regla") or "")
-			for causa in catalogo or []
-			if str(causa.get("regla") or "") in _causas_operativas.REGLAS_OPERATIVAS
-		} if permite_recoleccion else set()
+		reglas_operativas = set()
+		if permite_recoleccion and not individual:
+			reglas_operativas = {
+				str(causa.get("regla") or "")
+				for causa in catalogo or []
+				if str(causa.get("regla") or "") in _causas_operativas.REGLAS_OPERATIVAS
+			}
 		if reglas_operativas:
 			evidencia_operativa = _causas_operativas.evidencias(
 				spec, universo=universo, user=user, alcance=alcance,
@@ -15187,11 +18064,13 @@ def _evaluar_causas_del_analisis(
 			)
 			if evidencia_operativa:
 				analisis["operativo"] = evidencia_operativa
-		reglas_rezago = {
-			str(causa.get("regla") or "")
-			for causa in catalogo or []
-			if str(causa.get("regla") or "") in _causas_rezago.REGLAS_REZAGO
-		} if permite_recoleccion else set()
+		reglas_rezago = set()
+		if permite_recoleccion and not individual:
+			reglas_rezago = {
+				str(causa.get("regla") or "")
+				for causa in catalogo or []
+				if str(causa.get("regla") or "") in _causas_rezago.REGLAS_REZAGO
+			}
 		if reglas_rezago:
 			evidencia_rezago = _causas_rezago.evidencias(
 				spec, user=user, alcance=alcance, reglas=reglas_rezago,
@@ -15209,7 +18088,7 @@ def _evaluar_causas_del_analisis(
 
 def _analisis_completo(
 	spec, resultado, universo, user, alcance, presupuesto, registro=None,
-	spec_contexto=None,
+	spec_contexto=None, marco=None, intencion=None,
 ):
 	"""Análisis + hallazgos + sugerencias para el modo analítico.
 
@@ -15220,7 +18099,8 @@ def _analisis_completo(
 	inicio = time.time()
 	try:
 		analisis = _calcular_analisis(
-			spec, resultado, universo, user, alcance, presupuesto, registro=registro
+			spec, resultado, universo, user, alcance, presupuesto, registro=registro,
+			marco=marco, intencion=intencion,
 		)
 	except TiempoAgotado:
 		raise
@@ -15236,14 +18116,24 @@ def _analisis_completo(
 		if f.estado == "Validado"
 	]
 	resumen = _hallazgos.construir(analisis, _config_analisis(), glosario)
+	sugerencias = resumen["sugerencias"]
+	causas = []
+	if analisis.get("tipo") == "tendencia":
+		# La tendencia tiene sus propias acciones y cautelas estadísticas; no
+		# hereda las acciones ni las causas del glosario de efectividad escalar.
+		sugerencias = _tendencias.sugerencias_tendencia(
+			analisis, resumen.get("hallazgos")
+		)
+	else:
+		causas = _evaluar_causas_del_analisis(
+			analisis, spec, universo, user=user, alcance=alcance,
+			spec_contexto=spec_contexto,
+		)
 	return {
 		"analisis": analisis,
 		"hallazgos": resumen["hallazgos"],
-		"sugerencias": resumen["sugerencias"],
-		"causas": _evaluar_causas_del_analisis(
-			analisis, spec, universo, user=user, alcance=alcance,
-			spec_contexto=spec_contexto,
-		),
+		"sugerencias": sugerencias,
+		"causas": causas,
 		"consultas": analisis["consultas"],
 		"latencia_ms": int((time.time() - inicio) * 1000),
 	}
@@ -15710,7 +18600,9 @@ INTENCIONES_SIN_SUGERENCIAS = frozenset({
 # Familias multi-medida que sí calculan un paquete real: se analiza solo la
 # medida principal (`total`, las piezas ingresadas), que es la columna que la
 # tabla ya muestra y el denominador de la efectividad.
-INTENCIONES_CON_ANALISIS_REAL = frozenset({"mezcla_medidas", "categorias_multiples"})
+INTENCIONES_CON_ANALISIS_REAL = frozenset({
+	"mezcla_medidas", "categorias_multiples", "medidas_multiples",
+})
 
 # Perfil del playbook para las familias que no tienen un análisis propio. Los
 # tipos reales del análisis (`efectividad`, `conteo`, `dinero`, `recolectadas`,
@@ -15724,6 +18616,7 @@ PERFIL_DE_SUGERENCIAS = {
 	"precios": "dinero",
 	"promedio": "dinero",
 	"efectividad": "efectividad",
+	"tendencia_efectividad": "tendencia",
 	"mapa_efectividad": "efectividad",
 	"ficha_taller": "efectividad",
 	"mezcla_volumen_efectividad": "efectividad",
@@ -15980,6 +18873,7 @@ def _explicacion_en_codigo(spec, pregunta):
 		or _es_crecimiento_periodos(spec, pregunta)
 		or _es_crecimiento_dimension(spec, pregunta)
 		or _pide_mapa_efectividad(pregunta)
+		or _pide_tendencia_efectividad(pregunta)
 		or bool(_pide_mezcla_volumen_efectividad(pregunta))
 		or _pide_ficha_taller(pregunta)
 		or _pide_recoleccion_por_bloque(pregunta)
@@ -15997,6 +18891,7 @@ def _explicacion_en_codigo(spec, pregunta):
 		or _es_resumen_corto(spec, pregunta)
 		or _pide_categorias_multiples(pregunta)
 		or _pide_mezcla_medidas(pregunta)
+		or _pide_medidas_solicitadas_multiples(pregunta)
 		or _pide_listado_ingreso(pregunta)
 		or _pide_listado_no_recolectadas(pregunta)
 		or _pide_no_asignados(pregunta)
@@ -16309,6 +19204,30 @@ def _valores_de_condicion(campo, valores, operador="incluir"):
 	return ["in", normalizados]
 
 
+def _filtros_de_estatus(valores, operador="incluir"):
+	"""Filtros completos de uno o varios valores de estatus.
+
+	Incluye el pseudovalor `pendiente` (id_estatus vacío + fecha de recolección
+	vacía) y los estatus del catálogo resueltos a su ID.
+	"""
+	valores = list(valores or [])
+	if operador == "excluir":
+		cond = _valores_de_condicion("id_estatus", valores, operador)
+		return {"id_estatus": cond} if cond else {}
+	propios = {}
+	catalogo = []
+	for valor in valores:
+		if _estatus_semantico.es_pseudovalor(valor):
+			propios.update(_estatus_semantico.filtros_de_valor(valor) or {})
+			continue
+		catalogo.append(valor)
+	if catalogo:
+		cond = _valores_de_condicion("id_estatus", catalogo, "incluir")
+		if cond and "id_estatus" not in propios:
+			propios["id_estatus"] = cond
+	return propios
+
+
 def _condicion_de_filtro(campo, valor):
 	"""Condición del spec para un filtro de la interpretación (un valor)."""
 	return _valores_de_condicion(campo, [valor], "incluir")
@@ -16375,6 +19294,17 @@ def _aplicar_filtros_interpretacion(spec, interpretacion, solo_faltantes=False):
 	for campo, operador, valores in grupos:
 		if solo_faltantes and campo in filtros:
 			continue
+		if campo == "id_estatus" and operador != "excluir":
+			nuevos = _filtros_de_estatus(valores)
+			for campo_nuevo, cond in nuevos.items():
+				if campo_nuevo in filtros:
+					filtros[campo_nuevo] = _combinar_condiciones(
+						filtros[campo_nuevo], cond
+					)
+				else:
+					filtros[campo_nuevo] = cond
+					puestos.add(campo_nuevo)
+			continue
 		condicion = _valores_de_condicion(campo, valores, operador)
 		if condicion is None:
 			continue
@@ -16402,10 +19332,15 @@ def _valor_inexistente_interpretacion(interpretacion):
 		if concepto not in CONCEPTOS_VALOR_CATALOGO or not valor:
 			continue
 		try:
-			existe, _sugerencias, _mapeadas = _valor_en_catalogo(concepto, valor)
+			existe, sugerencias, mapeadas = _valor_en_catalogo(concepto, valor)
 		except Exception:
 			continue
 		if not existe:
+			if sugerencias or mapeadas:
+				_registrar_valor_catalogo_faltante(
+					concepto, valor, sugerencias=sugerencias,
+					mapeadas=mapeadas,
+				)
 			return f"VALOR_INEXISTENTE: {concepto}|{valor}"
 	return ""
 
@@ -16438,7 +19373,14 @@ def _filtros_para_descomposicion(pregunta):
 		plazas = [] if habla_vehiculo else _plazas_mencionadas(pregunta)
 		estados = _estados_mencionados(pregunta)
 		regiones = _regiones_mencionadas(pregunta)
-		if len(plazas) > 1:
+		entidad = _entidad_catalogo_activa(pregunta)
+		plazas_entidad = []
+		if entidad and entidad[1].get("dimension_ubicacion") == "id_plaza":
+			plazas_entidad = _plazas_de_entidad_para_pregunta(pregunta)
+		if plazas_entidad:
+			for plaza in plazas_entidad:
+				_agregar_filtro_descomposicion(filtros, "plaza", plaza)
+		elif len(plazas) > 1:
 			for plaza in plazas:
 				_agregar_filtro_descomposicion(filtros, "plaza", plaza)
 		elif len(estados) > 1:
@@ -16606,6 +19548,18 @@ def _descomposicion_semantica(pregunta):
 			)
 	except Exception:
 		pass
+	try:
+		datos["roles"] = _roles_semanticos.analizar(
+			pregunta, descomposicion=datos, filtros=datos.get("filtros") or []
+		)
+	except Exception:
+		datos["roles"] = {}
+	try:
+		datos["lectura_semantica"] = _nucleo_semantico.construir_lectura(
+			pregunta, descomposicion=datos, filtros=datos.get("filtros") or []
+		)
+	except Exception:
+		datos["lectura_semantica"] = {}
 	return datos
 
 
@@ -17209,6 +20163,15 @@ def _elegir_interpretacion(
 			descartados.append(candidato)
 			continue
 		evaluado = dict(candidato)
+		# Un filtro de catálogo inexistente no puede volver ganadora una lectura
+		# (p. ej. una alternativa del agente con tipo_carga = "CDR" frente a la
+		# lectura principal que solo agrupa por tipo_carga). Se penaliza fuerte
+		# pero se conserva como último recurso para el aviso de catálogo si no
+		# hay ninguna lectura válida.
+		try:
+			valor_inexistente = _valor_inexistente_interpretacion(interp)
+		except Exception:
+			valor_inexistente = ""
 		try:
 			marco_eval = _contrato.construir_marco(
 				descomposicion,
@@ -17230,6 +20193,9 @@ def _elegir_interpretacion(
 		puntaje += int(cobertura_eval.get("cobertura") or 0) // 10
 		puntaje -= 12 * len(cobertura_eval.get("faltantes") or [])
 		puntaje -= 18 * len(cobertura_eval.get("violaciones") or [])
+		if valor_inexistente:
+			puntaje -= 1000
+			evaluado["valor_inexistente"] = valor_inexistente
 		evaluado["puntaje"] = puntaje
 		evaluado["contrato"] = {
 			"cobertura": cobertura_eval.get("cobertura", 0),
@@ -17281,6 +20247,42 @@ def _elegir_interpretacion(
 		and a.get("tipo") in ("medida", "dimension", "periodo")
 		for a in (descomposicion or {}).get("ambiguedades") or []
 	)
+	if not hay_ambiguedad_material and reps:
+		try:
+			amb_formales = _ambiguedad.detectar(
+				pregunta,
+				descomposicion=descomposicion,
+				interpretacion=reps[0].get("interpretacion"),
+				solo_materiales=True,
+			)
+			amb_formales = [
+				a for a in amb_formales
+				if isinstance(a, dict)
+				and a.get("tipo") in (
+					"filtro_incompatible_con_medida",
+					"negacion_dudosa",
+					"medida_implicita",
+				)
+			]
+		except Exception:
+			amb_formales = []
+		if amb_formales:
+			aclar_formal = _ambiguedad.aclaracion(
+				amb_formales, pregunta=pregunta, guia=GUIA_ACLARACION
+			)
+			if aclar_formal:
+				return {
+					"accion": "aclarar",
+					"elegido": None,
+					"aclaracion": aclar_formal,
+					"motivo": (
+						"La lectura elegida tiene una ambigüedad material o un "
+						"filtro incompatible con la medida."
+					),
+					"candidatos": evaluados,
+					"descartados": descartados,
+					"ambiguedades": amb_formales,
+				}
 	top = [reps[0]]
 	if hay_ambiguedad_material and len(reps) > 1:
 		top = [grupo[0] for grupo in grupos[: min(len(grupos), 4)]]
@@ -17387,6 +20389,11 @@ def _seleccionar_hibrida(
 	interpretacion = _enriquecer_interpretacion(interpretacion, descomposicion)
 	candidatos = _candidatos_deterministas(pregunta_det, descomposicion=descomposicion)
 	candidatos.extend(_candidatos_del_agente(interpretacion, spec_modelo, pregunta))
+	candidatos.extend(
+		_orquestacion.candidatos_complejos(
+			pregunta_det or pregunta, descomposicion=descomposicion, maximo=3
+		)
+	)
 	decision = _elegir_interpretacion(
 		candidatos,
 		(descomposicion or {}).get("evidencia"),
@@ -17563,6 +20570,21 @@ def _contrato_trazabilidad(marco, resultado, reparado=False):
 			if isinstance(o, dict)
 		][:8],
 		"reparado": bool(reparado),
+		"invariantes": {
+			"cumple": bool((resultado.get("invariantes") or {}).get("cumple")),
+			"resumen": (resultado.get("invariantes") or {}).get("resumen") or "",
+			"violaciones": [
+				{
+					"id": v.get("id"),
+					"tipo": v.get("tipo"),
+					"motivo": v.get("motivo"),
+				}
+				for v in ((resultado.get("invariantes") or {}).get("violaciones") or [])[:8]
+				if isinstance(v, dict)
+			],
+		}
+		if resultado.get("invariantes")
+		else None,
 	}
 
 
@@ -17667,8 +20689,7 @@ def _aggs_genericas_de_medida(medida, desde, hasta):
 				"filtros": {
 					"fecha_hora_carga": rango,
 					"recolectable": ["=", 1],
-					"id_estatus": ["is", "null"],
-					"fecha_hora_recoleccion": ["is", "null"],
+					**_estatus_semantico.filtros_pendientes(),
 				},
 			}
 		]
@@ -17850,8 +20871,7 @@ def _aggs_genericas_de_medida(medida, desde, hasta):
 				"filtros": {
 					"fecha_hora_carga": rango,
 					"recolectable": ["=", 1],
-					"id_estatus": ["is", "null"],
-					"fecha_hora_recoleccion": ["is", "null"],
+					**_estatus_semantico.filtros_pendientes(),
 				},
 			}
 		]
@@ -18105,6 +21125,21 @@ def _reparar_spec_para_contrato(spec, marco, resultado, desde=None, hasta=None, 
 			)
 			if not campo or campo not in permitidos:
 				continue
+			if campo == "id_estatus":
+				nuevos = _filtros_de_estatus(
+					[ob.get("valor")], ob.get("operador") or "incluir"
+				)
+				if nuevos:
+					filtros = dict(reparado.get("filters") or {})
+					for campo_nuevo, cond_nueva in nuevos.items():
+						if campo_nuevo in filtros:
+							filtros[campo_nuevo] = _combinar_condiciones(
+								filtros[campo_nuevo], cond_nueva
+							)
+						else:
+							filtros[campo_nuevo] = cond_nueva
+					reparado["filters"] = filtros
+				continue
 			cond = _valores_de_condicion(
 				campo, [ob.get("valor")], ob.get("operador") or "incluir"
 			)
@@ -18198,8 +21233,390 @@ def _spec_pasa_whitelist(spec):
 		return False
 
 
+INVARIANTES_BLOQUEANTE = True
+
+
+def _campos_permitidos_doctype(doctype):
+	try:
+		return set(get_whitelist().get(doctype or "Pieza", {}).get("fields", []))
+	except Exception:
+		try:
+			return set(_modelo_semantico.FILTROS_PIEZA)
+		except Exception:
+			return set()
+
+
+def _aseguradoras_permitidas_usuario(user, alcance):
+	if not user:
+		return None
+	try:
+		permitidas = _alcance_efectivo(user, alcance)
+	except Exception:
+		return None
+	if permitidas is None:
+		return None
+	valores = set()
+	for aseguradora in permitidas:
+		texto = str(aseguradora or "").strip()
+		if not texto:
+			continue
+		valores.add(texto)
+		try:
+			valores.add(_nombre_aseguradora(texto))
+		except Exception:
+			pass
+	return sorted(valores)
+
+
+def _validador_catalogo_invariantes():
+	def validar(campo, valor):
+		concepto = _invariantes.CAMPO_A_CONCEPTO_CATALOGO.get(campo)
+		if not concepto:
+			return True, [], []
+		if campo == "tipo_carga" and str(valor or "").strip().isdigit():
+			return True, [], []
+		try:
+			existe, sugerencias, mapeadas = _valor_en_catalogo(concepto, valor)
+			return bool(existe), list(sugerencias or []), list(mapeadas or [])
+		except Exception:
+			return True, [], []
+	return validar
+
+
+def _reconstruir_medida_invariante(medida, spec, contexto):
+	desde = (contexto or {}).get("desde")
+	hasta = (contexto or {}).get("hasta")
+	try:
+		nuevo = _reparar_medida_semantica(spec, medida, desde=desde, hasta=hasta)
+		nuevo = _sanear_order_by(nuevo)
+		nuevo = _canonizar_filtros_catalogo(nuevo)
+		return nuevo
+	except Exception:
+		return None
+
+
+def _contexto_invariantes(
+	marco, obligaciones, descomposicion, interpretacion, doctype, rango,
+	pregunta="", user=None, alcance=None,
+):
+	doctype = doctype or "Pieza"
+	campos = _campos_permitidos_doctype(doctype)
+	rango_esperado = None
+	if isinstance(rango, (list, tuple)) and len(rango) == 2 and rango[0] and rango[1]:
+		rango_esperado = [str(rango[0]), str(rango[1])]
+	# En Taller no hay campo de fecha: no se exige rango. En Recoleccion solo
+	# se valida período si el spec ya trae una fecha o la pregunta lo pide.
+	if doctype == "Taller":
+		rango_esperado = None
+	elif doctype == "Recoleccion" and rango_esperado and not (
+		_trae_periodo(pregunta or "") or _trae_rango_de_fechas(pregunta or "")
+	):
+		# El contrato/periodo del ejecutor ya fija fechas de Recoleccion; la
+		# invariante no debe introducir un rango si la pregunta no lo pidió.
+		rango_esperado = rango_esperado if _spec_tiene_fecha(interpretacion) else None
+	return {
+		"obligaciones": list(obligaciones or []),
+		"marco": marco if isinstance(marco, dict) else {},
+		"descomposicion": descomposicion if isinstance(descomposicion, dict) else {},
+		"interpretacion": interpretacion if isinstance(interpretacion, dict) else {},
+		"doctype": doctype,
+		"campos_permitidos": campos,
+		"validador_catalogo": _validador_catalogo_invariantes(),
+		"rango_esperado": rango_esperado,
+		"desde": rango[0] if isinstance(rango, (list, tuple)) and len(rango) > 0 else None,
+		"hasta": rango[1] if isinstance(rango, (list, tuple)) and len(rango) > 1 else None,
+		"reconstructor": _reconstruir_medida_invariante,
+		"aseguradoras_permitidas": _aseguradoras_permitidas_usuario(user, alcance),
+	}
+
+
+def _spec_tiene_fecha(spec):
+	if not isinstance(spec, dict):
+		return False
+	for filtros in [spec.get("filters") or {}] + [
+		a.get("filtros") or {} for a in spec.get("aggregations") or []
+		if isinstance(a, dict)
+	]:
+		if any(c in filtros for c in (
+			"fecha_hora_carga", "fecha_hora_recoleccion", "fecha_inicio",
+		)):
+			return True
+	return False
+
+
+def _verificar_invariantes_spec(
+	spec, contexto, pregunta="", consulta_id="", user=None, aseguradora="",
+):
+	registro = _invariantes.evaluar(spec, contexto)
+	if registro.get("cumple"):
+		return spec, registro, False
+	try:
+		_observabilidad.registrar_evento(
+			"invariante_roto",
+			severidad="Critica",
+			pregunta=pregunta or "",
+			consulta_id=consulta_id or "",
+			operacion="invariantes",
+			usuario=user,
+			aseguradora=aseguradora or "",
+			detalle={
+				"violaciones": [
+					{
+						"id": v.get("id"),
+						"tipo": v.get("tipo"),
+						"motivo": v.get("motivo"),
+					}
+					for v in (registro.get("violaciones") or [])[:10]
+					if isinstance(v, dict)
+				],
+				"resumen": registro.get("resumen"),
+			},
+		)
+	except Exception:
+		pass
+	reparacion = _invariantes.reparar(spec, registro, contexto)
+	try:
+		_observabilidad.registrar_evento(
+			"reparacion_intentada",
+			severidad="Advertencia",
+			pregunta=pregunta or "",
+			consulta_id=consulta_id or "",
+			operacion="invariantes",
+			usuario=user,
+			aseguradora=aseguradora or "",
+			detalle={
+				"reparaciones": reparacion.get("reparaciones") or [],
+				"motivos": [v.get("tipo") for v in registro.get("violaciones") or []],
+			},
+		)
+	except Exception:
+		pass
+	candidato = reparacion.get("spec")
+	registro_final = reparacion.get("evaluacion") or registro
+	reparado = bool(
+		candidato is not None
+		and candidato != spec
+		and registro_final.get("cumple")
+		and _spec_pasa_whitelist(candidato)
+	)
+	if reparado:
+		spec = candidato
+	try:
+		_observabilidad.registrar_evento(
+			"reparacion_resultado",
+			severidad="Info" if reparado else "Critica",
+			pregunta=pregunta or "",
+			consulta_id=consulta_id or "",
+			operacion="invariantes",
+			usuario=user,
+			aseguradora=aseguradora or "",
+			detalle={
+				"reparado": reparado,
+				"reparaciones": reparacion.get("reparaciones") or [],
+				"cumple": bool(registro_final.get("cumple")),
+				"violaciones_restantes": [
+					v.get("id")
+					for v in (registro_final.get("violaciones") or [])[:10]
+					if isinstance(v, dict)
+				],
+			},
+		)
+	except Exception:
+		pass
+	if reparado:
+		return spec, registro_final, True
+	if INVARIANTES_BLOQUEANTE:
+		restantes = ", ".join(
+			str(v.get("id") or v.get("motivo"))
+			for v in (registro_final.get("violaciones") or [])[:5]
+			if isinstance(v, dict)
+		)
+		raise SpecInvalida(
+			"El Query Spec no cumple los invariantes semánticos"
+			+ (f": {restantes}." if restantes else ".")
+		)
+	return spec, registro_final, False
+
+
+def _verificar_contrato_plan_calculo(
+	spec, pregunta, descomposicion=None, interpretacion=None, pregunta_det=None,
+	consulta_id=None, user=None, alcance=None,
+):
+	"""Valida un Query Spec con plan de cálculo declarativo (Fase 11).
+
+	El plan no se puede evaluar contra obligaciones de medidas clásicas porque
+	su salida es una composición nueva; sí se validan su estructura, los specs
+	de consultas base/extra contra whitelist y catálogos, y los invariantes de
+	seguridad/alcance. El cálculo lo ejecuta el servidor después de consultar.
+	"""
+	plan = spec.get("plan_calculo")
+	try:
+		_vm_calculo.validar_plan(plan)
+	except _vm_calculo.ErrorCalculo as exc:
+		raise SpecInvalida(f"Plan de cálculo inválido: {exc}")
+	try:
+		base = {k: v for k, v in spec.items() if k != "plan_calculo"}
+		validar_spec(base)
+		for consulta in plan.get("consultas") or []:
+			extra = consulta.get("spec") or {}
+			if extra.get("out_of_scope") or "respuesta_directa" in extra:
+				raise SpecInvalida(
+					"Las consultas del plan de cálculo deben ser consultas de datos válidas."
+				)
+			validar_spec(extra)
+	except SpecInvalida:
+		raise
+	except Exception as exc:
+		raise SpecInvalida(f"Plan de cálculo inválido: {exc}")
+	marco = {}
+	rango = _periodo_del_spec(spec) or _periodo_mes_actual()
+	doctype = spec.get("doctype") or "Pieza"
+	contexto = _contexto_invariantes(
+		marco, [], descomposicion if isinstance(descomposicion, dict) else {},
+		None, doctype, rango, pregunta=pregunta, user=user, alcance=alcance,
+	)
+	spec, resultado_inv, reparado_inv = _verificar_invariantes_spec(
+		spec, contexto, pregunta=pregunta or "", consulta_id=consulta_id or "",
+		user=user,
+	)
+	# Las consultas extra también deben cumplir los invariantes de su DocType.
+	inv_extra = []
+	for consulta in plan.get("consultas") or []:
+		extra = consulta.get("spec") or {}
+		extra_rango = _periodo_del_spec(extra) or rango
+		ctx_extra = _contexto_invariantes(
+			marco, [], {}, None, extra.get("doctype") or "Pieza", extra_rango,
+			pregunta=pregunta, user=user, alcance=alcance,
+		)
+		extra_ok, res_extra, rep_extra = _verificar_invariantes_spec(
+			extra, ctx_extra, pregunta=pregunta or "",
+			consulta_id=consulta_id or "", user=user,
+		)
+		if rep_extra:
+			consulta["spec"] = extra_ok
+		inv_extra.append({
+			"id": consulta.get("id"),
+			"cumple": bool(res_extra.get("cumple")),
+			"reparado": bool(rep_extra),
+			"violaciones": [
+				v.get("id") for v in (res_extra.get("violaciones") or [])[:5]
+				if isinstance(v, dict)
+			],
+		})
+	resultado = {
+		"cumple": True,
+		"cobertura": 100.0,
+		"faltantes": [],
+		"violaciones": [],
+		"modo": "plan_calculo",
+		"invariantes": resultado_inv,
+		"invariantes_extra": inv_extra,
+	}
+	return spec, marco, resultado, bool(reparado_inv)
+
+
+def _ejecutar_plan_calculo(
+	spec, resultado_principal, pregunta, user, alcance, consulta_id=None,
+):
+	"""Ejecuta las consultas extra y evalúa el plan en el servidor (Fase 11)."""
+	plan = spec.get("plan_calculo") if isinstance(spec, dict) else None
+	if not isinstance(plan, dict):
+		return None
+	try:
+		_vm_calculo.validar_plan(plan)
+	except _vm_calculo.ErrorCalculo as exc:
+		_registrar_evento_plan("plan_calculo_rechazado", pregunta, consulta_id, {"error": str(exc)})
+		raise SpecInvalida(f"Plan de cálculo inválido: {exc}")
+	resultados = {
+		"principal": _vm_calculo.resultado_a_tabla(resultado_principal),
+	}
+	bd_ms_extra = 0
+	consultas_ejecutadas = []
+	for consulta in plan.get("consultas") or []:
+		ident = consulta.get("id")
+		try:
+			extra_spec = validar_spec(copy.deepcopy(consulta.get("spec") or {}))
+		except SpecInvalida as exc:
+			_registrar_evento_plan(
+				"plan_calculo_rechazado", pregunta, consulta_id,
+				{"error": f"consulta {ident}: {exc}"},
+			)
+			raise SpecInvalida(f"Plan de cálculo inválido en consulta {ident}: {exc}")
+		inicio = time.perf_counter()
+		res_extra = ejecutar(extra_spec, user, alcance=alcance)
+		ms = int((time.perf_counter() - inicio) * 1000)
+		bd_ms_extra += ms
+		resultados[ident] = _vm_calculo.resultado_a_tabla(res_extra)
+		consultas_ejecutadas.append({
+			"id": ident,
+			"etiqueta": consulta.get("etiqueta") or ident,
+			"filas": len(res_extra.get("filas") or []),
+			"latencia_ms": ms,
+		})
+	try:
+		salida = _vm_calculo.ejecutar_plan(plan, resultados)
+	except _vm_calculo.ErrorCalculo as exc:
+		_registrar_evento_plan("plan_calculo_rechazado", pregunta, consulta_id, {"error": str(exc)})
+		raise SpecInvalida(f"El plan de cálculo no se pudo evaluar: {exc}")
+	nuevo = dict(resultado_principal)
+	nuevo["columnas"] = list(salida["columnas"])
+	nuevo["filas"] = list(salida["filas"])
+	publico = {
+		"version": _vm_calculo.VERSION_PLAN,
+		"etiqueta": salida["etiqueta"],
+		"unidad": salida["unidad"],
+		"formula": salida["formula"],
+		"pasos": salida["pasos"],
+		"supuestos": salida["supuestos"],
+		"consultas": salida["consultas"],
+		"operaciones": salida["operaciones"],
+		"principal": {
+			"columnas": list(resultado_principal.get("columnas") or []),
+			"filas": len(resultado_principal.get("filas") or []),
+		},
+	}
+	_registrar_evento_plan(
+		"plan_calculo_ejecutado", pregunta, consulta_id,
+		{
+			"etiqueta": salida["etiqueta"],
+			"operaciones": salida["operaciones"],
+			"pasos": len(salida["pasos"]),
+			"consultas_extra": len(consultas_ejecutadas),
+			"formula": salida["formula"][:500],
+		},
+	)
+	return {
+		"resultado": nuevo,
+		"tabla": {"columnas": salida["columnas"], "filas": salida["filas"]},
+		"titulo": salida["etiqueta"],
+		"formula": salida["formula"],
+		"unidad": salida["unidad"],
+		"pasos": salida["pasos"],
+		"supuestos": salida["supuestos"],
+		"consultas": consultas_ejecutadas,
+		"publico": publico,
+		"bd_ms_extra": bd_ms_extra,
+		"valor": salida["valor"],
+	}
+
+
+def _registrar_evento_plan(tipo, pregunta, consulta_id, detalle=None):
+	try:
+		_observabilidad.registrar_evento(
+			tipo,
+			severidad="Info" if tipo == "plan_calculo_ejecutado" else "Advertencia",
+			pregunta=pregunta or "",
+			consulta_id=consulta_id or "",
+			operacion="plan_calculo",
+			detalle=detalle or {},
+		)
+	except Exception:
+		pass
+
+
 def _verificar_contrato_spec(
-	spec, pregunta, descomposicion=None, interpretacion=None, pregunta_det=None
+	spec, pregunta, descomposicion=None, interpretacion=None, pregunta_det=None,
+	consulta_id=None, user=None, alcance=None,
 ):
 	"""Puerta obligatoria (Fase 4): valida, repara o reemplaza por el genérico.
 
@@ -18209,6 +21626,12 @@ def _verificar_contrato_spec(
 	"""
 	if not isinstance(spec, dict) or spec.get("out_of_scope") or spec.get("respuesta_directa"):
 		return spec, None, None, False
+	if isinstance(spec.get("plan_calculo"), dict):
+		return _verificar_contrato_plan_calculo(
+			spec, pregunta, descomposicion=descomposicion,
+			interpretacion=interpretacion, pregunta_det=pregunta_det,
+			consulta_id=consulta_id, user=user, alcance=alcance,
+		)
 	if descomposicion is None:
 		descomposicion = _descomposicion_semantica(pregunta_det or pregunta)
 	doctype = spec.get("doctype") or "Pieza"
@@ -18216,6 +21639,7 @@ def _verificar_contrato_spec(
 		pregunta, descomposicion, interpretacion, doctype=doctype
 	)
 	resultado = _contrato.validar_spec(spec, obligaciones, interpretacion)
+	resultado_inicial = resultado
 	reparado = False
 	rango = _periodo_del_spec(spec)
 	if not rango:
@@ -18279,7 +21703,56 @@ def _verificar_contrato_spec(
 			primer_alias = _alias_de_medida_por_orden(spec, pregunta)
 			if primer_alias:
 				spec["order_by"] = [{"field": primer_alias, "dir": "desc"}]
+	contexto_invariantes = _contexto_invariantes(
+		marco, obligaciones, descomposicion, interpretacion, doctype, rango,
+		pregunta=pregunta, user=user, alcance=alcance,
+	)
+	spec, resultado_invariantes, invariante_reparado = _verificar_invariantes_spec(
+		spec, contexto_invariantes, pregunta=pregunta or "",
+		consulta_id=consulta_id or "", user=user,
+	)
+	if invariante_reparado:
+		reparado = True
+	resultado["invariantes"] = resultado_invariantes
 	_registrar_observacion_contrato(resultado, reparado=reparado)
+	try:
+		if not resultado.get("cumple"):
+			_observabilidad.registrar_evento(
+				"contrato_incumplido",
+				severidad="Critica",
+				pregunta=pregunta or "",
+				consulta_id=consulta_id or "",
+				operacion="contrato",
+				detalle={
+					"faltantes": [
+						ob.get("id") or ob.get("tipo")
+						for ob in (resultado_inicial.get("faltantes") or [])[:10]
+						if isinstance(ob, dict)
+					],
+					"violaciones": [
+						ob.get("id") or ob.get("tipo")
+						for ob in (resultado_inicial.get("violaciones") or [])[:10]
+						if isinstance(ob, dict)
+					],
+				},
+			)
+		elif reparado:
+			_observabilidad.registrar_evento(
+				"contrato_reparado",
+				severidad="Advertencia",
+				pregunta=pregunta or "",
+				consulta_id=consulta_id or "",
+				operacion="contrato",
+				detalle={
+					"faltantes_previos": [
+						ob.get("id") or ob.get("tipo")
+						for ob in (resultado_inicial.get("faltantes") or [])[:10]
+						if isinstance(ob, dict)
+					]
+				},
+			)
+	except Exception:
+		pass
 	if not resultado.get("cumple") and CONTRATO_BLOQUEANTE:
 		faltan = ", ".join(
 			str(ob.get("id") or ob.get("tipo"))
@@ -18449,8 +21922,7 @@ def _preparar_spec_interpretado(spec, periodo, pregunta, desde, hasta, interpret
 				"alias": "pendientes",
 				"filtros": {
 					"recolectable": ["=", 1],
-					"id_estatus": ["is", "empty"],
-					"fecha_hora_recoleccion": ["is", "empty"],
+					**_estatus_semantico.filtros_pendientes(),
 				},
 			}
 		]
@@ -18496,11 +21968,10 @@ def _preparar_spec_interpretado(spec, periodo, pregunta, desde, hasta, interpret
 		if campos:
 			spec["group_by"] = campos[:3]
 
-	if doctype == "Pieza" and medida == "efectividad" and spec.get("group_by"):
-		_aplicar_minimo_ingresadas(spec, texto)
-		minimo = (interpretacion or {}).get("min_ingresadas")
-		if isinstance(minimo, int) and not isinstance(minimo, bool) and minimo >= 1:
-			spec["min_ingresadas"] = minimo
+	if doctype == "Pieza" and medida == "efectividad":
+		# El mínimo solo lo activa un número escrito por la persona en la
+		# pregunta original; la interpretación no inventa cortes.
+		_aplicar_minimo_ingresadas(spec, pregunta)
 	# El orden y el límite que el agente leyó ("top 10", "de mayor a menor")
 	# mandan sobre los que el modelo haya puesto por inercia en el spec. En
 	# efectividad el orden lo decide `_completar_efectividad` según la pregunta.
@@ -18530,6 +22001,10 @@ def _preparar_spec_interpretado(spec, periodo, pregunta, desde, hasta, interpret
 	# que importa: el gráfico se puede pedir después.
 	spec.pop("render_chart", None)
 	spec = _sanear_order_by(spec)
+	spec = _garantizar_medida_determinista(
+		spec, pregunta, desde, hasta, interpretacion=interpretacion
+	)
+	spec = _canonizar_filtros_catalogo(spec)
 	return spec
 
 
@@ -18614,8 +22089,7 @@ def _aplicar_supervision_interpretacion(spec, interpretacion, pregunta):
 					"alias": "pendientes",
 					"filtros": {
 						"recolectable": ["=", 1],
-						"id_estatus": ["is", "empty"],
-						"fecha_hora_recoleccion": ["is", "empty"],
+						**_estatus_semantico.filtros_pendientes(),
 					},
 				}
 			]
@@ -18665,11 +22139,10 @@ def _aplicar_supervision_interpretacion(spec, interpretacion, pregunta):
 			spec["group_by"] = campos[:3]
 			cambio = True
 
-	if doctype == "Pieza" and medida == "efectividad" and spec.get("group_by"):
-		_aplicar_minimo_ingresadas(spec, texto)
-		minimo = interpretacion.get("min_ingresadas")
-		if isinstance(minimo, int) and not isinstance(minimo, bool) and minimo >= 1:
-			spec["min_ingresadas"] = minimo
+	if doctype == "Pieza" and medida == "efectividad":
+		# El mínimo solo lo activa un número escrito por la persona en la
+		# pregunta original; la interpretación no inventa cortes.
+		_aplicar_minimo_ingresadas(spec, pregunta)
 	limite = interpretacion.get("limite")
 	if (
 		isinstance(limite, int)
@@ -18709,6 +22182,305 @@ def _respuesta_error_spec(error, consulta_id, interpretacion=None):
 	}
 
 
+def _registrar_traza_interpretacion(evento, **datos):
+	"""Bitácora estructurada de decisiones de interpretación (no bloquea)."""
+	try:
+		contenido = {"evento": evento, **datos}
+		frappe.logger("molduplastic_ia.interpretacion").info(
+			json.dumps(contenido, ensure_ascii=False, default=str)
+		)
+	except Exception:
+		pass
+	try:
+		if evento == "desacuerdo_interpretacion":
+			_observabilidad.registrar_evento(
+				"desacuerdo_interpretacion",
+				severidad="Advertencia",
+				pregunta=datos.get("pregunta") or "",
+				operacion="interpretacion",
+				medida_esperada=datos.get("medida_esperada") or "",
+				medida_final=datos.get("medida_propuesta") or "",
+				detalle={
+					"fuente": datos.get("fuente") or "",
+					"medida_esperada": datos.get("medida_esperada") or "",
+					"medida_propuesta": datos.get("medida_propuesta") or "",
+				},
+			)
+		elif evento == "medida_reparada":
+			_observabilidad.registrar_evento(
+				"medida_reparada",
+				severidad="Info",
+				pregunta=datos.get("pregunta") or "",
+				operacion="interpretacion",
+				medida_esperada=datos.get("medida_esperada") or "",
+				medida_final=datos.get("alias_antes") or "",
+				detalle={
+					"alias_antes": datos.get("alias_antes") or [],
+					"medida_esperada": datos.get("medida_esperada") or "",
+				},
+			)
+	except Exception:
+		pass
+
+
+def _pregunta_tiene_medida_propia(pregunta):
+	"""Familias que sustituyen la medida única por tabla/serie/mezcla propia."""
+	texto = _sin_acentos(pregunta or "")
+	if not texto or "no recolectadas en periodo" in texto:
+		return True
+	detectores = (
+		_pide_mezcla_medidas,
+		_pide_categorias_multiples,
+		_pide_formula,
+		_pide_metrica,
+		_pide_resumen,
+		_pide_ficha_taller,
+		_pide_porcentaje_de_categorias,
+		_pide_porcentaje_por_dimension,
+		_pide_mapa_efectividad,
+		_pide_mezcla_volumen_efectividad,
+		_pide_recoleccion_por_bloque,
+		_pide_semanas,
+		_pide_anomalias,
+		_comparacion_clasificada,
+		_pide_crecimiento_siniestros,
+		_pide_crecimiento_periodos,
+		_pide_crecimiento_dimension,
+		_pide_prioridad_pendientes,
+		_pide_piezas_caras,
+		_pide_piezas_con_precio,
+		_pide_solo_precios,
+		_pide_top_precio_de_taller,
+		_pide_listado_ingreso,
+		_pide_listado_no_recolectadas,
+		_pide_piezas_por_estatus,
+		_pide_conteo_piezas_estatus,
+		_pide_piezas_de_taller,
+		_pide_conteo_piezas_taller,
+		_pide_siniestros_pendientes,
+		_pide_siniestros_por_cdr,
+		_pide_preferencia_region,
+		_pide_marcas_accidentadas,
+		_pide_pais_origen,
+		_pide_anios_modelo,
+		_pide_submarcas_danadas,
+		_pide_piezas_mas_danadas,
+		_pide_filtro_danadas,
+		_pide_tabla_comparativa,
+		_perfil_medida_valor,
+	)
+	for detector in detectores:
+		try:
+			if detector(pregunta):
+				return True
+		except Exception:
+			continue
+	return False
+
+
+def _canonizar_condicion_catalogo(campo, cond, indice):
+	"""Lleva un valor de filtro a la grafía canónica del catálogo."""
+	if not isinstance(cond, (list, tuple)) or len(cond) < 2 or not indice:
+		return cond
+	op = str(cond[0] or "").lower()
+	if op not in ("=", "!=", "in", "not_in"):
+		return cond
+
+	def _valor(valor):
+		if not isinstance(valor, str):
+			return valor
+		texto = valor.strip()
+		claves = []
+		if campo == "parte_pieza":
+			claves.append(_sin_acentos(str(_parte_base(texto))).upper())
+		claves.append(_sin_acentos(texto).upper())
+		for clave in claves:
+			if clave in indice:
+				canonico = indice[clave]
+				# En marcas/talleres/submarcas el nombre propio puede venir ya
+				# en su grafía legible ("Nissan"); se conserva si solo difiere
+				# la caja. Parte/estado/plaza sí se llevan a la grafía del
+				# catálogo (FARO, Yucatán, MTY).
+				if (
+					campo in ("marca", "taller_asignado", "tipo")
+					and texto.lower() == canonico.lower()
+				):
+					return texto
+				return canonico
+		return valor
+
+	if op in ("in", "not_in") and isinstance(cond[1], list):
+		return [cond[0], [_valor(v) for v in cond[1]]]
+	return [cond[0], _valor(cond[1])]
+
+
+def _canonizar_filtros_catalogo(spec):
+	"""Normaliza filtros de catálogo (parte, estado, marca, taller, plaza, tipo)."""
+	if not isinstance(spec, dict) or spec.get("doctype") not in (None, "Pieza"):
+		return spec
+	campos = set()
+	for filtros in [spec.get("filters")] + [
+		agg.get("filtros")
+		for agg in spec.get("aggregations") or []
+		if isinstance(agg, dict)
+	]:
+		if isinstance(filtros, dict):
+			campos.update(filtros)
+	candidatos = {
+		"parte_pieza",
+		"estadolocalidad",
+		"marca",
+		"taller_asignado",
+		"id_plaza",
+		"tipo",
+	}
+	campos &= candidatos
+	if not campos:
+		return spec
+	fuentes = {}
+	try:
+		if "parte_pieza" in campos:
+			fuentes["parte_pieza"] = _valores_parte_pieza()
+		restantes = campos - {"parte_pieza"}
+		if restantes:
+			catalogos = _catalogos_de_valores()
+			for campo in restantes:
+				fuentes[campo] = catalogos.get(campo) or []
+	except Exception:
+		return spec
+	if not fuentes:
+		return spec
+	indices = {}
+	for campo, valores in fuentes.items():
+		indice = {}
+		for valor in valores or []:
+			if valor in (None, ""):
+				continue
+			indice.setdefault(_sin_acentos(str(valor)).upper(), str(valor))
+		indices[campo] = indice
+	if not any(indices.values()):
+		return spec
+
+	def _normalizar(filtros):
+		if not isinstance(filtros, dict):
+			return filtros
+		salida = dict(filtros)
+		for campo, indice in indices.items():
+			if campo in salida:
+				salida[campo] = _canonizar_condicion_catalogo(
+					campo, salida[campo], indice
+				)
+		return salida
+
+	if isinstance(spec.get("filters"), dict):
+		spec["filters"] = _normalizar(spec["filters"])
+	for agg in spec.get("aggregations") or []:
+		if isinstance(agg, dict) and isinstance(agg.get("filtros"), dict):
+			agg["filtros"] = _normalizar(agg["filtros"])
+	return spec
+
+
+def _reparar_medida_semantica(spec, medida, desde=None, hasta=None):
+	"""Reemplaza las agregaciones por la definición canónica de la medida."""
+	rango = _periodo_del_spec(spec)
+	if not rango:
+		if desde and hasta:
+			rango = (desde, hasta)
+		else:
+			rango = _periodo_mes_actual()
+	desde_r, hasta_r = rango
+	filtros = dict(spec.get("filters") or {})
+	for campo in (
+		"fecha_hora_carga",
+		"fecha_hora_recoleccion",
+		"recolectable",
+		"id_estatus",
+	):
+		filtros.pop(campo, None)
+	spec["filters"] = filtros
+	spec["fields"] = []
+	spec["aggregations"] = _aggs_genericas_de_medida(medida, desde_r, hasta_r)
+	spec.pop("render_chart", None)
+	if medida != "efectividad":
+		spec.pop("min_ingresadas", None)
+	spec = _sanear_order_by(spec)
+	if (
+		medida != "efectividad"
+		and spec.get("group_by")
+		and not spec.get("order_by")
+	):
+		aggs = [a for a in (spec.get("aggregations") or []) if isinstance(a, dict)]
+		alias = str(aggs[0].get("alias") or "") if aggs else ""
+		if alias:
+			spec["order_by"] = [{"field": alias, "dir": "desc"}]
+	return spec
+
+
+def _garantizar_medida_determinista(
+	spec, pregunta, desde=None, hasta=None, supervision=None, interpretacion=None
+):
+	"""Bloquea la medida canónica explícita contra el spec del modelo/agente.
+
+	Si la descomposición determinista reconoce una medida de negocio (por
+	ejemplo `no_recolectadas` por «no han sido recolectados») y el spec terminó
+	con otra medida u otra estructura, se repara con las agregaciones canónicas
+	conservando los filtros de valor, la agrupación y el orden.
+	"""
+	if (
+		not isinstance(spec, dict)
+		or spec.get("out_of_scope")
+		or spec.get("respuesta_directa")
+		or spec.get("aclaracion")
+		or spec.get("doctype") not in (None, "Pieza")
+		or spec.get("fields")
+	):
+		return spec
+	try:
+		descomposicion = _descomposicion.descomponer(pregunta or "")
+	except Exception:
+		return spec
+	esqueleto = _interpretacion_semantica.crear_esqueleto(descomposicion)
+	esperada = esqueleto.get("medida")
+	if not esperada or not esqueleto.get("bloqueada"):
+		return spec
+	if _pregunta_tiene_medida_propia(pregunta):
+		return spec
+	for etiqueta, fuente in (
+		("supervision", supervision),
+		("interpretacion", interpretacion),
+	):
+		if not isinstance(fuente, dict):
+			continue
+		propuesta = str(fuente.get("medida") or "").strip().lower()
+		if propuesta and propuesta not in ("otra", esperada):
+			_registrar_traza_interpretacion(
+				"desacuerdo_interpretacion",
+				fuente=etiqueta,
+				pregunta=str(pregunta or "")[:500],
+				medida_esperada=esperada,
+				medida_propuesta=propuesta,
+			)
+	comparacion = _interpretacion_semantica.comparar(spec, esqueleto)
+	if comparacion["cumple"]:
+		return spec
+	_registrar_traza_interpretacion(
+		"medida_reparada",
+		pregunta=str(pregunta or "")[:500],
+		medida_esperada=esperada,
+		alias_antes=comparacion["medida_final"],
+	)
+	spec = _reparar_medida_semantica(spec, esperada, desde, hasta)
+	despues = _interpretacion_semantica.comparar(spec, esqueleto)
+	_registrar_traza_interpretacion(
+		"medida_reparada_resultado",
+		pregunta=str(pregunta or "")[:500],
+		medida_esperada=esperada,
+		alias_despues=despues["medida_final"],
+		cumple=despues["cumple"],
+	)
+	return spec
+
+
 def _preparar_spec(
 	spec, pregunta_det, periodo, pregunta, desde, hasta, interpretacion=None,
 	supervision=None, accion_contextual=None,
@@ -18727,6 +22499,20 @@ def _preparar_spec(
 	lo que falte (`_aplicar_supervision_interpretacion`), antes de fijar el
 	período.
 	"""
+	if isinstance(spec, dict) and isinstance(spec.get("plan_calculo"), dict):
+		# Fase 11: el plan de cálculo trae su propia consulta base y consultas
+		# extra validadas por contrato; los completers de familias no deben
+		# reescribir el spec que el plan referencia. Solo se normaliza el campo
+		# de fecha y se aplica el período.
+		spec = normalizar_ingreso(spec)
+		spec = _aplicar_periodo(spec, periodo, pregunta, desde, hasta)
+		for consulta in spec["plan_calculo"].get("consultas") or []:
+			if isinstance(consulta, dict) and isinstance(consulta.get("spec"), dict):
+				extra = normalizar_ingreso(consulta["spec"])
+				consulta["spec"] = _aplicar_periodo(
+					extra, periodo, pregunta, desde, hasta
+				)
+		return _sanear_order_by(spec)
 	if interpretacion is not None:
 		return _preparar_spec_interpretado(
 			spec, periodo, pregunta, desde, hasta, interpretacion
@@ -18756,6 +22542,18 @@ def _preparar_spec(
 	# modelo devolvió el campo viejo, se reescribe antes de los completers para
 	# que también ellos (período, efectividad, resumen) lo vean.
 	spec = normalizar_ingreso(spec)
+	spec = _completar_tendencia_efectividad(spec, pregunta_det)
+	if supervision is None and _pide_medidas_solicitadas_multiples(pregunta_det):
+		# Consulta de varias medidas: una sola ruta estructural. Se aplican
+		# solo los filtros de la pregunta y el constructor canónico de la
+		# lista tipada; no se recorren las familias de una medida suelta.
+		spec = _completar_valor_especifico(spec, pregunta_det)
+		spec = _completar_region(spec, pregunta_det)
+		spec = _completar_valores_multiples(spec, pregunta_det)
+		spec = _completar_medidas_solicitadas(spec, pregunta_det)
+		spec = _aplicar_correccion_filtros(spec, pregunta_det)
+		spec = _canonizar_filtros_catalogo(spec)
+		return _aplicar_periodo(spec, periodo, pregunta, desde, hasta)
 	spec = _completar_mezcla_medidas(spec, pregunta_det)
 	spec = _completar_efectividad(spec, pregunta_det)
 	spec = _completar_mapa_efectividad(spec, pregunta_det)
@@ -18814,6 +22612,7 @@ def _preparar_spec(
 	spec = _completar_columnas(spec, pregunta_det)
 	spec = _completar_metrica(spec, pregunta_det)
 	spec = _completar_formula(spec, pregunta_det)
+	spec = _completar_medidas_solicitadas(spec, pregunta_det)
 	spec = _sanear_order_by(spec)
 	if supervision is not None:
 		spec = _aplicar_supervision_interpretacion(spec, supervision, pregunta)
@@ -18823,7 +22622,12 @@ def _preparar_spec(
 		spec = _completar_medida_con_valor(spec, pregunta)
 		spec = _completar_metrica(spec, pregunta_det)
 		spec = _completar_formula(spec, pregunta_det)
+		spec = _completar_medidas_solicitadas(spec, pregunta_det)
 	spec = _aplicar_correccion_filtros(spec, pregunta_det)
+	spec = _garantizar_medida_determinista(
+		spec, pregunta_det, desde, hasta, supervision=supervision
+	)
+	spec = _canonizar_filtros_catalogo(spec)
 	return _aplicar_periodo(spec, periodo, pregunta, desde, hasta)
 
 
@@ -18897,27 +22701,55 @@ def _requiere_capa_semantica(pregunta_det, intencion):
 	preguntas `general`, o sea, en las que ninguna regla propia reconoció y que
 	por tanto van al modelo sin un spec armado en código.
 	"""
-	return intencion == "general"
+	return _orquestacion.requiere_llm_semantico(intencion)
 
 
 def _reintentar_spec_invalida(
 	pregunta, pregunta_det, historial, intencion, periodo, desde, hasta, user, alcance,
 	consulta_id, aseguradora_log, interpretar=False, descomposicion=None,
 	experimental=False, contexto_seguimiento=None, resumen_conversacion=None,
+	spec_previo=None, error_previo="",
 ):
 	"""Reintenta el spec con el rol Profundo cuando el primero no validó.
 
 	Devuelve `(spec, info, resultado)` o None. No toca el spec original: `ask`
-	decide si reemplaza la respuesta. El reintento recompone el spec completo
-	(completers y período) porque el modelo nuevo puede traer otra forma.
+	decide si reemplaza la respuesta. Si hay `spec_previo` y `error_previo`, la
+	primera tentativa es una **reparación asistida** por LLM con el error de
+	contrato/invariantes como contexto; si no está disponible o falla, sigue el
+	reintento normal con el rol Profundo. El resultado se recompone y se vuelve
+	a validar (IR, whitelist, contrato e invariantes) antes de ejecutar.
 	"""
 	try:
-		spec, info = generate_spec(
-			pregunta.strip(), historial=historial, ruta="Profundo", intencion=intencion,
-			interpretar=interpretar, descomposicion=descomposicion,
-			contexto_seguimiento=contexto_seguimiento,
-			resumen_conversacion=resumen_conversacion,
-		)
+		spec = info = None
+		asistido = False
+		if spec_previo and error_previo and not experimental:
+			try:
+				spec, info = reparar_spec_asistido(
+					pregunta.strip(),
+					spec_previo,
+					error_previo,
+					ruta="Profundo",
+					intencion=intencion,
+					interpretar=interpretar,
+					descomposicion=descomposicion,
+					contexto_seguimiento=contexto_seguimiento,
+					resumen_conversacion=resumen_conversacion,
+					historial=historial,
+					consulta_id=consulta_id,
+				)
+				asistido = isinstance(spec, dict)
+			except (LLMConfigError, LLMProviderError):
+				spec = info = None
+		if not isinstance(spec, dict) or not isinstance(info, dict):
+			spec, info = generate_spec(
+				pregunta.strip(), historial=historial, ruta="Profundo", intencion=intencion,
+				interpretar=interpretar, descomposicion=descomposicion,
+				contexto_seguimiento=contexto_seguimiento,
+				resumen_conversacion=resumen_conversacion,
+				consulta_id=consulta_id,
+			)
+		if asistido and isinstance(info, dict):
+			info["reparacion_asistida"] = True
 		if info.get("aclaracion"):
 			return None
 		interpretacion = None
@@ -18974,6 +22806,9 @@ def _reintentar_spec_invalida(
 			descomposicion=descomposicion,
 			interpretacion=(interpretacion if interpretar else None),
 			pregunta_det=pregunta_det,
+			consulta_id=consulta_id,
+			user=user,
+			alcance=alcance,
 		)
 		info["contrato"] = _contrato_trazabilidad(
 			_marco_ret, _resultado_ret, reparado=_reparado_ret
@@ -18982,6 +22817,7 @@ def _reintentar_spec_invalida(
 			interpretacion = dict(interpretacion)
 			interpretacion["contrato"] = info["contrato"]
 			info["interpretacion"] = interpretacion
+		spec = _estatus_semantico.pivotar_spec(spec)
 		resultado = ejecutar(spec, user, alcance=alcance)
 	except (LLMConfigError, LLMProviderError, SpecInvalida, frappe.PermissionError) as e:
 		_log_llamada(
@@ -19075,6 +22911,277 @@ def _etiqueta_medida_code(analisis):
 	return str(analisis.get("medida") or "piezas").replace("_", " ")
 
 
+def _etiqueta_de_punto_serie(punto):
+	if not isinstance(punto, dict):
+		return ""
+	return str(punto.get("etiqueta") or punto.get("periodo") or "")
+
+
+def _notas_de_serie_temporal(serie):
+	puntos = [p for p in (serie or {}).get("puntos") or [] if isinstance(p, dict)]
+	notas = []
+	parcial = (serie or {}).get("periodo_parcial")
+	if parcial:
+		etiqueta = next(
+			(
+				_etiqueta_de_punto_serie(p)
+				for p in puntos
+				if str(p.get("periodo")) == str(parcial)
+			),
+			str(parcial),
+		)
+		notas.append(f"{etiqueta} está incompleto y no se compara como período cerrado")
+	faltantes = [str(x) for x in (serie or {}).get("periodos_faltantes") or [] if str(x)]
+	if faltantes:
+		notas.append("sin datos en " + ", ".join(faltantes[:6]))
+	return "Nota: " + "; ".join(notas) + "." if notas else ""
+
+
+def _lectura_serie_efectividad_code(serie):
+	"""Lectura temporal de efectividad: evolución, extremos con base y huecos."""
+	puntos = [
+		p for p in (serie or {}).get("puntos") or []
+		if isinstance(p, dict) and p.get("efectividad_pct") is not None
+	]
+	if len(puntos) < 2:
+		return []
+	primero, ultimo = puntos[0], puntos[-1]
+	tendencia = (serie or {}).get("tendencia") or {}
+	cambio = tendencia.get("cambio_pp")
+	texto = (
+		f"La serie va de {_etiqueta_de_punto_serie(primero)} "
+		f"({_texto_pct_code(primero.get('efectividad_pct'))}) a "
+		f"{_etiqueta_de_punto_serie(ultimo)} "
+		f"({_texto_pct_code(ultimo.get('efectividad_pct'))})"
+	)
+	if cambio is not None:
+		if abs(float(cambio)) < 0.05:
+			texto += ", sin cambio acumulado"
+		else:
+			texto += f"; cambio acumulado de {float(cambio):+.1f} pp"
+	direccion = str(tendencia.get("direccion") or "")
+	direccion_txt = {"creciente": "al alza", "decreciente": "a la baja"}.get(direccion)
+	if direccion_txt:
+		texto += f" (tendencia {direccion_txt})"
+	bullets = [texto + "."]
+	mejor = (serie or {}).get("mejor") or {}
+	peor = (serie or {}).get("peor") or {}
+	extremo_txt = ""
+	if mejor and peor and mejor.get("etiqueta") != peor.get("etiqueta"):
+		extremo_txt = (
+			f"El mejor período con base suficiente fue {mejor.get('etiqueta')} "
+			f"({_texto_pct_code(mejor.get('efectividad_pct'))}) y el peor "
+			f"{peor.get('etiqueta')} ({_texto_pct_code(peor.get('efectividad_pct'))})."
+		)
+	elif mejor:
+		extremo_txt = (
+			f"El mejor período con base suficiente fue {mejor.get('etiqueta')} "
+			f"({_texto_pct_code(mejor.get('efectividad_pct'))})."
+		)
+	nota = _notas_de_serie_temporal(serie)
+	segundo = " ".join(parte for parte in (extremo_txt, nota) if parte)
+	if segundo:
+		bullets.append(segundo)
+	return bullets[:2]
+
+
+def _etiqueta_punto_tendencia(punto):
+	if not isinstance(punto, dict):
+		return ""
+	return str(
+		punto.get("etiqueta")
+		or _mes_legible(punto.get("periodo"))
+		or punto.get("periodo")
+		or ""
+	)
+
+
+def _lectura_tendencia_code(analisis):
+	"""Puntos de “Lo que veo” para una tendencia (serie mensual, no escalar)."""
+	analisis = analisis if isinstance(analisis, dict) else {}
+	serie = analisis.get("serie") or {}
+	tendencia = analisis.get("tendencia") or {}
+	puntos = [
+		p for p in (serie.get("puntos") or [])
+		if isinstance(p, dict) and p.get("efectividad_pct") is not None
+	]
+	elegibles = [p for p in puntos if p.get("base_suficiente")]
+	if not puntos:
+		return []
+	bullets = []
+	if len(elegibles) < 2:
+		etiqueta = _etiqueta_punto_tendencia(puntos[-1])
+		bullets.append(
+			f"La serie tiene {len(puntos)} mes(es) con datos "
+			f"(último: {etiqueta}, {_texto_pct_code(puntos[-1].get('efectividad_pct'))}); "
+			"no hay dos períodos elegibles para concluir una tendencia."
+		)
+		return bullets
+	primero, ultimo = elegibles[0], elegibles[-1]
+	cambio = tendencia.get("cambio_pp")
+	direccion = {
+		"creciente": "al alza",
+		"decreciente": "a la baja",
+	}.get(str(tendencia.get("direccion") or ""), "estable")
+	texto = (
+		f"La tendencia se calcula con {len(elegibles)} meses elegibles: de "
+		f"{_etiqueta_punto_tendencia(primero)} "
+		f"({_texto_pct_code(primero.get('efectividad_pct'))}) a "
+		f"{_etiqueta_punto_tendencia(ultimo)} "
+		f"({_texto_pct_code(ultimo.get('efectividad_pct'))})"
+	)
+	if cambio is not None:
+		if abs(float(cambio)) < 0.05:
+			texto += ", sin cambio acumulado"
+		else:
+			texto += f", cambio acumulado de {float(cambio):+.1f} pp"
+	texto += f" (tendencia {direccion})."
+	umbral = tendencia.get("umbral_pp")
+	if tendencia.get("relevante") is False and umbral is not None:
+		texto += (
+			f" El cambio no supera el umbral de {float(umbral):.1f} pp: "
+			"no hay evidencia de un cambio relevante."
+		)
+	elif tendencia.get("relevante") is True and umbral is not None:
+		texto += f" El cambio supera el umbral de {float(umbral):.1f} pp."
+	bullets.append(texto)
+	formulas = sorted(
+		analisis.get("formulas") or [],
+		key=lambda f: (f.get("prioridad") or 50, str(f.get("id") or "")),
+	)
+	for formula in formulas:
+		if formula.get("seccion") != "lo_que_veo" or not formula.get("lectura"):
+			continue
+		bullets.append(str(formula["lectura"]))
+		if len(bullets) >= 4:
+			break
+	mejor = serie.get("mejor") or {}
+	peor = serie.get("peor") or {}
+	if mejor.get("etiqueta") and peor.get("etiqueta") and len(bullets) < 5:
+		if mejor.get("etiqueta") == peor.get("etiqueta"):
+			bullets.append(
+				f"El mes elegible con mayor efectividad y el de menor coinciden: "
+				f"{_etiqueta_punto_tendencia(mejor)} "
+				f"({_texto_pct_code(mejor.get('efectividad_pct'))})."
+			)
+		else:
+			bullets.append(
+				f"El mejor mes elegible fue {_etiqueta_punto_tendencia(mejor)} "
+				f"({_texto_pct_code(mejor.get('efectividad_pct'))}) y el peor "
+				f"{_etiqueta_punto_tendencia(peor)} "
+				f"({_texto_pct_code(peor.get('efectividad_pct'))})."
+			)
+	return bullets[:5]
+
+
+def _seguimiento_tendencia_code(analisis):
+	"""Puntos de “Seguimiento” para una tendencia: último cambio y suavizados."""
+	analisis = analisis if isinstance(analisis, dict) else {}
+	seg = analisis.get("seguimiento") or {}
+	if not isinstance(seg, dict) or seg.get("tipo") != "tendencia":
+		return []
+	bullets = []
+	ultimo = seg.get("ultimo_elegible") or {}
+	anterior = seg.get("anterior_elegible") or {}
+	if ultimo and anterior and seg.get("n_elegibles", 0) >= 2:
+		cambios = seg.get("cambios_elegibles") or []
+		cambio = cambios[-1].get("variacion_pp") if cambios else None
+		if cambio is None:
+			cambio = _calc.puntos_pp(ultimo.get("pct"), anterior.get("pct"))
+		texto = (
+			f"El último mes elegible es {_etiqueta_punto_tendencia(ultimo)} "
+			f"({_texto_pct_code(ultimo.get('pct'))}); frente a "
+			f"{_etiqueta_punto_tendencia(anterior)} "
+			f"({_texto_pct_code(anterior.get('pct'))}) cambió "
+			f"{float(cambio or 0):+.1f} pp"
+		)
+		racha = seg.get("racha") or {}
+		if (racha.get("periodos") or 0) >= 2 and racha.get("direccion"):
+			texto += (
+				f"; suma {racha['periodos']} meses consecutivos "
+				f"{racha['direccion']}"
+			)
+		texto += "."
+		bullets.append(texto)
+	formulas = sorted(
+		analisis.get("formulas") or [],
+		key=lambda f: (f.get("prioridad") or 50, str(f.get("id") or "")),
+	)
+	for formula in formulas:
+		if formula.get("seccion") != "seguimiento" or not formula.get("lectura"):
+			continue
+		bullets.append(str(formula["lectura"]))
+		if len(bullets) >= 4:
+			break
+	return bullets[:4]
+
+
+def _inferencias_tendencia_code(analisis):
+	"""Cautelas y observaciones de tendencia para “Ojo con esto”."""
+	analisis = analisis if isinstance(analisis, dict) else {}
+	formulas = sorted(
+		analisis.get("formulas") or [],
+		key=lambda f: (f.get("prioridad") or 50, str(f.get("id") or "")),
+	)
+	return [
+		str(formula["lectura"])
+		for formula in formulas
+		if formula.get("seccion") == "ojo" and formula.get("lectura")
+	]
+
+
+def _lectura_serie_medida_code(serie, etiqueta, dinero=False):
+	"""Lectura temporal de un conteo, monto o promedio por período."""
+	puntos = [
+		p for p in (serie or {}).get("puntos") or []
+		if isinstance(p, dict) and p.get("valor") is not None
+	]
+	if len(puntos) < 2:
+		return []
+	primero, ultimo = puntos[0], puntos[-1]
+	tendencia = (serie or {}).get("tendencia") or {}
+	texto = (
+		f"La serie de {etiqueta} va de {_etiqueta_de_punto_serie(primero)} "
+		f"({_texto_numero_code(primero.get('valor'), dinero)}) a "
+		f"{_etiqueta_de_punto_serie(ultimo)} "
+		f"({_texto_numero_code(ultimo.get('valor'), dinero)})"
+	)
+	cambio_pct = tendencia.get("cambio_pct")
+	cambio = tendencia.get("cambio")
+	if cambio_pct is not None and abs(float(cambio_pct)) >= 0.05:
+		texto += f"; cambio acumulado de {float(cambio_pct):+.1f}%"
+	elif cambio is not None and abs(float(cambio)) >= 0.05:
+		texto += (
+			f"; cambio acumulado de "
+			f"{_texto_numero_code(abs(float(cambio)), dinero)} "
+			f"{'más' if float(cambio) > 0 else 'menos'}"
+		)
+	direccion = str(tendencia.get("direccion") or "")
+	direccion_txt = {"creciente": "al alza", "decreciente": "a la baja"}.get(direccion)
+	if direccion_txt:
+		texto += f" (tendencia {direccion_txt})"
+	bullets = [texto + "."]
+	mejor = (serie or {}).get("mejor") or {}
+	peor = (serie or {}).get("peor") or {}
+	extremo_txt = ""
+	if mejor and peor and mejor.get("etiqueta") != peor.get("etiqueta"):
+		extremo_txt = (
+			f"El período con mayor {etiqueta} fue {mejor.get('etiqueta')} "
+			f"({_texto_numero_code(mejor.get('valor'), dinero)}) y el de menor "
+			f"{peor.get('etiqueta')} ({_texto_numero_code(peor.get('valor'), dinero)})."
+		)
+	elif mejor:
+		extremo_txt = (
+			f"El período con mayor {etiqueta} fue {mejor.get('etiqueta')} "
+			f"({_texto_numero_code(mejor.get('valor'), dinero)})."
+		)
+	nota = _notas_de_serie_temporal(serie)
+	segundo = " ".join(parte for parte in (extremo_txt, nota) if parte)
+	if segundo:
+		bullets.append(segundo)
+	return bullets[:2]
+
+
 def _lectura_medida_code(analisis, incluir_proyeccion=True, incluir_parcial=True):
 	"""Puntos de “Lo que veo” para un conteo, un monto o una categoría."""
 	tipo = analisis.get("tipo") or "conteo"
@@ -19117,8 +23224,17 @@ def _lectura_medida_code(analisis, incluir_proyeccion=True, incluir_parcial=True
 	if frases:
 		bullets.append(" ".join(frases))
 
+	serie = analisis.get("serie")
+	if isinstance(serie, dict) and serie.get("puntos"):
+		bullets.extend(_lectura_serie_medida_code(serie, etiqueta, dinero))
+		return bullets[:4]
+
 	conc = analisis.get("concentracion")
-	if conc and conc.get("participacion_pct") is not None:
+	rol_dimension = str(analisis.get("rol_dimension") or "").lower()
+	if (
+		conc and conc.get("participacion_pct") is not None
+		and rol_dimension not in ("temporal", "tiempo", "mixto")
+	):
 		principales = _enumerar_code(conc.get("principales") or [])
 		que = "del monto" if dinero else "del total"
 		bullets.append(f"{principales} concentran el {conc['participacion_pct']:.1f}% {que}.")
@@ -19213,6 +23329,44 @@ def _lectura_efectividad_code(
 		f"({_texto_numero_code(total.get('recolectadas'))} de "
 		f"{_texto_numero_code(total.get('ingresadas'))} piezas)."
 	]
+	serie = analisis.get("serie")
+	if isinstance(serie, dict) and any(
+		isinstance(p, dict) and p.get("efectividad_pct") is not None
+		for p in serie.get("puntos") or []
+	):
+		comparativos = analisis.get("comparativos") or {}
+		if con_comparativo:
+			frases = []
+			for clave, etiqueta in (
+				("periodo_anterior", "el período anterior"),
+				("mismo_periodo_ano_anterior", "el mismo período del año anterior"),
+			):
+				comp = comparativos.get(clave) or {}
+				if comp.get("sin_datos") or comp.get("desactivado"):
+					continue
+				pp = comp.get("variacion_pp")
+				if pp is None:
+					continue
+				frente = _referencia_comparativa_code(
+					etiqueta, comp, _texto_pct_code(comp.get("pct"))
+				)
+				if not pp:
+					frases.append(f"{frente}, se mantuvo igual.")
+				else:
+					sentido = "subió" if pp > 0 else "bajó"
+					frases.append(f"{frente}, {sentido} {abs(pp):.1f} pp.")
+			if frases:
+				bullets.append(" ".join(frases))
+		bullets.extend(_lectura_serie_efectividad_code(serie))
+		objetivo = analisis.get("objetivo") or {}
+		brecha = objetivo.get("brecha_pp")
+		if len(bullets) < 4 and brecha is not None:
+			sentido = "por encima" if brecha >= 0 else "por debajo"
+			bullets.append(
+				f"Está {abs(brecha):.1f} pp {sentido} del objetivo de "
+				f"{_texto_numero_code(objetivo.get('valor'))}%."
+			)
+		return bullets[:4]
 	parcial = _frase_periodo_parcial_code(analisis)
 	if incluir_parcial and parcial:
 		bullets.append(parcial)
@@ -19267,7 +23421,11 @@ def _lectura_efectividad_code(
 		)
 
 	conc = analisis.get("concentracion")
-	if conc and conc.get("participacion_pct") is not None:
+	rol_dimension = str(analisis.get("rol_dimension") or "").lower()
+	if (
+		conc and conc.get("participacion_pct") is not None
+		and rol_dimension not in ("temporal", "tiempo", "mixto")
+	):
 		principales = _enumerar_code(conc.get("principales") or [])
 		bullets.append(
 			f"Las no recolectadas se concentran: {principales} explican el "
@@ -19322,7 +23480,11 @@ def _inferencias_code(analisis, con_comparativo=True):
 				"ritmo, no recuperarlo."
 			)
 		conc = analisis.get("concentracion")
-		if conc and conc.get("participacion_pct") is not None:
+		rol = str(analisis.get("rol_dimension") or "").lower()
+		if (
+			conc and conc.get("participacion_pct") is not None
+			and rol not in ("tiempo", "temporal", "mixto")
+		):
 			ideas.append(
 				"Es probable que el resultado dependa de pocos grupos: un cambio "
 				"en ellos mueve la cifra general."
@@ -19340,7 +23502,11 @@ def _inferencias_code(analisis, con_comparativo=True):
 				"o si se concentra en pocos grupos."
 			)
 		conc = analisis.get("concentracion")
-		if conc and conc.get("participacion_pct") is not None:
+		rol = str(analisis.get("rol_dimension") or "").lower()
+		if (
+			conc and conc.get("participacion_pct") is not None
+			and rol not in ("tiempo", "temporal", "mixto")
+		):
 			ideas.append(
 				"El resultado está concentrado en pocos grupos; la gestión de esos "
 				"grupos mueve la mayor parte del total."
@@ -19658,7 +23824,9 @@ def _lectura_en_codigo(pack, con_comparativo=True):
 	analisis = (pack or {}).get("analisis") or {}
 	tipo = analisis.get("tipo")
 	con_seguimiento = bool(analisis.get("seguimiento"))
-	if tipo == "efectividad":
+	if tipo == "tendencia":
+		bullets = _lectura_tendencia_code(analisis)
+	elif tipo == "efectividad":
 		bullets = _lectura_efectividad_code(
 			analisis, con_comparativo, incluir_proyeccion=not con_seguimiento,
 			incluir_parcial=False,
@@ -19689,9 +23857,12 @@ def _lectura_en_codigo(pack, con_comparativo=True):
 		marcas.add("objetivo")
 	if (analisis.get("concentracion") or {}).get("participacion_pct") is not None:
 		marcas.add("concentracion")
-	seguimiento = _seguimiento_code_bullets(
-		analisis, texto_previo="\n".join(bullets), hechos_previos=marcas
-	)
+	if tipo == "tendencia":
+		seguimiento = _seguimiento_tendencia_code(analisis)
+	else:
+		seguimiento = _seguimiento_code_bullets(
+			analisis, texto_previo="\n".join(bullets), hechos_previos=marcas
+		)
 	if seguimiento:
 		for bullet in seguimiento:
 			vistos.update(_cifras_clave_texto(bullet))
@@ -19706,7 +23877,15 @@ def _lectura_en_codigo(pack, con_comparativo=True):
 	causas_pack = None
 	if isinstance(pack, dict) and "causas" in pack:
 		causas_pack = list(pack.get("causas") or [])
-	if causas_pack is not None:
+	if tipo == "tendencia":
+		inferencias = _inferencias_tendencia_code(analisis)
+		for causa in (causas_pack or [])[:1]:
+			if not isinstance(causa, dict):
+				continue
+			texto_causa = _texto_causa_code(causa)
+			if texto_causa:
+				inferencias.append(texto_causa)
+	elif causas_pack is not None:
 		inferencias = []
 		for causa in causas_pack[:3]:
 			if not isinstance(causa, dict):
@@ -19733,15 +23912,42 @@ def _lectura_en_codigo(pack, con_comparativo=True):
 	else:
 		inferencias = _inferencias_code(analisis, con_comparativo)
 	# Los hallazgos y las hipótesis genéricas no repiten lo ya dicho. Las causas
-	# calculadas van primero y tienen prioridad en el bloque.
-	hallazgos_ok = _bullets_sin_repetir(ojo, vistos, vistos_txt)
-	candidatos_ojo = inferencias[:3]
-	for texto in hallazgos_ok:
-		if len(candidatos_ojo) >= 3:
-			break
-		if _texto_normalizado(texto) in {_texto_normalizado(c) for c in candidatos_ojo}:
-			continue
-		candidatos_ojo.append(texto)
+	# calculadas van primero y tienen prioridad en el bloque. En tendencia, las
+	# cautelas detectadas por hallazgos van antes que las lecturas estadísticas y
+	# no se descartan aunque citen una cifra ya usada (p. ej. el R² del ajuste).
+	if tipo == "tendencia":
+		hallazgos_ok = [
+			str(texto).strip()
+			for texto in ojo
+			if str(texto).strip()
+			and _texto_normalizado(texto) not in vistos_txt
+		]
+	else:
+		hallazgos_ok = _bullets_sin_repetir(ojo, vistos, vistos_txt)
+	candidatos_ojo = []
+	if tipo == "tendencia":
+		for texto in hallazgos_ok:
+			if len(candidatos_ojo) >= 3:
+				break
+			candidatos_ojo.append(texto)
+		for texto in inferencias:
+			if len(candidatos_ojo) >= 3:
+				break
+			if _texto_normalizado(texto) in {
+				_texto_normalizado(c) for c in candidatos_ojo
+			}:
+				continue
+			candidatos_ojo.append(texto)
+	else:
+		candidatos_ojo = inferencias[:3]
+		for texto in hallazgos_ok:
+			if len(candidatos_ojo) >= 3:
+				break
+			if _texto_normalizado(texto) in {
+				_texto_normalizado(c) for c in candidatos_ojo
+			}:
+				continue
+			candidatos_ojo.append(texto)
 	if candidatos_ojo:
 		partes.extend(["", "**Ojo con esto**"])
 		partes.extend(f"- {texto}" for texto in candidatos_ojo[:3])
@@ -19750,7 +23956,7 @@ def _lectura_en_codigo(pack, con_comparativo=True):
 		for s in (pack or {}).get("sugerencias") or []
 		if s.get("accion")
 	]
-	if not acciones and causas_pack:
+	if not acciones and causas_pack and tipo != "tendencia":
 		acciones = [
 			c.get("accion") for c in causas_pack[:3]
 			if isinstance(c, dict) and c.get("accion")
@@ -19770,9 +23976,319 @@ def _hay_movimiento_code(analisis):
 			if isinstance(valor, (int, float)) and abs(valor) > 0.0001:
 				return True
 	conc = analisis.get("concentracion") or {}
-	if conc.get("participacion_pct") is not None:
+	rol = str(analisis.get("rol_dimension") or "").lower()
+	if (
+		conc.get("participacion_pct") is not None
+		and rol not in ("temporal", "tiempo", "mixto")
+	):
 		return True
 	return False
+
+
+CAMPOS_ENTIDAD_INDIVIDUAL = {
+	"taller_asignado": ("el taller", "del taller", "Taller"),
+	"id_plaza": ("la plaza", "de la plaza", "Plaza"),
+	"region_pais": ("la región", "de la región", "Región"),
+	"estadolocalidad": ("el estado", "del estado", "Estado"),
+	"marca": ("la marca", "de la marca", "Marca"),
+	"tipo": ("la submarca", "de la submarca", "Submarca"),
+	"parte_pieza": ("el tipo de pieza", "del tipo de pieza", "Tipo de pieza"),
+	"tipo_carga": ("el tipo CDR", "del tipo CDR", "Tipo CDR"),
+	"pais_origen": ("el país de origen", "del país de origen", "País de origen"),
+	"modelo": ("el modelo", "del modelo", "Modelo"),
+	"id_estatus": ("el estatus", "del estatus", "Estatus"),
+	"siniestro": ("el siniestro", "del siniestro", "Siniestro"),
+}
+
+
+def _valor_unico_filtro(cond):
+	"""Valor de un filtro de igualdad/lista de un solo elemento, o ''."""
+	if isinstance(cond, str):
+		return cond.strip()
+	if not isinstance(cond, list) or not cond or isinstance(cond[0], list):
+		return ""
+	op = str(cond[0] or "").lower()
+	if op in ("=", "like") and len(cond) >= 2 and not isinstance(cond[1], dict):
+		return str(cond[1] or "").strip()
+	if op in ("in", "in_like") and len(cond) >= 2 and isinstance(cond[1], (list, tuple)):
+		if len(cond[1]) == 1:
+			return str(cond[1][0] or "").strip()
+	return ""
+
+
+def _entidad_individual(spec):
+	"""{campo, valor, articulo, preposicion, etiqueta} del filtro individual."""
+	filtros = (spec or {}).get("filters") if isinstance(spec, dict) else None
+	if not isinstance(filtros, dict):
+		return None
+	for campo, (articulo, preposicion, etiqueta) in CAMPOS_ENTIDAD_INDIVIDUAL.items():
+		if campo not in filtros:
+			continue
+		valor = _valor_unico_filtro(filtros.get(campo))
+		if not valor:
+			continue
+		try:
+			valor = _valor_legible(valor, campo)
+		except Exception:
+			pass
+		return {
+			"campo": campo,
+			"valor": str(valor),
+			"articulo": articulo,
+			"preposicion": preposicion,
+			"etiqueta": etiqueta,
+		}
+	return None
+
+
+def _secciones_de_lectura(texto):
+	"""Divide la lectura de código en {título_normalizado: [viñetas]}."""
+	salida = {}
+	actual = None
+	for linea in str(texto or "").splitlines():
+		m = re.match(r"^\s*\*\*([^*]+)\*\*\s*$", linea)
+		if m:
+			actual = _sin_acentos(m.group(1)).strip().lower()
+			salida.setdefault(actual, [])
+			continue
+		if actual and linea.strip().startswith("- "):
+			salida[actual].append(linea.strip()[2:].strip())
+	return salida
+
+
+def _tiene_seccion_individual(texto, titulo):
+	base = _sin_acentos(texto or "").lower()
+	return bool(
+		re.search(
+			r"(?im)^\s*(?:\*\*)?\s*" + re.escape(_sin_acentos(titulo).lower()),
+			base,
+		)
+	)
+
+
+def _enriquecer_analisis_individual(
+	explicacion, spec, resultado, pack, universo, seguimiento_extra=None
+):
+	"""Completa las secciones del análisis individual con datos de la entidad.
+
+	Para un filtro de valor específico (p. ej. “Filtrar Taller: X) se esperan
+	las secciones de lectura completas: Lo que veo, Seguimiento, Ojo con esto y
+	Qué te sugiero, con información de esa entidad y no del universo global.
+	"""
+	if not isinstance(spec, dict) or not _es_consulta_individual(spec):
+		return explicacion
+	resultado = resultado if isinstance(resultado, dict) else {}
+	filas = resultado.get("filas") or []
+	if not filas:
+		return explicacion
+	columnas = [str(c).lower() for c in (resultado.get("columnas") or [])]
+	fila = filas[0]
+
+	def valor(*aliases):
+		for alias in aliases:
+			if alias in columnas:
+				try:
+					return float(fila[columnas.index(alias)] or 0)
+				except (TypeError, ValueError, IndexError):
+					return None
+		return None
+
+	def presentes(*aliases):
+		return any(alias in columnas for alias in aliases)
+
+	def fmt_num(n):
+		try:
+			n = float(n or 0)
+		except (TypeError, ValueError):
+			return "0"
+		if abs(n - round(n)) < 0.0001:
+			return f"{int(round(n)):,}"
+		return f"{n:,.1f}"
+
+	entidad = _entidad_individual(spec)
+	nombre = (
+		f"{entidad['articulo']} {entidad['valor']}" if entidad else "el grupo consultado"
+	)
+	nombre_de = (
+		f"{entidad['preposicion']} {entidad['valor']}" if entidad else "del grupo consultado"
+	)
+	if entidad and entidad["articulo"].startswith("el "):
+		nombre_a = "al " + entidad["valor"]
+	elif entidad:
+		nombre_a = "a " + nombre
+	else:
+		nombre_a = "al grupo consultado"
+	analisis = (pack or {}).get("analisis") if isinstance(pack, dict) else {}
+	analisis = analisis if isinstance(analisis, dict) else {}
+	lectura_code = _lectura_en_codigo(pack) if pack else ""
+	lectura_sec = _secciones_de_lectura(lectura_code)
+	objetivo = int(objetivo_efectividad() or 75)
+
+	ing = valor("ingresadas", "total")
+	rec = None
+	if presentes("recolectadas"):
+		rec = valor("recolectadas") or 0
+		if presentes("recolectadas_inconsistentes"):
+			rec += valor("recolectadas_inconsistentes") or 0
+	elif presentes("recuperadas"):
+		rec = valor("recuperadas")
+	no_rec = valor("no_recolectadas") if presentes("no_recolectadas") else None
+	pend = valor("pendientes") if presentes("pendientes") else None
+	marcas = valor("marcas") if presentes("marcas") else None
+	efectividad = None
+	if ing and rec is not None:
+		efectividad = round(rec * 100.0 / ing, 1)
+	elif analisis.get("tipo") == "efectividad":
+		efectividad = (analisis.get("total") or {}).get("pct")
+
+	# Lo que veo
+	lo_que_veo = list(lectura_sec.get("lo que veo") or [])
+	if not lo_que_veo:
+		if ing is not None and rec is not None and pend is not None:
+			partes = [
+				f"En el período, {nombre} registró {fmt_num(ing)} piezas ingresadas; "
+				f"se recolectaron {fmt_num(rec)}"
+				+ (f" ({efectividad:.1f}%)" if efectividad is not None else "")
+				+ f" y quedan {fmt_num(pend)} pendientes"
+				+ (f", con {fmt_num(no_rec)} no recolectadas." if no_rec is not None else ".")
+			]
+			lo_que_veo.append(partes[0])
+			if marcas is not None:
+				lo_que_veo.append(
+					f"Las piezas {nombre_de} abarcan {fmt_num(marcas)} marcas."
+				)
+		elif analisis:
+			total_val = (analisis.get("total") or {}).get("valor")
+			if total_val is not None:
+				lo_que_veo.append(
+					f"El resultado {nombre_de} en el período fue {fmt_num(total_val)}."
+				)
+
+	# Ojo con esto
+	ojo = []
+	if ing is not None and pend is not None and ing > 0 and pend > 0:
+		pp = round(pend * 100.0 / ing, 1)
+		if pp >= 50:
+			ojo.append(
+				f"La mayor parte de las piezas {nombre_de} sigue pendiente: "
+				f"{fmt_num(pend)} de {fmt_num(ing)} ({pp:.1f}%)."
+			)
+	if efectividad is not None and ing:
+		if efectividad < objetivo:
+			ojo.append(
+				f"La efectividad {nombre_de} es {efectividad:.1f}%, "
+				f"{objetivo - efectividad:.1f} pp por debajo del objetivo de {objetivo}%."
+			)
+		elif efectividad > objetivo:
+			ojo.append(
+				f"La efectividad {nombre_de} es {efectividad:.1f}%, "
+				f"{efectividad - objetivo:.1f} pp por encima del objetivo de {objetivo}%."
+			)
+	if no_rec is not None and no_rec > 0 and ing:
+		ojo.append(
+			f"Se registraron {fmt_num(no_rec)} piezas no recolectadas {nombre_de} "
+			f"({no_rec * 100.0 / ing:.1f}% de lo ingresado)."
+		)
+	if not ojo:
+		if analisis:
+			ojo.extend(_inferencias_code(analisis, con_comparativo=True)[:2])
+		for hallazgo in (pack or {}).get("hallazgos") or []:
+			if (
+				isinstance(hallazgo, dict)
+				and hallazgo.get("severidad") in ("media", "alta")
+				and hallazgo.get("texto_base")
+			):
+				ojo.append(str(hallazgo["texto_base"]))
+				break
+	if not ojo:
+		ojo.append(
+			f"La lectura corresponde únicamente {nombre_a}, sin otros grupos "
+			"que alteren la comparación."
+		)
+
+	# Seguimiento: solo información accionable de la entidad; nunca el
+	# timestamp técnico de sincronización ni un relleno si no hay qué seguir.
+	seguimiento = list(lectura_sec.get("seguimiento") or [])
+	if not seguimiento and analisis.get("seguimiento"):
+		seguimiento = _seguimiento_code_bullets(analisis)
+	if not seguimiento:
+		seguimiento.extend(
+			str(x).strip() for x in (seguimiento_extra or []) if str(x).strip()
+		)
+	if pend is not None and pend > 0 and len(seguimiento) < 2:
+		seguimiento.append(
+			f"Quedan {fmt_num(pend)} piezas pendientes por recolectar; su cierre "
+			"en el próximo período permitirá medir el avance."
+		)
+	if not seguimiento and no_rec is not None and no_rec > 0:
+		seguimiento.append(
+			f"Quedan {fmt_num(no_rec)} piezas no recolectadas del período; "
+			"conviene revisar su recuperación posterior."
+		)
+	if not seguimiento and analisis:
+		comparativos = analisis.get("comparativos") or {}
+		hay_cambio = False
+		for comp in comparativos.values():
+			if not isinstance(comp, dict) or comp.get("sin_datos") or comp.get("desactivado"):
+				continue
+			if any(
+				isinstance(comp.get(c), (int, float)) and abs(comp.get(c)) > 0.0001
+				for c in ("variacion", "variacion_pp", "variacion_pct")
+			):
+				hay_cambio = True
+				break
+		if hay_cambio:
+			seguimiento.append(
+				"El cambio frente al período anterior conviene confirmarlo en el "
+				"próximo período antes de generalizarlo."
+			)
+
+	# Qué te sugiero
+	sugiero = []
+	for fuente in ("sugerencias", "causas"):
+		for item in (pack or {}).get(fuente) or []:
+			if isinstance(item, dict) and item.get("accion"):
+				accion = str(item["accion"]).strip()
+				if accion and accion not in sugiero:
+					sugiero.append(accion)
+	if not sugiero:
+		if pend is not None and pend > 0:
+			sugiero.append(
+				f"Revisar las {fmt_num(pend)} piezas pendientes {nombre_de} y "
+				"priorizar su recolección."
+			)
+		if efectividad is not None and efectividad < objetivo:
+			sugiero.append(
+				f"Reforzar el proceso de recolección {nombre_de} para acercarlo "
+				f"al objetivo de {objetivo}%."
+			)
+		if no_rec is not None and no_rec > 0:
+			sugiero.append(
+				f"Revisar los motivos de las {fmt_num(no_rec)} piezas no "
+				f"recolectadas {nombre_de}."
+			)
+		if not sugiero:
+			sugiero.append(
+				f"Dar seguimiento individual {nombre_a} en el próximo período."
+			)
+
+	bloques = []
+	if not _tiene_seccion_individual(explicacion, "Lo que veo") and lo_que_veo:
+		bloques.append("**Lo que veo**\n" + "\n".join(f"- {b}" for b in lo_que_veo[:4]))
+	if not _tiene_seccion_individual(explicacion, "Seguimiento") and seguimiento:
+		bloques.append(
+			"**Seguimiento**\n" + "\n".join(f"- {b}" for b in seguimiento[:3])
+		)
+	if not _tiene_seccion_individual(explicacion, "Ojo con esto") and ojo:
+		bloques.append("**Ojo con esto**\n" + "\n".join(f"- {b}" for b in ojo[:3]))
+	if not _tiene_seccion_individual(explicacion, "Qué te sugiero") and sugiero:
+		bloques.append(
+			"**Qué te sugiero**\n" + "\n".join(f"- {b}" for b in sugiero[:2])
+		)
+	if not bloques:
+		return explicacion
+	base = str(explicacion or "").rstrip()
+	return f"{base}\n\n" + "\n\n".join(bloques)
 
 
 def _permite_lectura_en_codigo(spec, pregunta):
@@ -19795,7 +24311,7 @@ def _permite_lectura_en_codigo(spec, pregunta):
 		return False
 	if _pide_mezcla_medidas(pregunta):
 		return False
-	if _pide_ficha_taller(pregunta):
+	if _pide_ficha_taller(pregunta) or _es_spec_ficha_taller(spec):
 		return False
 	if _pide_mezcla_volumen_efectividad(pregunta):
 		return False
@@ -19841,10 +24357,13 @@ MENSAJES_SUGERENCIA_ANALISIS = {
 }
 
 
-def _pregunta_analitica_sugerida(motivo, pregunta):
+def _pregunta_analitica_sugerida(motivo, pregunta, spec=None):
 	"""Ejemplo concreto de pregunta que sí produce lectura analítica."""
 	if motivo == "ficha_taller":
 		taller, _ = _taller_mencionado(pregunta)
+		if not taller:
+			cond = ((spec or {}).get("filters") or {}).get("taller_asignado")
+			taller = cond[1] if isinstance(cond, list) and len(cond) >= 2 else cond
 		if taller:
 			return f"¿Cuál es la efectividad de {taller} en este período?"
 		return "¿Cuál es la efectividad por taller en este período?"
@@ -19896,7 +24415,9 @@ def _motivo_sugerencia_analisis(spec, pregunta):
 		return "medida_valor"
 	if _pide_categorias_multiples(pregunta) or _pide_mezcla_medidas(pregunta):
 		return "multiple"
-	if _pide_ficha_taller(pregunta):
+	if _pide_medidas_solicitadas_multiples(pregunta):
+		return "multiple"
+	if _pide_ficha_taller(pregunta) or _es_spec_ficha_taller(spec):
 		return "ficha_taller"
 	if _pide_mezcla_volumen_efectividad(pregunta):
 		return "mezcla_volumen_efectividad"
@@ -19962,7 +24483,7 @@ def _sugerencia_analisis(
 		"tipo": "familia",
 		"motivo": motivo,
 		"mensaje": MENSAJES_SUGERENCIA_ANALISIS.get(motivo, MENSAJES_SUGERENCIA_ANALISIS["otro"]),
-		"pregunta": _pregunta_analitica_sugerida(motivo, pregunta),
+		"pregunta": _pregunta_analitica_sugerida(motivo, pregunta, spec),
 	}
 
 
@@ -20156,15 +24677,975 @@ def _aclaracion_necesaria(pregunta):
 	return None
 
 
+GUIA_ACLARACION = (
+	"Si ninguna opción coincide, intenta expresar la pregunta de forma más "
+	"específica con la estructura «medida + dimensión + período (si aplica)»: "
+	"indica la medida, la dimensión y el período; por ejemplo, «efectividad "
+	"por país de origen en noviembre»."
+)
+
+ETIQUETAS_MEDIDA_ACLARACION = {
+	"efectividad": "Efectividad",
+	"recolectadas": "Recolectadas",
+	"no_recolectadas": "No recolectadas",
+	"pendientes": "Pendientes",
+	"siniestros": "Siniestros",
+	"total": "Piezas",
+}
+
+
+def _texto_con_guia_aclaracion(texto, guia=None):
+	"""Agrega la invitación a reformular si ninguna opción del chip coincide."""
+	texto = str(texto or "").strip()
+	guia = str(guia if guia is not None else GUIA_ACLARACION).strip()
+	if guia and _sin_acentos(guia).lower() not in _sin_acentos(texto).lower():
+		texto = f"{texto}\n\n{guia}" if texto else guia
+	return texto
+
+
+def _dimension_contexto_para_aclaracion(contexto_previo):
+	"""Dimensión del turno anterior, si es una sola y sirve de ejemplo."""
+	if not isinstance(contexto_previo, dict):
+		return ""
+	spec = contexto_previo.get("spec") if isinstance(contexto_previo.get("spec"), dict) else {}
+	campos = spec.get("group_by") or []
+	if isinstance(campos, str):
+		campos = [campos]
+	campos = [str(c) for c in campos if c]
+	if len(campos) == 1:
+		return campos[0]
+	dims = contexto_previo.get("dimensiones") or []
+	if isinstance(dims, str):
+		dims = [dims]
+	if len(dims) == 1:
+		return DIMENSION_A_CAMPO.get(str(dims[0])) or str(dims[0])
+	return ""
+
+
+def _aclaracion_poco_especifica(pregunta, contexto_previo=None):
+	"""Pregunta ambigua o incompleta: combina medidas y no deja claro cómo.
+
+	Ejemplo del dueño: “siniestralidad y con menor efectividad de entrega”.
+	Antes se elegía una sola medida (la última reconocida) y una dimensión
+	arbitraria; ahora se pide confirmar con chips concretos y una guía para
+	reformular. No toca preguntas que ya tienen una familia válida (mezcla con
+	dimensión explícita, fórmula, métrica, categorías múltiples, catálogo…).
+	"""
+	if not pregunta:
+		return None
+	texto = _sin_acentos(pregunta)
+	if (
+		" contra " in texto
+		or _comparacion_clasificada(pregunta)
+		or _pide_formula(pregunta)
+		or _pide_metrica(pregunta)
+		or _pide_calculo_declarativo(pregunta)
+		or _pide_mezcla_medidas(pregunta)
+		or _pide_mezcla_volumen_efectividad(pregunta)
+		or _pide_categorias_multiples(pregunta)
+		or _pide_resumen(pregunta)
+		or _pide_catalogo(pregunta)
+		or _pide_sincronizacion(pregunta)
+	):
+		return None
+	medidas = []
+	roles = {}
+	try:
+		roles = _roles_semanticos.analizar(pregunta)
+	except Exception:
+		roles = {}
+	claves_mezcla = roles.get("medidas_mezcla") or _medidas_mezcla(pregunta)
+	if roles and not roles.get("requiere_aclaracion") and len(claves_mezcla) < 2:
+		return None
+	for clave in claves_mezcla:
+		if clave in ETIQUETAS_MEDIDA_ACLARACION and clave not in medidas:
+			medidas.append(clave)
+	if len(medidas) < 2:
+		return None
+	campo_dim = ""
+	dimensiones = _dimensiones_tras_por(pregunta)
+	dim_sugerida = bool(dimensiones)
+	if dimensiones:
+		campo_dim = dimensiones[0]
+	else:
+		campo_dim = (
+			_dimension_por_frase(pregunta)
+			or _dimension_de_la_pregunta(pregunta)
+			or _dimension_contexto_para_aclaracion(contexto_previo)
+		)
+		dim_sugerida = bool(campo_dim)
+		if not campo_dim:
+			campo_dim = "marca"
+	dim_etiqueta = _etiqueta_de_campo(campo_dim)
+	etiquetas = [ETIQUETAS_MEDIDA_ACLARACION[c] for c in medidas]
+	opciones = []
+	# Opción conjunta cuando el motor ya sabe mezclar todas las medidas.
+	combinada = " y ".join(
+		etiqueta.lower() if i else etiqueta for i, etiqueta in enumerate(etiquetas)
+	)
+	pregunta_combinada = f"{combinada} por {dim_etiqueta}"
+	opciones.append(pregunta_combinada)
+	for clave in medidas:
+		if clave == "efectividad" and _reglas.direccion_orden(texto) == "asc":
+			opcion = f"¿Qué {dim_etiqueta.lower()} tiene menor efectividad de entrega?"
+		elif clave == "siniestros":
+			opcion = f"¿Cuántos siniestros hay por {dim_etiqueta.lower()}?"
+		elif clave == "efectividad":
+			opcion = f"¿Cuál es la efectividad por {dim_etiqueta.lower()}?"
+		elif clave == "recolectadas":
+			opcion = f"¿Cuántas piezas recolectadas hay por {dim_etiqueta.lower()}?"
+		elif clave == "no_recolectadas":
+			opcion = f"¿Cuántas piezas no recolectadas hay por {dim_etiqueta.lower()}?"
+		elif clave == "pendientes":
+			opcion = f"¿Cuántas piezas pendientes hay por {dim_etiqueta.lower()}?"
+		else:
+			opcion = f"¿Cuántas piezas hay por {dim_etiqueta.lower()}?"
+		if opcion not in opciones:
+			opciones.append(opcion)
+	mensaje = (
+		"No estoy seguro de qué quieres consultar: la pregunta combina "
+		+ " y ".join(e.lower() for e in etiquetas)
+		+ " y no queda claro cómo relacionarlas."
+	)
+	if dim_sugerida:
+		mensaje += (
+			f" Puedo agruparlas por {dim_etiqueta}; elige una opción o dime la "
+			"medida, la dimensión y el período que prefieres."
+		)
+	else:
+		mensaje += (
+			f" Por ejemplo, puedo agruparlas por {dim_etiqueta}; elige una "
+			"opción o dime la medida, la dimensión y el período que prefieres."
+		)
+	return {
+		"mencion": etiquetas[0].lower(),
+		"pregunta": mensaje,
+		"opciones": opciones[:4],
+		"guia": GUIA_ACLARACION,
+	}
+
+
+_TOKENS_CATALOGO_SIMPLES_MEMO = {"valor": None}
+_VALORES_CATALOGO_FRASES_MEMO = {"firma": None, "valor": ()}
+
+
+def _tokens_catalogo_simples():
+	"""Valores de catálogo de una sola palabra (marca, plaza, taller…).
+
+	No se tokenizan nombres largos de talleres o submarcas: palabras comunes
+	como «color» dentro de «K83 FORMA Y COLOR» no deben volver inmune a una
+	consulta sin sentido como «piezas de color azul».
+	"""
+	if _TOKENS_CATALOGO_SIMPLES_MEMO["valor"] is not None:
+		return _TOKENS_CATALOGO_SIMPLES_MEMO["valor"]
+	tokens = set()
+	try:
+		catalogos = _catalogos_de_valores() or {}
+	except Exception:
+		catalogos = {}
+	for campo, valores in catalogos.items():
+		if campo == "tipo_carga_map":
+			continue
+		if isinstance(valores, dict):
+			iterable = list(valores.keys()) + list(valores.values())
+		elif isinstance(valores, (list, tuple, set)):
+			iterable = list(valores)
+		else:
+			iterable = []
+		for valor in iterable:
+			norm = _vocabulario.normalizar_termino(str(valor or ""))
+			if re.fullmatch(r"[a-z0-9]{3,}", norm):
+				tokens.add(norm)
+	_TOKENS_CATALOGO_SIMPLES_MEMO["valor"] = frozenset(tokens)
+	return _TOKENS_CATALOGO_SIMPLES_MEMO["valor"]
+
+
+def _frases_catalogo_multipalabra():
+	"""Valores de catálogo con varias palabras, normalizados y con su patrón.
+
+	Se usan para reconocer la mención completa de un valor (p. ej. el taller
+	«GWM SOLANA ACUEDUCTO»): las palabras que forman parte de una mención de
+	catálogo ya reconocida no son términos desconocidos, aunque por sí solas no
+	sean vocabulario de negocio. No se tokenizan todos los nombres largos como
+	conocidos (eso inmunizaría palabras comunes), solo la frase que aparece.
+	"""
+	try:
+		catalogos = _catalogos_de_valores() or {}
+	except Exception:
+		catalogos = {}
+	firma = (
+		id(catalogos),
+		tuple(
+			sorted(
+				(campo, len(valores) if hasattr(valores, "__len__") else 0)
+				for campo, valores in catalogos.items()
+			)
+		),
+	)
+	if _VALORES_CATALOGO_FRASES_MEMO.get("firma") == firma:
+		return _VALORES_CATALOGO_FRASES_MEMO["valor"]
+	vistos = set()
+	frases = []
+	for campo, valores in catalogos.items():
+		if isinstance(valores, dict):
+			iterable = list(valores.keys()) + list(valores.values())
+		elif isinstance(valores, (list, tuple, set)):
+			iterable = list(valores)
+		else:
+			iterable = []
+		for valor in iterable:
+			norm = " ".join(_sin_acentos(str(valor or "")).split())
+			if not norm or " " not in norm or norm in vistos:
+				continue
+			vistos.add(norm)
+			patron = r"(?<![a-z0-9])" + r"\s+".join(
+				re.escape(parte) for parte in norm.split(" ")
+			) + r"(?![a-z0-9])"
+			frases.append((norm, patron))
+	_VALORES_CATALOGO_FRASES_MEMO["firma"] = firma
+	_VALORES_CATALOGO_FRASES_MEMO["valor"] = tuple(frases)
+	return _VALORES_CATALOGO_FRASES_MEMO["valor"]
+
+
+def _rangos_de_valores_catalogo(pregunta):
+	"""[(inicio, fin)] de frases de catálogo que aparecen en la pregunta."""
+	plano = _sin_acentos(str(pregunta or ""))
+	if not plano:
+		return []
+	compacto = " ".join(plano.split())
+	rangos = []
+	for norm, patron in _frases_catalogo_multipalabra():
+		# Prefiltro barato: si la frase completa no está, el regex no puede
+		# encontrarla. Solo se compila/evalúa lo que realmente aparece.
+		if norm not in compacto:
+			continue
+		for m in re.finditer(patron, plano):
+			rangos.append((m.start(), m.end()))
+	return rangos
+
+
+def _filtrar_desconocidos_en_valores_catalogo(pregunta, desconocidos):
+	"""Quita tokens que caen dentro de una mención completa de catálogo.
+
+	Así un nombre de taller de varias palabras («GWM SOLANA ACUEDUCTO») o un
+	valor de marca/submarca con palabras fuera del vocabulario no dispara una
+	aclaración de «consulta sin sentido» ni obliga a llamar al normalizador
+	léxico. Funciona para cualquier campo del catálogo y para mayúsculas,
+	minúsculas o plurales de la frase exacta registrada.
+	"""
+	if not desconocidos:
+		return []
+	rangos = _rangos_de_valores_catalogo(pregunta)
+	if not rangos:
+		return list(desconocidos)
+	salida = []
+	for item in desconocidos:
+		if not isinstance(item, dict):
+			salida.append(item)
+			continue
+		inicio = item.get("inicio")
+		fin = item.get("fin")
+		if (
+			isinstance(inicio, int)
+			and isinstance(fin, int)
+			and inicio >= 0
+			and fin > inicio
+			and any(inicio < b and fin > a for a, b in rangos)
+		):
+			continue
+		salida.append(item)
+	return salida
+
+
+def _desconocidos_consulta(pregunta):
+	"""Tokens que no son del dominio ni valores de catálogo/catálogo conocido."""
+	if not pregunta:
+		return []
+	try:
+		extra = set(_tokens_catalogo_simples())
+		extra |= set(_palabras_territorios_lexico())
+		extra |= set(_palabras_aseguradoras_lexico())
+		desconocidos = _lexico_asistido.detectar_desconocidos(
+			pregunta, conocidas_extra=extra
+		)
+		desconocidos = _filtrar_desconocidos_en_valores_catalogo(
+			pregunta, desconocidos
+		)
+	except Exception:
+		return []
+	plano = _sin_acentos(str(pregunta or "")).lower()
+	marcadores = "|".join(re.escape(m) for m in _vocabulario.MARCADORES_DE_VALOR)
+	salida = []
+	for item in desconocidos or []:
+		if not isinstance(item, dict):
+			continue
+		inicio = item.get("inicio")
+		if isinstance(inicio, int) and inicio > 0:
+			antes = plano[max(0, inicio - 40):inicio]
+			if re.search(
+				rf"\b(?:{marcadores})\s+(?:de\s+|del\s+|la\s+|el\s+|los\s+|las\s+)?$",
+				antes,
+			):
+				continue
+		salida.append(item)
+	return salida
+
+
+def _sugerencia_desde_descomposicion(des):
+	dim = ""
+	if isinstance(des, dict) and des.get("agrupacion"):
+		dim = str(des.get("agrupacion")[0] or "")
+	etq_dim = _etiqueta_de_campo(dim).lower() if dim else ""
+	por = f" por {etq_dim}" if etq_dim else ""
+	medida = str((des or {}).get("medida") or "otra").lower()
+	if medida == "efectividad":
+		return f"¿Cuál es la efectividad{por}?"
+	if medida == "siniestros":
+		return f"¿Cuántos siniestros hay{por}?"
+	if medida == "recolectadas":
+		return f"¿Cuántas piezas recolectadas hay{por}?"
+	if medida == "no_recolectadas":
+		return f"¿Cuántas piezas no recolectadas hay{por}?"
+	if medida == "pendientes":
+		return f"¿Cuántas piezas pendientes hay{por}?"
+	if medida == "no_localizadas":
+		return f"¿Cuántas piezas no localizadas hay{por}?"
+	if medida == "precio_promedio":
+		return f"¿Cuál es el precio promedio{por}?"
+	if medida == "precio_total":
+		return f"¿Cuál es el precio total{por}?"
+	return f"¿Cuántas piezas hay{por}?"
+
+
+def _sugerencia_alternativa_desde_descomposicion(des, sugerencia):
+	dim = ""
+	if isinstance(des, dict) and des.get("agrupacion"):
+		dim = str(des.get("agrupacion")[0] or "")
+	etq_dim = _etiqueta_de_campo(dim).lower() if dim else ""
+	por = f" por {etq_dim}" if etq_dim else ""
+	medida = str((des or {}).get("medida") or "otra").lower()
+	alternativas = {
+		"efectividad": f"¿Cuántas piezas hay{por}?",
+		"siniestros": f"¿Cuál es la efectividad{por}?",
+		"recolectadas": f"¿Cuál es la efectividad{por}?",
+		"no_recolectadas": f"¿Cuál es la efectividad{por}?",
+		"pendientes": f"¿Cuál es la efectividad{por}?",
+		"no_localizadas": f"¿Cuál es la efectividad{por}?",
+		"precio_promedio": f"¿Cuántas piezas hay{por}?",
+		"precio_total": f"¿Cuántas piezas hay{por}?",
+	}.get(medida, f"¿Cuál es la efectividad{por}?")
+	if alternativas == sugerencia:
+		alternativas = "¿Cuántas piezas hay?" if sugerencia != "¿Cuántas piezas hay?" else "¿Cuál es la efectividad?"
+	return alternativas
+
+
+def _terminos_no_resueltos_validos(pregunta, terminos):
+	"""Conserva solo términos que el léxico determinista también considera huecos.
+
+	Una lectura abierta puede dejar en `terminos_no_resueltos` una palabra que el
+	dominio ya reconoce (por ejemplo «tendencia»): eso no puede convertir una
+	pregunta válida en una aclaración de «consulta sin sentido». Solo sobreviven
+	los términos que coinciden con los desconocidos deterministas de la pregunta.
+	"""
+	desconocidos = _desconocidos_consulta(pregunta)
+	originales = set()
+	tokens = set()
+	for item in desconocidos:
+		if not isinstance(item, dict):
+			continue
+		for clave in ("termino", "original"):
+			valor = item.get(clave)
+			if not valor:
+				continue
+			norm = _texto_normalizado(valor)
+			if not norm:
+				continue
+			originales.add(norm)
+			tokens.update(
+				t for t in re.findall(r"[a-z0-9]+", norm) if len(t) >= 3
+			)
+	if not originales:
+		return []
+	salida = []
+	for termino in terminos or []:
+		texto = str(termino or "").strip()
+		norm = _texto_normalizado(texto)
+		if not norm:
+			continue
+		propios = [
+			t for t in re.findall(r"[a-z0-9]+", norm) if len(t) >= 3
+		]
+		if norm in originales or any(t in tokens for t in propios):
+			salida.append(texto)
+	return salida
+
+
+def _aclaracion_sin_sentido(pregunta, plan_turno=None):
+	"""Aclaración cuando la consulta trae términos que no tienen sentido de negocio."""
+	if not pregunta:
+		return None
+	terminos = []
+	lectura_abierta = None
+	if isinstance(plan_turno, dict) and plan_turno.get("fuente") == "modelo_abierto":
+		lectura_abierta = plan_turno.get("lectura") if isinstance(plan_turno.get("lectura"), dict) else {}
+		terminos = _terminos_no_resueltos_validos(
+			pregunta, lectura_abierta.get("terminos_no_resueltos") or []
+		)
+	for item in _desconocidos_consulta(pregunta):
+		texto = str(item.get("original") or item.get("termino") or "").strip()
+		if texto and texto.lower() not in {t.lower() for t in terminos}:
+			terminos.append(texto)
+	if not terminos:
+		return None
+	des = None
+	try:
+		des = _descomposicion_semantica(pregunta)
+	except Exception:
+		des = {}
+	sugerencia = _sugerencia_desde_descomposicion(des)
+	alternativa = _sugerencia_alternativa_desde_descomposicion(des, sugerencia)
+	amb = _ambiguedad.consulta_sin_sentido(
+		pregunta,
+		terminos,
+		sugerencia=sugerencia,
+		alternativa=alternativa,
+	)
+	if not amb:
+		return None
+	return _ambiguedad.aclaracion(
+		amb, pregunta=pregunta, guia=GUIA_ACLARACION
+	)
+
+
+def _medidas_para_aclaracion_mezcla(pregunta, des=None):
+	"""Medidas de negocio que la pregunta está combinando."""
+	texto = _estatus_semantico.enmascarar_mencion_estatus(
+		_sin_acentos(str(pregunta or "")).lower()
+	)
+	claves = []
+
+	def _add(clave):
+		if clave and clave not in claves:
+			claves.append(clave)
+
+	try:
+		for clave in _reglas.medidas_mezcla(pregunta or ""):
+			_add(clave)
+	except Exception:
+		pass
+	precio_prom = bool(_morfologia.contiene(texto, "precio_promedio"))
+	precio_total = bool(
+		re.search(r"\b(?:precio|valor|costo)\s+total\b|\bsuma\b|\bmonto\b", texto)
+	) or (not precio_prom and bool(_morfologia.contiene(texto, "precio_total")))
+	if precio_prom:
+		_add("precio_promedio")
+	if precio_total:
+		_add("precio_total")
+	try:
+		if _morfologia.contiene(texto, "no_localizadas"):
+			_add("no_localizadas")
+	except Exception:
+		pass
+	if precio_prom or precio_total:
+		# Sin coordinación explícita, las palabras de categoría acompañan al
+		# precio como filtro/calificador ("precio promedio de piezas
+		# recolectadas"), no son una segunda métrica.
+		if not re.search(r"\b(?:y|e|contra)\b|,", texto):
+			claves = [c for c in claves if c in ("precio_promedio", "precio_total")]
+		elif re.search(r"\b(?:precio|valor|costo)\s+total\b", texto):
+			claves = [c for c in claves if c != "total"]
+	des_medida = str((des or {}).get("medida") or "").strip().lower()
+	if des_medida and des_medida not in ("otra", ""):
+		_add(des_medida)
+	if des_medida in ("piezas", "ingresadas") and "total" in claves:
+		# «Total» y «Piezas/Ingresadas» son la misma medida: no es una mezcla.
+		claves = [c for c in claves if c != "total"]
+	return claves
+
+
+def _aclaracion_mezcla_metricas_incoherente(pregunta):
+	"""Aclaración cuando se mezclan métricas que no se pueden tabular juntas."""
+	if not pregunta:
+		return None
+	medidas = _medidas_para_aclaracion_mezcla(pregunta)
+	if len(set(medidas)) < 2:
+		return None
+	if (
+		_comparacion_clasificada(pregunta)
+		or _pide_formula(pregunta)
+		or _pide_metrica(pregunta)
+		or _pide_calculo_declarativo(pregunta)
+		or _pide_mezcla_medidas(pregunta)
+		or _pide_mezcla_volumen_efectividad(pregunta)
+		or _pide_categorias_multiples(pregunta)
+		or (
+			_pide_medida_con_valor(pregunta)
+			and not re.search(
+				r"\b(?:precio|valor|costo)\s+(?:total|promedio|medio)\b",
+				_sin_acentos(pregunta or ""),
+			)
+		)
+		or _pide_resumen(pregunta)
+		or _pide_ficha_taller(pregunta)
+		or _pide_por_que(pregunta)
+		or _pide_mapa_efectividad(pregunta)
+		or bool(_pide_porcentaje_de_categorias(pregunta))
+		or bool(_pide_porcentaje_por_dimension(pregunta))
+	):
+		return None
+	try:
+		des = _descomposicion_semantica(pregunta)
+	except Exception:
+		des = {}
+	medidas = _medidas_para_aclaracion_mezcla(pregunta, des)
+	if len(set(medidas)) < 2:
+		return None
+	dim = ""
+	if isinstance(des, dict) and des.get("agrupacion"):
+		dim = str(des.get("agrupacion")[0] or "")
+	dim = dim or _dimension_por_frase(pregunta) or _dimension_de_la_pregunta(pregunta) or ""
+	etq_dim = _etiqueta_de_campo(dim).lower() if dim else "dimensión"
+	amb = _ambiguedad.mezcla_metricas_incoherente(
+		pregunta, medidas, dimension=etq_dim
+	)
+	if not amb:
+		return None
+	return _ambiguedad.aclaracion(
+		amb, pregunta=pregunta, guia=GUIA_ACLARACION
+	)
+
+
+def _etiqueta_dimension_coherencia(campo, pregunta=""):
+	etiqueta = _etiqueta_de_campo(campo)
+	if campo == "id_estatus" and re.search(
+		r"\bestatus\s+de\s+(?:la\s+)?recoleccion\b", _sin_acentos(pregunta or "")
+	):
+		return "Estatus de recolección"
+	return etiqueta
+
+
+def _minuscula_inicial(texto):
+	texto = str(texto or "")
+	return texto[:1].lower() + texto[1:] if texto else texto
+
+
+def _chip_coherencia(medida, campos, etiquetas):
+	por = ""
+	if campos:
+		nombres = [
+			_minuscula_inicial(etiquetas.get(c) or _etiqueta_de_campo(c))
+			for c in campos
+		]
+		por = " por " + " y ".join(nombres)
+	if medida == "siniestros":
+		return f"¿Cuántos siniestros hay{por}?"
+	return f"¿Cuántas piezas hay{por}?"
+
+
+def _aclaracion_medida_dimension_incompatible(pregunta, marco=None):
+	"""Aclaración cuando medida y dimensiones no comparten grano semántico.
+
+	Ej.: `siniestros` es COUNT(DISTINCT siniestro) y `estatus de recolección`
+	es un atributo de cada Pieza; un mismo siniestro puede tener piezas en
+	varios estatus y se contaría más de una vez.
+	"""
+	if not pregunta and not marco:
+		return None
+	if not isinstance(marco, dict):
+		try:
+			marco = _marco_semantico.construir(pregunta)
+		except Exception:
+			marco = {}
+	conflictos = [
+		c
+		for c in (marco.get("conflictos") or [])
+		if isinstance(c, dict) and c.get("tipo") == "medida_dimension_incompatible"
+	]
+	if not conflictos:
+		try:
+			conflictos = _coherencia_semantica.evaluar_descomposicion(
+				marco.get("datos_descomposicion") or {}
+			)
+		except Exception:
+			conflictos = []
+	if not conflictos:
+		return None
+	des = marco.get("datos_descomposicion") or {}
+	medida = str(marco.get("medida") or des.get("medida") or "").strip().lower()
+	if not medida:
+		return None
+	campos = list(marco.get("dimensiones") or [])
+	if not campos:
+		for concepto in des.get("agrupacion") or []:
+			campo = (
+				_campo_de_dimension(concepto)
+				or _modelo_semantico.CONCEPTO_A_CAMPO.get(concepto)
+				or str(concepto)
+			)
+			if campo and campo not in campos:
+				campos.append(campo)
+	conflictivos = []
+	permitidos = []
+	for campo in campos:
+		if any(c.get("dimension") == campo for c in conflictos):
+			conflictivos.append(campo)
+		else:
+			permitidos.append(campo)
+	etiquetas = {
+		campo: _etiqueta_dimension_coherencia(campo, pregunta)
+		for campo in campos
+	}
+	opciones = []
+
+	def agregar(chip, motivo, lectura):
+		if not chip or any(o.get("chip") == chip for o in opciones):
+			return
+		opciones.append({
+			"etiqueta": chip.strip("¿?").split(" por ")[0],
+			"motivo": motivo,
+			"chip": chip,
+			"lectura": lectura,
+		})
+
+	# 1) Cambiar a Piezas (mismo grano que las dimensiones de Pieza).
+	agregar(
+		_chip_coherencia("piezas", campos, etiquetas),
+		"Piezas tiene grano Pieza, igual que las dimensiones pedidas.",
+		{"medida": "piezas", "dimensiones": list(campos)},
+	)
+	# 2) Piezas solo por las dimensiones que causan el conflicto.
+	if conflictivos and set(conflictivos) != set(campos):
+		agregar(
+			_chip_coherencia("piezas", conflictivos, etiquetas),
+			"Cambiar a piezas conservando la dimensión conflictiva.",
+			{"medida": "piezas", "dimensiones": list(conflictivos)},
+		)
+	# 3) Mantener la medida original solo con las dimensiones compatibles.
+	agregar(
+		_chip_coherencia(medida, permitidos, etiquetas),
+		"Conservar la medida original sin la dimensión incompatible.",
+		{"medida": medida, "dimensiones": list(permitidos)},
+	)
+	etiqueta_medida = (
+		(_modelo_semantico.metrica(medida) or {}).get("etiqueta")
+		or ETIQUETAS_MEDIDA_ACLARACION.get(medida)
+		or medida.replace("_", " ").capitalize()
+	)
+	amb = _ambiguedad.medida_dimension_incompatible(
+		pregunta,
+		medida,
+		conflictos,
+		etiqueta_medida=etiqueta_medida,
+		etiquetas_dimension=etiquetas,
+		opciones=opciones,
+	)
+	if not amb:
+		return None
+	return _ambiguedad.aclaracion(
+		amb, pregunta=pregunta, guia=GUIA_ACLARACION
+	)
+
+
+def _catalogos_para_recuperador():
+	"""Catálogos completos del servidor para el recuperador semántico."""
+	try:
+		catalogos = dict(_catalogos_de_valores())
+	except Exception:
+		catalogos = {}
+	try:
+		catalogos["parte_pieza"] = list(_valores_parte_pieza())
+	except Exception:
+		catalogos.setdefault("parte_pieza", [])
+	try:
+		catalogos["region_pais"] = list(REGIONES)
+	except Exception:
+		pass
+	try:
+		catalogos["pais_origen"] = list(PAISES_CATALOGO)
+	except Exception:
+		pass
+	return catalogos
+
+
+def _recuperacion_semantica(
+	pregunta, descomposicion=None, contexto_previo=None, incluir_catalogos=True
+):
+	"""Contexto compacto recuperado para el prompt (Fase 3).
+
+	Se puede llamar desde pruebas o herramientas; en producción el prompt lo
+	genera `llm_factory.generate_spec` y lo registra en observabilidad.
+	"""
+	if descomposicion is None:
+		try:
+			descomposicion = _descomposicion_semantica(pregunta)
+		except Exception:
+			descomposicion = None
+	valores = {}
+	for filtro in (descomposicion or {}).get("filtros") or []:
+		if not isinstance(filtro, dict):
+			continue
+		concepto = str(filtro.get("concepto") or "").strip()
+		valor = str(filtro.get("valor") or "").strip()
+		if not concepto or not valor:
+			continue
+		campo = _reglas.CONCEPTO_A_CAMPO.get(concepto, concepto)
+		valores.setdefault(campo, [])
+		if valor not in valores[campo]:
+			valores[campo].append(valor)
+	if incluir_catalogos:
+		for campo, lista in _catalogos_para_recuperador().items():
+			if campo in valores:
+				# Se conservan primero los valores detectados en la pregunta.
+				resto = [v for v in lista if v not in valores[campo]]
+				valores[campo] = valores[campo] + resto
+			else:
+				valores[campo] = lista
+	return _recuperador_semantico.recuperar(
+		pregunta,
+		valores_catalogo=valores,
+		contexto_previo=contexto_previo,
+	)
+
+
+def _registrar_valor_catalogo_faltante(
+	campo, valor, sugerencias=None, mapeadas=None, pregunta="", consulta_id=""
+):
+	"""Observabilidad: el valor no existía pero sí había equivalentes/cercanos."""
+	if not (sugerencias or mapeadas):
+		return
+	try:
+		_observabilidad.registrar_evento(
+			"valor_catalogo_faltante",
+			severidad="Advertencia",
+			pregunta=pregunta or "",
+			consulta_id=consulta_id or "",
+			operacion="recuperacion",
+			detalle={
+				"campo": str(campo or ""),
+				"valor": str(valor or ""),
+				"sugerencias": list(sugerencias or [])[:5],
+				"equivalentes": [
+					{"valor": str(item[0]), "peso": item[1]}
+					for item in (mapeadas or [])[:5]
+					if isinstance(item, (list, tuple)) and item
+				],
+			},
+		)
+	except Exception:
+		pass
+
+
+def _aclaracion_formal(
+	pregunta, pregunta_det=None, contexto_previo=None, descomposicion=None,
+	interpretacion=None, valor_inexistente=None, opciones_valor=None,
+	catalogo_valores=None, solo_materiales=True,
+):
+	"""Aclaración construida desde `ambiguedad.py` (Fase 4)."""
+	texto = pregunta or pregunta_det or ""
+	if not texto.strip():
+		return None
+	ambiguedades = _ambiguedad.detectar(
+		texto,
+		descomposicion=descomposicion,
+		contexto_previo=contexto_previo,
+		interpretacion=interpretacion,
+		valor_inexistente=valor_inexistente,
+		opciones_valor=opciones_valor,
+		catalogo_valores=catalogo_valores,
+		solo_materiales=solo_materiales,
+	)
+	if not ambiguedades:
+		return None
+	aclar = _ambiguedad.aclaracion(
+		ambiguedades, pregunta=texto, guia=globals().get("GUIA_ACLARACION")
+	)
+	if not aclar:
+		return None
+	return {
+		**aclar,
+		"ambiguedades": ambiguedades,
+		"tipos": [a.get("tipo") for a in ambiguedades],
+	}
+
+
+def _aclaracion_problema_seguimiento(pregunta, problema):
+	"""Aclaración para un seguimiento sin contexto o no aplicable."""
+	problema = dict(problema or {})
+	subtipo = str(problema.get("tipo") or "seguimiento_problematico")
+	mensaje = str(problema.get("mensaje") or "").strip()
+	if not mensaje:
+		mensaje = (
+			"La frase depende de una conversación anterior que no está disponible "
+			"o no se puede aplicar."
+		)
+	if not mensaje.endswith((".", "?", ":")):
+		mensaje += "."
+	mensaje += (
+		" Indica la medida, la dimensión y el período en una pregunta completa."
+	)
+	amb = _ambiguedad.crear(
+		"seguimiento_problematico",
+		mencion="seguimiento",
+		mensaje=mensaje,
+		opciones=[
+			{
+				"etiqueta": "Precisar la consulta",
+				"motivo": "Indicar medida, dimensión y período en una pregunta completa",
+				"chip": "¿Cuántas piezas hay por taller en este período?",
+			},
+			{
+				"etiqueta": "Preguntar por efectividad",
+				"motivo": "Reformular como una consulta de efectividad completa",
+				"chip": "¿Cuál es la efectividad por taller en este período?",
+			},
+		],
+		severidad="alta",
+		confianza=0.9,
+		pregunta=pregunta,
+		evidencia=[{"componente": "seguimiento_problematico", "tipo": subtipo}],
+	)
+	aclar = _ambiguedad.aclaracion(
+		[amb], pregunta=pregunta, guia=GUIA_ACLARACION
+	)
+	if not aclar:
+		return None
+	aclar["ambiguedades"] = [amb]
+	aclar["tipologias"] = [amb.get("tipo")]
+	return aclar
+
+
+def _registrar_aclaracion_emitida(aclaracion, pregunta="", consulta_id="", operacion="aclaracion"):
+	try:
+		ambiguedades = (aclaracion or {}).get("ambiguedades") or []
+		_observabilidad.registrar_evento(
+			"aclaracion_emitida",
+			severidad="Info",
+			pregunta=pregunta or "",
+			consulta_id=consulta_id or "",
+			operacion=operacion,
+			detalle={
+				"tipos": [
+					a.get("tipo") for a in ambiguedades if isinstance(a, dict)
+				][:5],
+				"opciones": list((aclaracion or {}).get("opciones") or [])[:4],
+				"tipologias": list((aclaracion or {}).get("tipologias") or [])[:5],
+			},
+		)
+	except Exception:
+		pass
+
+
+def _registrar_aclaracion_aceptada(pregunta, origen_info=None, consulta_id=""):
+	try:
+		_observabilidad.registrar_evento(
+			"aclaracion_aceptada",
+			severidad="Info",
+			pregunta=pregunta or "",
+			consulta_id=consulta_id or "",
+			operacion="aclaracion",
+			detalle={
+				"origen_pregunta": (origen_info or {}).get("origen_pregunta") or "",
+				"sugerencia_indice": (origen_info or {}).get("sugerencia_indice") or 0,
+				"sugerencia_id": (origen_info or {}).get("sugerencia_id") or "",
+				"modo": "Aclaración",
+			},
+		)
+	except Exception:
+		pass
+
+
+def _traza_decision_turno(
+	descomposicion=None, interpretacion=None, contrato_info=None,
+	resultado_contrato=None, estado=None, info=None, conflictos_estado=None,
+):
+	"""Traza completa de decisión para observabilidad (Fase 10)."""
+	des = descomposicion if isinstance(descomposicion, dict) else {}
+	interp = interpretacion if isinstance(interpretacion, dict) else {}
+	estado = estado if isinstance(estado, dict) else {}
+	info = info if isinstance(info, dict) else {}
+	contrato = contrato_info if isinstance(contrato_info, dict) else {}
+	resultado = resultado_contrato if isinstance(resultado_contrato, dict) else {}
+	seleccion = interp.get("seleccion") if isinstance(interp.get("seleccion"), dict) else {}
+	alternativas = list(seleccion.get("alternativas") or [])
+	inv = resultado.get("invariantes") if isinstance(resultado.get("invariantes"), dict) else {}
+	esqueleto = {}
+	try:
+		esqueleto = _interpretacion_semantica.crear_esqueleto(des)
+	except Exception:
+		esqueleto = {}
+	elegido = seleccion.get("elegido")
+	if not isinstance(elegido, dict):
+		elegido = estado.get("aclaracion_elegida")
+	return {
+		"esqueleto": esqueleto,
+		"descomposicion": {
+			"medida": des.get("medida") or "",
+			"intencion": des.get("intencion") or "",
+			"dimensiones": list(des.get("dimensiones") or [])[:3],
+			"agrupacion": list(des.get("agrupacion") or [])[:3],
+			"periodo": dict(des.get("periodo") or {})
+			if isinstance(des.get("periodo"), dict)
+			else {},
+		},
+		"recuperacion": info.get("recuperacion") or {},
+		"candidatos": alternativas[:8],
+		"opcion_elegida": elegido,
+		"contrato": contrato,
+		"invariantes": inv,
+		"reparaciones": {
+			"contrato": bool(contrato.get("reparado")),
+			"invariantes": [
+				v.get("id")
+				for v in (inv.get("violaciones") or [])[:8]
+				if isinstance(v, dict)
+			],
+		},
+		"aclaracion": {
+			"elegida": estado.get("aclaracion_elegida"),
+			"decisiones": list(estado.get("decisiones_semanticas") or [])[-5:],
+		},
+		"estado_conversacional": {
+			"medida_activa": estado.get("medida_activa") or "",
+			"dimensiones_activas": list(estado.get("dimensiones_activas") or []),
+			"filtros_activos": list(estado.get("filtros_activos") or [])[:8],
+			"periodo": dict(estado.get("periodo") or {}),
+			"conflictos": list(conflictos_estado or []),
+		},
+	}
+
+
+def _registrar_traza_orquestacion(
+	traza, pregunta="", consulta_id="", operacion="ask", decision=None
+):
+	try:
+		resumen = traza.resumen() if hasattr(traza, "resumen") else dict(traza or {})
+		if isinstance(decision, dict) and decision:
+			resumen["decision"] = decision
+		_observabilidad.registrar_evento(
+			"orquestacion_etapas",
+			severidad="Info",
+			pregunta=pregunta or "",
+			consulta_id=consulta_id or "",
+			operacion=operacion,
+			detalle=resumen,
+		)
+	except Exception:
+		pass
+
+
 def _responder_con_aclaracion(
 	pregunta, aclaracion, interpretacion, consulta_id, user, aseguradora_log,
 	historial, conversacion, aseguradora_conversacion, universo, universo_turno,
 	origen_info, alcance,
 ):
 	"""Guarda y devuelve una aclaración con chips (sin consultar la base)."""
+	_registrar_aclaracion_emitida(aclaracion, pregunta, consulta_id, "aclaracion")
 	texto_aclaracion = aclaracion["pregunta"]
-	if not texto_aclaracion.rstrip().endswith(("?", ":")):
+	if not texto_aclaracion.rstrip().endswith(("?", ":", ".")):
 		texto_aclaracion += ":"
+	texto_aclaracion = _texto_con_guia_aclaracion(
+		texto_aclaracion, aclaracion.get("guia")
+	)
 	doc, _ = _get_conversacion(
 		conversacion, user, aseguradora_conversacion, universo
 	)
@@ -20356,7 +25837,7 @@ def _responder_compuesto_agente(
 					"pregunta_interpretada": interp.get("pregunta_interpretada") or "",
 				}
 			)
-			for sup in _supuestos_interpretacion(interp):
+			for sup in _supuestos_interpretacion(interp, pregunta=pregunta):
 				if sup not in supuestos:
 					supuestos.append(sup)
 			continue
@@ -20394,7 +25875,8 @@ def _responder_compuesto_agente(
 		if not tabla.get("columnas") and resultado.get("filas"):
 			try:
 				columnas = [
-					_titulo_columna(c) for c in (resultado.get("columnas") or [])
+					_etiqueta_columna_resultado(c, spec)
+					for c in (resultado.get("columnas") or [])
 				]
 				filas = _formatear_dinero(spec, resultado, resultado.get("filas") or [])
 				tabla = {"columnas": columnas, "filas": filas}
@@ -20421,7 +25903,7 @@ def _responder_compuesto_agente(
 				"pregunta_interpretada": interp.get("pregunta_interpretada") or "",
 			}
 		)
-		for sup in _supuestos_interpretacion(interp):
+		for sup in _supuestos_interpretacion(interp, pregunta=pregunta):
 			if sup not in supuestos:
 				supuestos.append(sup)
 	if not bloques:
@@ -20630,42 +26112,19 @@ def _responder_compuesto_agente(
 def _responder_ayuda(pregunta, pregunta_det, user, universo, universo_turno, alcance,
 	aseguradora_log, consulta_id, origen_info, historial, conversacion,
 	aseguradora_conversacion, periodo, inicio_total):
-	"""Respuesta de ayuda. Arquitectura es híbrida: código primero, modelo si hace falta.
+	"""Respuesta de ayuda determinista.
 
 	Las variantes conocidas de la nueva arquitectura salen de conocimiento en
-	código sin leer `IA Ayuda` ni consultar la base. Si la explicación es abierta
-	(y no corresponde a un concepto registrado), se respalda con el modelo usando
-	un contexto controlado de la arquitectura, sin ejecutar SQL; si el modelo no
-	está disponible se devuelve el panorama general en código.
+	código sin leer `IA Ayuda` ni consultar la base. Las preguntas abiertas sobre
+	la arquitectura no llegan aquí: no se responden como ayuda ni usan modelo.
 	"""
 	tipo = _ayuda.detectar_tipo(pregunta_det)
 	if not tipo:
 		return None
-	origen = "codigo"
-	info_llm = None
 	if tipo == "arquitectura":
 		respuesta = _ayuda.responder_arquitectura(pregunta_det)
-		if respuesta is None:
-			try:
-				texto_llm, info_llm = explain_arquitectura(pregunta)
-				respuesta = {
-					"tipo": "arquitectura",
-					"clave": "arquitectura_explicacion",
-					"texto": texto_llm,
-					"sugerencias": _ayuda.sugerencias_arquitectura(),
-					"origen": "llm",
-				}
-				origen = "llm"
-			except (LLMConfigError, LLMProviderError) as e:
-				_log_llamada(
-					{}, "explain", "Fallo", consulta_id, user,
-					aseguradora_log, f"explicación de arquitectura: {e}",
-					historial=historial, modo="Breve", intencion=tipo,
-				)
-				respuesta = _ayuda.respuesta_general_arquitectura()
-				origen = "codigo_respaldo"
-		else:
-			origen = respuesta.get("origen") or "codigo"
+		if not respuesta:
+			return None
 	else:
 		respuesta = _ayuda.responder(
 			pregunta_det,
@@ -20675,15 +26134,10 @@ def _responder_ayuda(pregunta, pregunta_det, user, universo, universo_turno, alc
 		)
 	if not respuesta:
 		return None
+	origen = respuesta.get("origen") or "codigo"
 	sugerencias = list(respuesta.get("sugerencias") or [])
 	sugerencias_id = _sugerencias_id("Ayuda", sugerencias) if sugerencias else ""
-	if origen == "llm" and info_llm is not None:
-		_log_llamada(
-			info_llm, "explain", "Éxito", consulta_id, user,
-			aseguradora_log, "", historial=historial,
-			modo="Breve", intencion=tipo,
-		)
-	elif origen == "codigo":
+	if origen == "codigo":
 		_log_llamada(
 			{}, "generate_spec", "Respuesta directa", consulta_id, user,
 			aseguradora_log, f"ayuda:{tipo}", historial=historial,
@@ -20726,7 +26180,7 @@ def _responder_ayuda(pregunta, pregunta_det, user, universo, universo_turno, alc
 		"ayuda_tipo": tipo,
 		"ayuda_clave": respuesta.get("clave") or "",
 		"ayuda_origen": origen,
-		"modo_respuesta": "Breve" if origen == "llm" else "Código",
+		"modo_respuesta": "Código",
 		"interpretacion": None,
 		"pregunta_interpretada": "",
 		"periodo": periodo,
@@ -21214,6 +26668,351 @@ def _guardar_respuesta_rezago(
 		"modo_respuesta": "Código",
 		"rezago_tipo": tipo,
 		"rezago": rezago_info or {},
+		"tiempos": {"construccion_ms": 0, "bd_ms": 0, "total_ms": tiempo_ms},
+	}
+
+
+def _conteo_entidad_datos(info, user, alcance, pregunta=None):
+	"""Datos del conteo de entidades (Taller/Plaza) dentro del tenant."""
+	if not isinstance(info, dict):
+		return None
+	entidad = info.get("entidad")
+	dimension = info.get("dimension")
+	aclaracion = (
+		[SUPUESTO_TERMINOLOGIA_RECOLECTABLE]
+		if _menciona_recolectable(pregunta)
+		else []
+	)
+	try:
+		tenant_where, tenant_params = get_tenant_scope("Taller", user, alcance)
+	except Exception:
+		return None
+	if tenant_where == "1 = 0":
+		return {
+			"titulo": info.get("titulo") or "Conteo",
+			"columnas": ["Plaza", "Centros de reparación"] if dimension == "plaza" else ["Entidad", "Total"],
+			"filas": [],
+			"supuestos": aclaracion + [
+				"No hay centros de reparación en el alcance del tenant.",
+			],
+		}
+	condicion = f" AND ({tenant_where})" if tenant_where else ""
+	params = list(tenant_params or [])
+	supuestos_base = list(aclaracion)
+
+	if entidad == "plazas":
+		try:
+			catalogos = _catalogos_de_valores()
+			genericos = _palabras_genericas_valor()
+			plazas = [
+				p for p in (catalogos.get("id_plaza") or [])
+				if p and _sin_acentos(str(p)).upper() not in genericos
+			]
+		except Exception:
+			plazas = []
+		return {
+			"titulo": "Plazas",
+			"columnas": ["Concepto", "Total"],
+			"filas": [["Plazas", len(plazas)]],
+			"supuestos": supuestos_base
+			+ ["Se cuentan las plazas del catálogo Taller-Plazas."],
+		}
+
+	if entidad != "talleres":
+		return None
+
+	if dimension == "plaza":
+		plaza_expr = (
+			"COALESCE(NULLIF(rt.`id_taller_plaza`, ''), NULLIF(rt.`id_plaza`, ''))"
+		)
+		sql = (
+			f"SELECT {plaza_expr} AS plaza, "
+			"COUNT(DISTINCT rt.`id_taller`) AS talleres "
+			"FROM `tabRecolector-Talleres` rt "
+			"JOIN `tabTaller` ON `tabTaller`.`name` = rt.`id_taller` "
+			"WHERE rt.`id_taller` IS NOT NULL AND rt.`id_taller` <> '' "
+			f"AND {plaza_expr} IS NOT NULL AND {plaza_expr} <> ''"
+			f"{condicion} "
+			f"GROUP BY {plaza_expr} "
+			"ORDER BY talleres DESC, plaza ASC"
+		)
+		filas_raw = frappe.db.sql(sql, tuple(params), as_list=True) if params else frappe.db.sql(sql, as_list=True)
+		filas = [[str(p or "Sin plaza"), int(c or 0)] for p, c in filas_raw]
+		return {
+			"titulo": "Centros de reparación por plaza",
+			"columnas": ["Plaza", "Centros de reparación"],
+			"filas": filas,
+			"supuestos": supuestos_base
+			+ [
+				"Se cuentan centros de reparación distintos por plaza dentro del alcance del tenant; un taller en varias plazas se cuenta en cada una y los talleres sin plaza no se incluyen."
+			],
+		}
+	if dimension in ("estado", "region", "tipo_carga"):
+		campo = {
+			"estado": "estado",
+			"region": "region_molduplastic",
+			"tipo_carga": "tipo_de_cdr",
+		}[dimension]
+		etiqueta = info.get("etiqueta_dimension") or dimension.title()
+		col = f"COALESCE(NULLIF(`tabTaller`.`{campo}`, ''), 'Sin dato')"
+		sql = (
+			f"SELECT {col} AS valor, COUNT(*) AS total "
+			"FROM `tabTaller` "
+			f"WHERE 1 = 1{condicion} "
+			f"GROUP BY {col} ORDER BY total DESC, valor ASC"
+		)
+		filas_raw = frappe.db.sql(sql, tuple(params), as_list=True) if params else frappe.db.sql(sql, as_list=True)
+		filas = [[str(v or "Sin dato"), int(c or 0)] for v, c in filas_raw]
+		return {
+			"titulo": f"Centros de reparación por {etiqueta}",
+			"columnas": [etiqueta, "Centros de reparación"],
+			"filas": filas,
+			"supuestos": supuestos_base
+			+ ["Se cuentan centros de reparación del catálogo Taller dentro del alcance del tenant."],
+		}
+	sql = "SELECT COUNT(*) FROM `tabTaller` WHERE 1 = 1" + condicion
+	filas_raw = frappe.db.sql(sql, tuple(params), as_list=True) if params else frappe.db.sql(sql, as_list=True)
+	total = int((filas_raw or [[0]])[0][0] or 0)
+	return {
+		"titulo": "Centros de reparación",
+		"columnas": ["Concepto", "Total"],
+		"filas": [["Centros de reparación", total]],
+		"supuestos": supuestos_base
+		+ ["Se cuentan centros de reparación del catálogo Taller dentro del alcance del tenant."],
+	}
+
+
+def _token_catalogo_de_lectura(lectura):
+	cat = (lectura or {}).get("catalogo") if isinstance(lectura, dict) else None
+	if not isinstance(cat, dict):
+		return ""
+	accion = cat.get("accion")
+	campo = cat.get("campo")
+	valor = cat.get("valor") or ""
+	if accion == "region_de":
+		return f"REGION_DE: {valor}"
+	if accion == "plaza_de":
+		return f"CATALOGO_PLAZA_DE: {valor}"
+	if accion == "plazas_de":
+		return f"CATALOGO_PLAZAS_DE: {valor}"
+	if accion == "lista_plazas":
+		return "CATALOGO_LISTA: plazas"
+	if accion == "lista_valores":
+		return f"CATALOGO_VALORES: {campo or ''}"
+	if accion == "tabla_regiones":
+		return "REGIONES"
+	if accion == "existe":
+		return f"EXISTE_CATALOGO: {campo or ''}|{valor}"
+	return ""
+
+
+def _responder_catalogo_semantico(
+	lectura, pregunta, user, universo, universo_turno, alcance, consulta_id,
+	origen_info, conversacion, aseguradora_conversacion, historial,
+	aseguradora_log, periodo, intencion, inicio_total,
+):
+	"""Respuesta directa de catálogo elegida por el planificador semántico."""
+	token = _token_catalogo_de_lectura(lectura)
+	if not token:
+		return None
+	try:
+		spec = validar_spec({"respuesta_directa": token})
+		texto = _texto_catalogo(token)
+	except Exception:
+		return None
+	try:
+		_log_llamada(
+			{}, "generate_spec", "Respuesta directa", consulta_id, user,
+			aseguradora_log, "catalogo (planificador)", historial=historial,
+			modo="Código", intencion=intencion,
+		)
+	except Exception:
+		pass
+	doc, _ = _get_conversacion(
+		conversacion, user, aseguradora_conversacion, universo
+	)
+	mensaje_id = _guardar_mensajes(
+		doc, pregunta, texto, spec, None, None,
+		primera=not conversacion, universo=universo_turno,
+		origen=origen_info, consulta_id=consulta_id,
+		alcance_id=alcance or "",
+	)
+	return {
+		"ok": True,
+		"conversacion": doc.name,
+		"universo": universo,
+		"universo_nombre": _nombre_aseguradora(universo),
+		"alcance_turno": alcance or "",
+		"mensaje_id": mensaje_id,
+		"respuesta": texto,
+		"mensaje": texto,
+		"columnas": None,
+		"filas": None,
+		"fila_total": None,
+		"sin_consulta": True,
+		"preguntas_sugeridas": [],
+		"sugerencias": [],
+		"sugerencias_modo": "",
+		"sugerencias_id": "",
+		"texto_sugerencias": "",
+		"periodo": periodo,
+		"consulta_id": consulta_id,
+		"intencion": intencion or "catalogo",
+		"modo_respuesta": "Código",
+		"interpretacion": None,
+		"pregunta_interpretada": "",
+		"tiempos": {
+			"construccion_ms": 0, "bd_ms": 0,
+			"total_ms": int((time.perf_counter() - inicio_total) * 1000)
+			if inicio_total else 0,
+		},
+	}
+
+
+def _responder_conteo_entidad(
+	pregunta, pregunta_det, user, universo, universo_turno, alcance,
+	consulta_id, origen_info, conversacion, aseguradora_conversacion,
+	historial, aseguradora_log, periodo, intencion, inicio_total,
+):
+	info = _pide_conteo_entidad(pregunta_det) or _pide_conteo_entidad(pregunta)
+	if not info:
+		return None
+	datos = _conteo_entidad_datos(info, user, alcance, pregunta=pregunta)
+	if not datos:
+		return None
+	columnas = list(datos.get("columnas") or [])
+	filas = [list(f) for f in (datos.get("filas") or [])]
+	tabla = _tabla_con_miles({"columnas": columnas, "filas": filas}) if columnas and filas else {
+		"columnas": columnas,
+		"filas": filas,
+	}
+	titulo = datos.get("titulo") or info.get("titulo") or "Conteo"
+	supuestos = list(datos.get("supuestos") or [])
+	explicacion = titulo
+	if not filas:
+		explicacion += "\n\nNo hay resultados para el alcance consultado."
+	if supuestos:
+		explicacion += "\n\n**Supuestos**\n" + "\n".join(f"- {s}" for s in supuestos)
+	metodologia = {
+		"version": _medidas.VERSION_METODOLOGIA,
+		"fecha_generacion": _ahora(),
+		"pregunta_original": pregunta,
+		"pregunta_interpretada": "",
+		"intencion": intencion or "conteo_entidad",
+		"modo_respuesta": "Código",
+		"titulo": titulo,
+		"presentacion": "tabla",
+		"periodo": {"texto": "", "desde": "", "hasta": ""},
+		"universo": _nombre_aseguradora(universo) if universo else "",
+		"agrupacion": [info.get("dimension")] if info.get("dimension") else [],
+		"medidas": [
+			{
+				"expresion": "talleres_distintos",
+				"etiqueta": "Centros de reparación",
+				"definicion": (
+					"Centros de reparación distintos del catálogo Taller"
+					+ (
+						f" agrupados por {info.get('etiqueta_dimension') or info.get('dimension')}"
+						if info.get("dimension")
+						else ""
+					)
+					+ "."
+				),
+			}
+		],
+		"formula": None,
+		"metrica": None,
+		"definiciones": {},
+		"filtros": [],
+		"orden": {"campos": [], "texto": ""},
+		"limite": None,
+		"top_texto": "",
+		"mostradas": len(filas),
+		"total_filas": len(filas),
+		"proyeccion": {
+			"canonica": False, "pedida": [], "expandida": [],
+			"producida": columnas, "validacion": None,
+		},
+		"supuestos": supuestos,
+		"consulta": {
+			"tipo": "conteo_entidad",
+			"entidad": info.get("entidad"),
+			"dimension": info.get("dimension"),
+			"fuente": "Recolector-Talleres / Taller / Taller-Plazas",
+			"alcance": "tenant",
+		},
+		"cobertura": {},
+		"confianza": {},
+		"verificacion": {"estado": "No aplica (respuesta de código)", "modo": "Código"},
+		"trazabilidad": {"consulta_id": consulta_id or "", "mensaje_id": ""},
+	}
+	resultado = {
+		"columnas": tabla.get("columnas"),
+		"filas": tabla.get("filas"),
+		"fila_total": None,
+		"cobertura": {},
+	}
+	try:
+		_log_llamada(
+			{}, "generate_spec", "Respuesta directa", consulta_id, user,
+			aseguradora_log, "conteo entidad (sin modelo)", historial=historial,
+			modo="Código", intencion=intencion,
+		)
+	except Exception:
+		pass
+	doc, _ = _get_conversacion(
+		conversacion, user, aseguradora_conversacion, universo
+	)
+	mensaje_id = _guardar_mensajes(
+		doc, pregunta, explicacion, None,
+		resultado if tabla.get("columnas") else None, {},
+		primera=not conversacion, universo=universo_turno,
+		origen=origen_info, consulta_id=consulta_id,
+		alcance_id=alcance or "", metodologia=metodologia,
+		contexto={
+			"consulta_id": consulta_id or "",
+			"universo": _nombre_aseguradora(universo) if universo else "",
+			"columnas": columnas,
+			"filas_muestra": filas[:5],
+			"tipo_conteo_entidad": info,
+		},
+	)
+	metodologia["trazabilidad"]["mensaje_id"] = mensaje_id or ""
+	tiempo_ms = int((time.perf_counter() - inicio_total) * 1000) if inicio_total else 0
+	return {
+		"ok": True,
+		"conversacion": doc.name,
+		"universo": universo,
+		"universo_nombre": _nombre_aseguradora(universo),
+		"alcance_turno": alcance or "",
+		"periodo": periodo,
+		"periodo_del_texto": False,
+		"mensaje_id": mensaje_id,
+		"respuesta": explicacion,
+		"mensaje": explicacion,
+		"columnas": tabla.get("columnas"),
+		"filas": tabla.get("filas"),
+		"tabla": tabla,
+		"fila_total": None,
+		"cobertura": {},
+		"contrato": None,
+		"metodologia": metodologia,
+		"linaje": metodologia.get("linaje"),
+		"confianza": metodologia.get("confianza"),
+		"advertencias_confianza": [],
+		"preguntas_sugeridas": [],
+		"sugerencias": [],
+		"sugerencias_modo": "",
+		"sugerencias_id": "",
+		"texto_sugerencias": "",
+		"sugerencia_analisis": None,
+		"consulta_id": consulta_id,
+		"interpretacion": None,
+		"pregunta_interpretada": "",
+		"intencion": intencion or "conteo_entidad",
+		"modo_respuesta": "Código",
+		"conteo_entidad": info,
+		"supuestos": supuestos,
 		"tiempos": {"construccion_ms": 0, "bd_ms": 0, "total_ms": tiempo_ms},
 	}
 
@@ -21863,6 +27662,8 @@ def ask(pregunta, conversacion=None, universo=None, periodo=None, desde=None, ha
 	universo_turno = alcance or universo
 	aseguradora_conversacion = universo if universo != "TODAS" else ""
 	consulta_id = frappe.generate_hash(length=10)
+	traza_orq = _orquestacion.TrazaOrquestacion(consulta_id)
+	traza_orq.iniciar("router_intencion")
 	# Trazabilidad: si la pregunta vino de un botón de sugerencia, se valida el
 	# id del set ofrecido en el turno anterior (el modo efectivo lo pone el
 	# servidor, no el cliente).
@@ -21917,9 +27718,30 @@ def ask(pregunta, conversacion=None, universo=None, periodo=None, desde=None, ha
 			conversacion, user, recientes=max(len(historial), 1)
 		)
 	# "¿de qué …?" = "¿qué …?" para las detecciones.
-	pregunta_det = _pregunta_det(pregunta)
+	# Fase 12: si la pregunta trae palabras fuera del vocabulario, el modelo las
+	# traduce al vocabulario cerrado antes de detectar intención y medidas.
+	pregunta_lex, info_lexico = _normalizar_pregunta_asistida(
+		pregunta, user=user, aseguradora_log=aseguradora_log,
+		consulta_id=consulta_id,
+	)
+	pregunta_det = _pregunta_det(pregunta_lex)
 	intencion = intencion_de_pregunta(pregunta_det)
 	modo_pedido = _modo_de_respuesta(intencion)
+	traza_orq.cerrar(
+		"router_intencion",
+		detalle={"intencion": intencion, "modo_pedido": modo_pedido},
+	)
+	if isinstance(info_lexico, dict) and (
+		info_lexico.get("aplicado") or info_lexico.get("desconocidos")
+	):
+		traza_orq.agregar_detalle(
+			"router_intencion",
+			normalizacion_lexica={
+				"aplicado": bool(info_lexico.get("aplicado")),
+				"desconocidos": list(info_lexico.get("desconocidos") or [])[:8],
+				"aprendidos": list(info_lexico.get("aprendidos") or [])[:8],
+			},
+		)
 	plan_escenario = None if experimental else _plan_escenario(pregunta_det)
 	drilldown_actual = []
 	contexto_previo = None
@@ -21934,18 +27756,74 @@ def ask(pregunta, conversacion=None, universo=None, periodo=None, desde=None, ha
 	}
 	if conversacion and sugerencia_modo != "Aclaración":
 		contexto_previo = _contexto_ultimo_turno(conversacion, user)
+	if sugerencia_modo != "Aclaración":
 		seguimiento = _clasificar_seguimiento(pregunta_det, contexto_previo)
 	accion_ctx = (
 		_normalizar_accion_contextual(accion_contextual)
 		if contexto_previo
 		else None
 	)
+	if sugerencia_modo == "Aclaración" and not experimental:
+		_registrar_aclaracion_aceptada(pregunta, origen_info, consulta_id)
+	comando_filtro = _parse_comando_filtro(pregunta)
+	ficha_comando = None
+	if comando_filtro and not accion_ctx:
+		if contexto_previo:
+			# “Filtrar Taller: X” escrito a mano en una conversación con tabla
+			# previa equivale al clic de la celda: análisis individual de esa
+			# entidad con la métrica que ya se estaba viendo.
+			accion_ctx = {
+				"tipo": "filtrar",
+				"campo": comando_filtro["campo"],
+				"valor": comando_filtro["valor"],
+			}
+		elif not experimental and not modo_agente and not plan_escenario:
+			# Sin turno previo no hay métrica que heredar: se arma una ficha
+			# individual determinista de la entidad (no un desglose adivinado).
+			ficha_comando = comando_filtro
 	if accion_ctx:
 		seguimiento = {
 			**seguimiento,
 			"tipo": "datos",
 			"motivo": "Acción contextual (drill-down) sobre el turno anterior.",
 		}
+	# Problema estructural de seguimiento (frase dependiente sin contexto,
+	# spec anterior inexistente o ajuste incompatible): pedir una consulta
+	# completa antes de planificar o consultar.
+	problema_seg = next(
+		(
+			p for p in (seguimiento.get("problemas") or [])
+			if isinstance(p, dict)
+			and p.get("severidad") == "alta"
+			and p.get("tipo") in (
+				"seguimiento_sin_contexto",
+				"seguimiento_sin_spec",
+				"seguimiento_incompatible",
+			)
+		),
+		None,
+	)
+	if (
+		problema_seg
+		and not experimental
+		and not modo_agente
+		and not plan_escenario
+		and not accion_ctx
+		and sugerencia_modo != "Aclaración"
+		and intencion not in AYUDA_INTENCIONES
+	):
+		aclar_seg = _aclaracion_problema_seguimiento(pregunta, problema_seg)
+		if aclar_seg:
+			_log_llamada(
+				{}, "generate_spec", "Éxito", consulta_id, user,
+				aseguradora_log, "aclaración de seguimiento", historial=historial,
+			)
+			return _responder_con_aclaracion(
+				pregunta, aclar_seg, None, consulta_id, user,
+				aseguradora_log, historial, conversacion,
+				aseguradora_conversacion, universo, universo_turno,
+				origen_info, alcance,
+			)
 
 	# Seguimiento explicativo: explica la respuesta anterior con su metodología,
 	# snapshot y hallazgos, sin volver a consultar la base.
@@ -22057,6 +27935,84 @@ def ask(pregunta, conversacion=None, universo=None, periodo=None, desde=None, ha
 				except frappe.PermissionError:
 					pass
 
+	es_seguimiento_datos = bool(
+		seguimiento.get("tipo") in ("datos", "aclaracion")
+		and not seguimiento.get("cambio_tema")
+		and contexto_previo
+	)
+	contexto_llm = contexto_previo if es_seguimiento_datos else None
+
+	# Fase 18: todos los proveedores proponen lecturas; el núcleo semántico
+	# selecciona una o pide aclaración. Solo después se elige la respuesta.
+	plan_turno = _planificar_turno(
+		pregunta, pregunta_det, contexto_llm,
+		permitir_lectura_abierta=not es_seguimiento_datos,
+	)
+	marco_turno = {}
+	try:
+		marco_turno = _marco_semantico.construir(
+			pregunta_det, texto_original=pregunta
+		)
+	except Exception:
+		marco_turno = {}
+	seleccion_lectura = plan_turno.get("seleccion") or {}
+	accion_plan = plan_turno.get("accion") or "continuar_flujo"
+	lectura_abierta = (
+		plan_turno.get("lectura")
+		if plan_turno.get("fuente") == "modelo_abierto"
+		and isinstance(plan_turno.get("lectura"), dict)
+		else None
+	)
+	try:
+		traza_orq.agregar_detalle(
+			"router_intencion",
+			lectura_semantica=_nucleo_semantico.resumen_lectura(
+				seleccion_lectura.get("elegida")
+			),
+			lectura_fuente=plan_turno.get("fuente") or "",
+			lectura_requiere_aclaracion=bool(
+				plan_turno.get("requiere_aclaracion")
+			),
+			plan_semantico=_planificador_semantico.resumen_plan(plan_turno),
+			marco_semantico=_marco_semantico.resumen(marco_turno),
+		)
+	except Exception:
+		pass
+
+	# Fases 18/19: el planificador decide la ruta. Los conteos de entidad y las
+	# respuestas de catálogo ya no se disparan por atajos independientes.
+	if (
+		not experimental
+		and not accion_ctx
+		and not plan_escenario
+		and not es_seguimiento_datos
+		and accion_plan in ("responder_conteo_entidad", "responder_catalogo")
+	):
+		res_plan = None
+		try:
+			if accion_plan == "responder_catalogo":
+				res_plan = _responder_catalogo_semantico(
+					plan_turno.get("lectura"), pregunta, user, universo,
+					universo_turno, alcance, consulta_id, origen_info,
+					conversacion, aseguradora_conversacion, historial,
+					aseguradora_log, periodo, intencion, inicio_ask,
+				)
+			else:
+				res_plan = _responder_conteo_entidad(
+					pregunta, pregunta_det, user, universo, universo_turno,
+					alcance, consulta_id, origen_info, conversacion,
+					aseguradora_conversacion, historial, aseguradora_log,
+					periodo, intencion, inicio_ask,
+				)
+		except Exception:
+			frappe.log_error(
+				title="IA: plan semántico directo",
+				message=frappe.get_traceback(),
+			)
+			res_plan = None
+		if res_plan is not None:
+			return res_plan
+
 	# Fase 2: consultas de rezago, maduración de cohortes y operaciones
 	# relacionadas se responden en código con el historial de cortes o, si no
 	# existe, reconstruyendo desde Pieza; no pasan por el modelo.
@@ -22092,18 +28048,67 @@ def ask(pregunta, conversacion=None, universo=None, periodo=None, desde=None, ha
 	# consultar. Las opciones son preguntas-prefijo que resuelven la dimensión;
 	# el chat las pinta como chips y las reenvía con sugerencia_modo="Aclaración".
 	if sugerencia_modo != "Aclaración" and not accion_ctx:
+		traza_orq.iniciar("deteccion_ambiguedad")
 		try:
 			aclaracion = _aclaracion_necesaria(pregunta_det)
+			if not aclaracion:
+				aclaracion = _aclaracion_poco_especifica(
+					pregunta_det, contexto_previo
+				)
+			if not aclaracion:
+				aclaracion = _aclaracion_sin_sentido(
+					pregunta_det, plan_turno
+				)
+			if not aclaracion:
+				aclaracion = _aclaracion_mezcla_metricas_incoherente(
+					pregunta_det
+				)
+			if not aclaracion:
+				aclaracion = _aclaracion_medida_dimension_incompatible(
+					pregunta_det, marco_turno
+				)
 		except Exception:
 			aclaracion = None
 			frappe.log_error(
 				title="IA: aclaración de la pregunta",
 				message=frappe.get_traceback(),
 			)
+		traza_orq.cerrar(
+			"deteccion_ambiguedad",
+			estado="aclaracion" if aclaracion else "sin_ambiguedad",
+			detalle={
+				"tipos": [
+					a.get("tipo")
+					for a in (aclaracion or {}).get("ambiguedades") or []
+					if isinstance(a, dict)
+				][:5]
+				if isinstance(aclaracion, dict)
+				else [],
+				"opciones": len((aclaracion or {}).get("opciones") or [])
+				if isinstance(aclaracion, dict)
+				else 0,
+			},
+		)
 		if aclaracion:
-			texto = (
-				f"¿A qué te refieres con «{aclaracion['mencion']}»? Elige una opción:"
+			if isinstance(aclaracion, dict):
+				aclaracion = {
+					**aclaracion,
+					"ambiguedades": aclaracion.get("ambiguedades") or [],
+					"tipologias": aclaracion.get("tipologias") or [],
+				}
+			_registrar_aclaracion_emitida(
+				aclaracion, pregunta, consulta_id, "aclaracion"
 			)
+			_registrar_traza_orquestacion(
+				traza_orq, pregunta, consulta_id, "aclaracion"
+			)
+			texto = aclaracion.get("pregunta") or (
+				f"¿A qué te refieres con «{aclaracion.get('mencion', '')}»? "
+				"Elige una opción:"
+			)
+			if not texto.rstrip().endswith(("?", ":", ".")):
+				texto += ":"
+			texto = _texto_con_guia_aclaracion(texto, aclaracion.get("guia"))
 			_log_llamada(
 				{}, "generate_spec", "Éxito", consulta_id, user, aseguradora_log,
 				"aclaración", historial=historial,
@@ -22161,7 +28166,13 @@ def ask(pregunta, conversacion=None, universo=None, periodo=None, desde=None, ha
 				"spec de seguimiento (sin modelo)", historial=historial,
 			)
 	if spec is None:
-		if experimental:
+		if ficha_comando and not experimental:
+			rango_cmd = _rango_de_periodo(periodo, desde, hasta) or _periodo_mes_actual()
+			spec = _spec_ficha_entidad(
+				ficha_comando["campo"], ficha_comando["cond"],
+				rango_cmd[0], rango_cmd[1],
+			)
+		elif experimental:
 			# Se omiten a propósito las familias deterministas de negocio (el agente
 			# interpreta también esas preguntas). La sincronización no es una consulta
 			# de Pieza y se conserva. Los valores de catálogo se validan después sobre
@@ -22179,8 +28190,18 @@ def ask(pregunta, conversacion=None, universo=None, periodo=None, desde=None, ha
 				)
 				or _spec_recolecciones_del_periodo(pregunta_det)
 				or _spec_sin_modelo(pregunta_det)
+				or _spec_canonico_desde_marco(marco_turno, pregunta_det)
+				or (
+					_spec_desde_lectura_abierta(lectura_abierta, pregunta_det)
+					if lectura_abierta and not experimental
+					else None
+				)
 			)
 	armado_en_codigo = spec is not None
+	traza_orq.marcar(
+		"lectura_semantica_determinista",
+		detalle={"spec_en_codigo": bool(spec), "ficha_comando": bool(ficha_comando)},
+	)
 	if spec is not None:
 		if not (
 			seguimiento.get("tipo") in ("datos", "aclaracion")
@@ -22192,6 +28213,55 @@ def ask(pregunta, conversacion=None, universo=None, periodo=None, desde=None, ha
 				"spec en código (sin modelo)", historial=historial,
 			)
 	else:
+		# Fase 4-5: antes de llamar al modelo, la taxonomía formal comprueba
+		# ambigüedades materiales que las reglas de familia no cubrieron
+		# (negación dudosa, período relativo sin referencia, medida implícita,
+		# referencia conversacional sin turno previo). Si las hay, no se
+		# consulta ni se deja que el modelo adivine: se pide aclaración.
+		if (
+			not experimental
+			and not accion_ctx
+			and not modo_agente
+			and not plan_escenario
+			and sugerencia_modo != "Aclaración"
+		):
+			traza_orq.iniciar("deteccion_ambiguedad")
+			try:
+				descomposicion = _descomposicion_semantica(pregunta_det)
+				aclaracion_formal = _aclaracion_formal(
+					pregunta,
+					pregunta_det,
+					contexto_previo=contexto_previo,
+					descomposicion=descomposicion,
+				)
+			except Exception:
+				aclaracion_formal = None
+				frappe.log_error(
+					title="IA: ambigüedad formal",
+					message=frappe.get_traceback(),
+				)
+			traza_orq.cerrar(
+				"deteccion_ambiguedad",
+				estado="aclaracion" if aclaracion_formal else "sin_ambiguedad",
+				detalle={
+					"tipos": (aclaracion_formal or {}).get("tipos") or [],
+					"opciones": len((aclaracion_formal or {}).get("opciones") or []),
+				},
+			)
+			if aclaracion_formal:
+				_registrar_traza_orquestacion(
+					traza_orq, pregunta, consulta_id, "aclaracion_formal"
+				)
+				_log_llamada(
+					{}, "generate_spec", "Éxito", consulta_id, user, aseguradora_log,
+					"aclaración formal", historial=historial,
+				)
+				return _responder_con_aclaracion(
+					pregunta, aclaracion_formal, None, consulta_id, user,
+					aseguradora_log, historial, conversacion,
+					aseguradora_conversacion, universo, universo_turno,
+					origen_info, alcance,
+				)
 		# Pregunta general y difícil: el rol Profundo va primero (bloque 2).
 		ruta_modelo = _ruta_del_modelo(pregunta_det, intencion)
 		if not experimental and _requiere_capa_semantica(pregunta_det, intencion):
@@ -22207,7 +28277,7 @@ def ask(pregunta, conversacion=None, universo=None, periodo=None, desde=None, ha
 					alcance=alcance,
 					universo=universo_turno,
 					historial=historial,
-					contexto_previo=contexto_previo,
+					contexto_previo=contexto_llm,
 					descomposicion=descomposicion,
 					ruta=ruta_modelo,
 					intencion=intencion,
@@ -22220,24 +28290,37 @@ def ask(pregunta, conversacion=None, universo=None, periodo=None, desde=None, ha
 					pregunta.strip(), historial=historial, ruta=ruta_modelo,
 					intencion=intencion, interpretar=interpretar_agente,
 					descomposicion=descomposicion,
-					contexto_seguimiento=contexto_previo,
+					contexto_seguimiento=contexto_llm,
 					resumen_conversacion=resumen_conversacion,
+					consulta_id=consulta_id,
 				)
 		except (LLMConfigError, LLMProviderError) as e:
 			_log_llamada(
 				{}, "generate_spec", "Fallo", consulta_id, user, aseguradora_log, str(e),
 				historial=historial,
 			)
-			mensaje = str(e)
-			# Sin saldo en el proveedor no es "servicio caído": el aviso ya dice
-			# qué hacer, así que no se le antepone nada.
-			if "no tiene saldo" in mensaje:
-				return {"ok": False, "mensaje": mensaje, "consulta_id": consulta_id}
+			# Sin saldo en el proveedor conserva el aviso propio con la acción
+			# (recargar/configurar), que no es una caída genérica.
+			if "no tiene saldo" in str(e):
+				return {
+					"ok": False,
+					"mensaje": str(e),
+					"consulta_id": consulta_id,
+				}
+			# El detalle técnico queda en el log; la persona ve un error simple
+			# y uniforme de no disponibilidad.
 			return {
 				"ok": False,
-				"mensaje": f"El servicio de IA no está disponible: {e}",
+				"mensaje": MENSAJE_SERVICIO_IA_NO_DISPONIBLE,
 				"consulta_id": consulta_id,
 			}
+		if isinstance(info, dict) and info.get("recuperacion"):
+			traza_orq.marcar(
+				"recuperacion_catalogo",
+				detalle=info.get("recuperacion") if isinstance(info.get("recuperacion"), dict) else {},
+			)
+		else:
+			traza_orq.marcar("recuperacion_catalogo", estado="omitida")
 		_log_llamada(
 			info, "generate_spec", "Éxito", consulta_id, user, aseguradora_log,
 			historial=historial,
@@ -22380,6 +28463,32 @@ def ask(pregunta, conversacion=None, universo=None, periodo=None, desde=None, ha
 		spec = _preparar_spec(
 			spec, pregunta_det, periodo, texto_periodo, desde, hasta,
 		)
+	es_ficha_taller = bool(
+		_pide_ficha_taller(pregunta_det)
+		or ficha_comando
+		or _es_spec_ficha_taller(spec)
+	)
+	traza_orq.marcar(
+		"construccion_ir",
+		detalle={
+			"doctype": spec.get("doctype") or "",
+			"aggregations": len(spec.get("aggregations") or []),
+			"group_by": list(spec.get("group_by") or [])[:3],
+			"fuente": "codigo" if armado_en_codigo else "llm",
+		},
+	)
+	decision_fuente = _orquestacion.decidir_fuente(
+		pregunta_det,
+		intencion=intencion,
+		spec_determinista=bool(armado_en_codigo),
+		ambiguo=bool(spec.get("aclaracion")),
+	)
+	traza_orq.agregar_detalle(
+		"router_intencion",
+		fuente=decision_fuente.get("fuente"),
+		usar_llm=decision_fuente.get("usar_llm"),
+		motivo_fuente=decision_fuente.get("motivo"),
+	)
 	if plan_escenario:
 		drilldown_actual = []
 	elif accion_ctx:
@@ -22461,6 +28570,7 @@ def ask(pregunta, conversacion=None, universo=None, periodo=None, desde=None, ha
 			or token.startswith(PREFIJO_CATALOGO_PLAZA_DE)
 			or token.startswith(PREFIJO_CATALOGO_PLAZAS_DE)
 			or token.startswith(PREFIJO_CATALOGO_LISTA)
+			or token.startswith(PREFIJO_CATALOGO_VALORES)
 			or token.startswith(PREFIJO_VALOR_INEXISTENTE)
 		):
 			texto = _texto_catalogo(token)
@@ -22482,6 +28592,20 @@ def ask(pregunta, conversacion=None, universo=None, periodo=None, desde=None, ha
 				)
 		else:
 			texto = tabla_regiones()
+		sugerencias_directas = []
+		modo_sugerencias_directas = ""
+		sugerencias_id_directas = ""
+		if token.startswith(PREFIJO_VALOR_INEXISTENTE):
+			resto = token[len(PREFIJO_VALOR_INEXISTENTE) :].strip()
+			campo, _, valor = resto.partition("|")
+			sugerencias_directas = _opciones_de_valor_inexistente(
+				pregunta, campo.strip(), valor.strip()
+			)
+			if sugerencias_directas:
+				modo_sugerencias_directas = "Aclaración"
+				sugerencias_id_directas = _sugerencias_id(
+					modo_sugerencias_directas, sugerencias_directas
+				)
 		_log_llamada(
 			info, "generate_spec", "Respuesta directa", consulta_id, user, aseguradora_log,
 			historial=historial,
@@ -22491,6 +28615,9 @@ def ask(pregunta, conversacion=None, universo=None, periodo=None, desde=None, ha
 			doc, pregunta, texto, spec, None, None,
 			primera=not conversacion, universo=universo_turno, consulta_id=consulta_id,
 			alcance_id=alcance or "",
+			sugerencias=sugerencias_directas,
+			sugerencias_modo=modo_sugerencias_directas,
+			sugerencias_id=sugerencias_id_directas,
 		)
 		return {
 			"ok": True,
@@ -22500,16 +28627,23 @@ def ask(pregunta, conversacion=None, universo=None, periodo=None, desde=None, ha
 			"respuesta": texto,
 			"mensaje_id": mensaje_id,
 			"sin_consulta": True,
+			"sugerencias": sugerencias_directas,
+			"preguntas_sugeridas": sugerencias_directas,
+			"sugerencias_modo": modo_sugerencias_directas,
+			"sugerencias_id": sugerencias_id_directas,
+			"texto_sugerencias": "",
 		}
 
 	contrato_info = None
 	marco_contrato_actual = None
 	resultado_base_escenario = None
+	plan_info = None
 	try:
 		inicio_principal = time.time()
 		_marcar_progreso(progreso_id, "datos")
 		if descomposicion is None:
 			descomposicion = _descomposicion_semantica(pregunta_det)
+		traza_orq.iniciar("validacion_contrato")
 		if accion_ctx or plan_escenario:
 			# El spec de la acción/escenario viene de código o de un spec ya
 			# validado; se comprueba la whitelist y no se le aplican las
@@ -22518,6 +28652,11 @@ def ask(pregunta, conversacion=None, universo=None, periodo=None, desde=None, ha
 			if not _spec_pasa_whitelist(spec):
 				raise SpecInvalida("La acción contextual produjo una consulta inválida.")
 			marco_contrato_actual, resultado_contrato, reparado_contrato = None, None, False
+			traza_orq.cerrar(
+				"validacion_contrato",
+				estado="omitida",
+				detalle={"motivo": "acción contextual o escenario"},
+			)
 		else:
 			spec, marco_contrato_actual, resultado_contrato, reparado_contrato = (
 				_verificar_contrato_spec(
@@ -22526,8 +28665,25 @@ def ask(pregunta, conversacion=None, universo=None, periodo=None, desde=None, ha
 					descomposicion=descomposicion,
 					interpretacion=interpretacion_actual,
 					pregunta_det=pregunta_det,
+					consulta_id=consulta_id,
+					user=user,
+					alcance=alcance,
 				)
 			)
+			traza_orq.cerrar(
+				"validacion_contrato",
+				estado="ok" if (resultado_contrato or {}).get("cumple") else "incumplida",
+				detalle={
+					"cobertura": (resultado_contrato or {}).get("cobertura"),
+					"reparado": bool(reparado_contrato),
+				},
+			)
+			if reparado_contrato:
+				traza_orq.marcar(
+					"reparacion_acotada",
+					estado="ok",
+					detalle={"reparado": True},
+				)
 		if (
 			seguimiento.get("tipo") in ("datos", "aclaracion")
 			and contexto_previo
@@ -22564,9 +28720,31 @@ def ask(pregunta, conversacion=None, universo=None, periodo=None, desde=None, ha
 			interpretacion_actual = dict(interpretacion_actual)
 			interpretacion_actual["contrato"] = contrato_info
 			info["interpretacion"] = interpretacion_actual
+		# El contrato se valida con la dimensión estatus original; la consulta
+		# se ejecuta en su forma pivote (Recolectadas / No recolectadas /
+		# Pendientes) para que tabla, lectura y análisis compartan el spec.
+		# Con plan_calculo se conserva el IR que el plan espera leer.
+		if not isinstance(spec.get("plan_calculo"), dict):
+			spec = _estatus_semantico.pivotar_spec(spec)
+		traza_orq.iniciar("ejecucion")
 		inicio_bd = time.perf_counter()
 		resultado = ejecutar(spec, user, alcance=alcance)
 		tiempos_etapas["bd_ms"] += int((time.perf_counter() - inicio_bd) * 1000)
+		if isinstance(spec, dict) and isinstance(spec.get("plan_calculo"), dict):
+			plan_info = _ejecutar_plan_calculo(
+				spec, resultado, pregunta, user, alcance, consulta_id=consulta_id
+			)
+			if plan_info:
+				tiempos_etapas["bd_ms"] += int(plan_info.get("bd_ms_extra") or 0)
+				resultado = plan_info["resultado"]
+		traza_orq.cerrar(
+			"ejecucion",
+			detalle={
+				"filas": len(resultado.get("filas") or []),
+				"columnas": len(resultado.get("columnas") or []),
+				"plan_calculo": bool(plan_info),
+			},
+		)
 		resultado_base_escenario = (
 			copy.deepcopy(resultado) if plan_escenario else None
 		)
@@ -22585,8 +28763,10 @@ def ask(pregunta, conversacion=None, universo=None, periodo=None, desde=None, ha
 				pregunta, pregunta_det, historial, intencion, periodo, desde, hasta,
 				user, alcance, consulta_id, aseguradora_log, interpretar=interpretar_agente,
 				descomposicion=descomposicion, experimental=experimental,
-				contexto_seguimiento=contexto_previo,
+				contexto_seguimiento=contexto_llm,
 				resumen_conversacion=resumen_conversacion,
+				spec_previo=spec,
+				error_previo=str(e),
 			)
 			if reintento:
 				spec, info, resultado = reintento
@@ -22631,9 +28811,9 @@ def ask(pregunta, conversacion=None, universo=None, periodo=None, desde=None, ha
 	# Fórmula semántica / métrica gobernada: los operandos ya se consultaron con
 	# su definición canónica; aquí se calcula el resultado por fila y se arma la
 	# tabla. Es determinista: no interviene el modelo ni se escribe SQL nuevo.
-	metrica_gobernada = _pide_metrica(pregunta_det)
+	metrica_gobernada = None if plan_info else _pide_metrica(pregunta_det)
 	metrica_info = None
-	formula_plan = None if metrica_gobernada else _pide_formula(pregunta_det)
+	formula_plan = None if (metrica_gobernada or plan_info) else _pide_formula(pregunta_det)
 	formula_info = None
 	if metrica_gobernada and not lados_contra and spec.get("doctype") in (None, "Pieza"):
 		metrica_info = _aplicar_metrica_resultado(
@@ -22670,6 +28850,7 @@ def ask(pregunta, conversacion=None, universo=None, periodo=None, desde=None, ha
 		and not _es_spec_anomalias(spec, pregunta_det)
 		and not formula_plan
 		and not metrica_gobernada
+		and not plan_info
 		and not plan_escenario
 		and _es_spec_efectividad(spec)
 	):
@@ -22711,7 +28892,13 @@ def ask(pregunta, conversacion=None, universo=None, periodo=None, desde=None, ha
 
 	explicacion_en_codigo = (
 		not proyeccion_contrato
-		and (_explicacion_en_codigo(spec, pregunta_det) or bool(lados_contra))
+		and (
+			bool(plan_info)
+			or _explicacion_en_codigo(spec, pregunta_det)
+			or bool(lados_contra)
+			or bool(ficha_comando)
+			or es_ficha_taller
+		)
 	)
 	info_exp = {}
 	log_explain = None
@@ -22738,6 +28925,7 @@ def ask(pregunta, conversacion=None, universo=None, periodo=None, desde=None, ha
 		)
 
 	explicacion = ""
+	seguimiento_individual_extra = []
 	texto_sugerencias = ""
 	sugerencias_extra = []
 	analisis_omitido = False
@@ -22755,9 +28943,10 @@ def ask(pregunta, conversacion=None, universo=None, periodo=None, desde=None, ha
 		# que no se leen reciben un paquete ligero solo para los chips.
 		analisis_en_codigo = (
 			modo_pedido == "Analítico" and not periodo_largo and not lados_contra
+			and not ficha_comando and not es_ficha_taller
 		)
 		compuesto_en_codigo = bool(formula_info or metrica_info)
-		if analisis_en_codigo and (
+		if analisis_en_codigo and not plan_info and (
 			compuesto_en_codigo
 			or _permite_lectura_en_codigo(spec, pregunta_det)
 			or intencion in INTENCIONES_CON_ANALISIS_REAL
@@ -22783,7 +28972,7 @@ def ask(pregunta, conversacion=None, universo=None, periodo=None, desde=None, ha
 					pack = _analisis_completo(
 						spec_analisis, resultado, universo_turno, user, alcance,
 						presupuesto_codigo, registro=registro_complementaria,
-						spec_contexto=spec,
+						spec_contexto=spec, marco=marco_turno, intencion=intencion,
 					)
 			except (TiempoPrevisto, TiempoAgotado, LLMTiempoAgotado) as e:
 				pack = None
@@ -22820,7 +29009,7 @@ def ask(pregunta, conversacion=None, universo=None, periodo=None, desde=None, ha
 			universo_nombre=_nombre_aseguradora(universo_turno),
 			periodo_texto=_texto_periodo(pregunta, spec),
 			titulo_texto=_titulo_respuesta_para(spec, pregunta_det),
-			contexto_seguimiento=contexto_previo,
+			contexto_seguimiento=contexto_llm,
 		)
 		explicado = False
 		if modo_pedido == "Analítico" and not periodo_largo:
@@ -22840,6 +29029,7 @@ def ask(pregunta, conversacion=None, universo=None, periodo=None, desde=None, ha
 				pack = _analisis_completo(
 					spec_analisis, resultado, universo_turno, user, alcance, presupuesto,
 					registro=registro_complementaria, spec_contexto=spec,
+					marco=marco_turno, intencion=intencion,
 				)
 				if pack is None and _lleva_sugerencias(intencion, pregunta_det):
 					pack = _pack_de_sugerencias(_perfil_de_sugerencias(intencion), spec)
@@ -23202,18 +29392,43 @@ def ask(pregunta, conversacion=None, universo=None, periodo=None, desde=None, ha
 	# Tabla comparativa: el cruce lo arma el código, no el modelo (`_pivot`).
 	tabla_comparativa = None
 
-	if _pide_categorias_multiples(pregunta_det):
-		# Varias categorías pedidas a la vez ("recolectadas, no recolectadas y
-		# pendientes"): una fila por categoría, armada en el servidor. Antes el
-		# completer de "no recolectadas" se quedaba con una sola y el modelo
-		# contestaba que las demás no venían en la consulta.
+	if _pide_categorias_multiples(pregunta_det) and _presentacion_categorias_legacy(
+		pregunta_det
+	):
+		# Varias categorías pedidas a la vez con el clasificador «piezas»
+		# ("recolectadas, no recolectadas y pendientes"): armadas en el servidor.
+		# Con "por dimensión" va una fila por grupo y una columna por categoría;
+		# sin dimensión, una fila por categoría.
 		categorias = _categorias_pedidas(pregunta_det)
-		tabla = _tabla_categorias_multiples(resultado, categorias)
-		partes = [_titulo_categorias_multiples(categorias)]
+		dimensiones = [str(d) for d in spec.get("group_by") or []]
+		if dimensiones:
+			tabla = _tabla_categorias_multiples_agrupada(
+				resultado, categorias, dimensiones
+			)
+			etiquetas_dim = [
+				ETIQUETAS_DIMENSION.get(d, _titulo_columna(d)) for d in dimensiones
+			]
+			titulo = _titulo_categorias_multiples(categorias) + " por " + (
+				", ".join(etiquetas_dim[:-1]) + " y " + etiquetas_dim[-1]
+				if len(etiquetas_dim) > 1 else etiquetas_dim[0]
+			)
+		else:
+			tabla = _tabla_categorias_multiples(resultado, categorias)
+			titulo = _titulo_categorias_multiples(categorias)
+		partes = [titulo]
 		periodo_txt = _texto_periodo(pregunta, spec)
 		if periodo_txt:
 			partes.append(periodo_txt)
-		hay_valores = any(valor for _, valor in tabla[1])
+		# Las columnas de dimensión son texto; las cifras van después de ellas
+		# (en la tabla vertical, después de la etiqueta de categoría).
+		inicio_valores = (
+			len(dimensiones) if len(tabla[0]) == len(dimensiones) + len(categorias) else 1
+		)
+		hay_valores = any(
+			valor
+			for fila in tabla[1]
+			for valor in fila[inicio_valores:]
+		)
 		situacion = _situacion_sin_datos(
 			pregunta, spec, resultado, user, alcance, universo_turno
 		)
@@ -23683,11 +29898,37 @@ def ask(pregunta, conversacion=None, universo=None, periodo=None, desde=None, ha
 				partes.append("No hay piezas ingresadas en el período.")
 		explicacion = "\n\n".join(partes)
 
-	if _pide_ficha_taller(pregunta_det):
-		taller_ficha, _ = _taller_mencionado(pregunta_det)
-		if not taller_ficha:
-			cond = (spec.get("filters") or {}).get("taller_asignado")
-			taller_ficha = cond[1] if isinstance(cond, list) and len(cond) >= 2 else cond
+	if es_ficha_taller:
+		if ficha_comando:
+			campo_ficha = ficha_comando["campo"]
+			cond_ficha = ficha_comando["cond"]
+			titulo_ficha = (
+				f"Ficha {ficha_comando['preposicion']} {ficha_comando['valor']}"
+			)
+		else:
+			taller_ficha, _ = _taller_mencionado(pregunta_det)
+			if not taller_ficha:
+				cond = (spec.get("filters") or {}).get("taller_asignado")
+				taller_ficha = cond[1] if isinstance(cond, list) and len(cond) >= 2 else cond
+			campo_ficha = "taller_asignado"
+			cond_ficha = ["=", taller_ficha]
+			titulo_ficha = f"Ficha del taller {taller_ficha}"
+			if not taller_ficha:
+				# Seguimiento de una ficha individual de otra dimensión (p. ej.
+				# “Filtrar Marca: X” y luego “en septiembre”): heredar el título
+				# del turno anterior y usar el filtro de entidad del spec.
+				met_base = (
+					contexto_previo.get("metodologia_base")
+					if isinstance(contexto_previo, dict)
+					else {}
+				) or {}
+				titulo_ficha = str(met_base.get("titulo") or "").strip() or "Ficha"
+				campo_ficha, cond_ficha = None, None
+				for nombre, valor in (spec.get("filters") or {}).items():
+					if nombre in CAMPOS_DE_FECHA or nombre == "recolectable":
+						continue
+					campo_ficha, cond_ficha = nombre, valor
+					break
 		# El crecimiento sale de una segunda consulta: el período anterior no
 		# cabe en el WHERE del actual.
 		previas_ficha = None
@@ -23696,7 +29937,7 @@ def ask(pregunta, conversacion=None, universo=None, periodo=None, desde=None, ha
 		spec_previo = {
 			"doctype": "Pieza",
 			"fields": [],
-			"filters": {"taller_asignado": ["=", taller_ficha]},
+			"filters": {campo_ficha: cond_ficha} if campo_ficha and cond_ficha else {},
 			"aggregations": _aggs_efectividad(previo_desde, previo_hasta),
 			"group_by": [],
 			"order_by": [],
@@ -23714,12 +29955,26 @@ def ask(pregunta, conversacion=None, universo=None, periodo=None, desde=None, ha
 		tabla_ficha = _tabla_ficha_taller(spec, resultado, previas_ficha)
 		if tabla_ficha:
 			tabla_comparativa = {"columnas": tabla_ficha[0], "filas": tabla_ficha[1]}
-		partes = [f"Ficha del taller {taller_ficha}"]
+			if previas_ficha is not None:
+				fila_var = next(
+					(
+						f for f in tabla_ficha[1]
+						if str(f[0]).startswith("Variación de efectividad")
+					),
+					None,
+				)
+				if fila_var and str(fila_var[1]) not in ("", "—"):
+					seguimiento_individual_extra.append(
+						"La efectividad frente al período anterior cambió "
+						f"{fila_var[1]}; conviene confirmar si el cambio se "
+						"sostiene en el próximo período."
+					)
+		partes = [titulo_ficha]
 		periodo_txt = _texto_periodo(pregunta, spec)
 		if periodo_txt:
 			partes.append(periodo_txt)
 		if not tabla_ficha:
-			partes.append("No hay datos del taller en el período.")
+			partes.append("No hay datos de la entidad en el período.")
 		explicacion = "\n\n".join(partes)
 
 	porcentaje_dimension = _pide_porcentaje_por_dimension(pregunta_det)
@@ -23953,6 +30208,37 @@ def ask(pregunta, conversacion=None, universo=None, periodo=None, desde=None, ha
 			tabla_comparativa = {"columnas": None, "filas": None}
 		explicacion = "\n\n".join(partes)
 
+	if (
+		not plan_info
+		and not proyeccion_contrato
+		and _pide_tendencia_efectividad(pregunta_det)
+		and _es_spec_efectividad(spec)
+	):
+		# Tendencia de efectividad: tabla mensual con los meses usados en el
+		# cálculo, la efectividad de cada mes y su variación en pp. La lectura
+		# analítica (cambio acumulado, dirección, pendiente) se agrega debajo.
+		tabla_tendencia = _tabla_tendencia_efectividad(spec, resultado)
+		partes = [_titulo_respuesta(spec, pregunta_det)]
+		periodo_txt = _texto_periodo(pregunta, spec)
+		if periodo_txt:
+			partes.append(periodo_txt)
+		veredicto_efectividad = None
+		if tabla_tendencia:
+			if len(tabla_tendencia[1]) < 2:
+				partes.append(
+					"Con un solo mes no se puede concluir una tendencia; "
+					"amplía el período a dos o más meses."
+				)
+			explicacion = "\n\n".join(partes)
+			tabla_comparativa = {
+				"columnas": tabla_tendencia[0],
+				"filas": tabla_tendencia[1],
+			}
+		else:
+			partes.append("No hay datos de efectividad en el período.")
+			explicacion = "\n\n".join(partes)
+			tabla_comparativa = {"columnas": None, "filas": None}
+
 	# 3B: la lectura de las respuestas de código va después del título y el
 	# período; el chat la parte y la pinta debajo de la tabla.
 	if (
@@ -24077,7 +30363,48 @@ def ask(pregunta, conversacion=None, universo=None, periodo=None, desde=None, ha
 		explicacion = "\n\n".join(partes)
 		veredicto_efectividad = None
 
-	if _pide_mezcla_medidas(pregunta_det):
+	if plan_info:
+		# Fase 11: plan de cálculo declarativo evaluado por el servidor. La
+		# tabla y la fórmula canónica salen del intérprete determinista; el
+		# modelo no calculó ninguna cifra.
+		resultado = plan_info["resultado"]
+		tabla_plan = plan_info["tabla"]
+		partes = [plan_info["titulo"]]
+		periodo_txt = _texto_periodo(pregunta, spec)
+		if periodo_txt:
+			partes.append(periodo_txt)
+		if not tabla_plan.get("filas"):
+			partes.append("El cálculo no produjo filas con los datos del período.")
+		partes.append(
+			"**Fórmula interpretada**\n`" + (plan_info.get("formula") or "") + "`"
+		)
+		pasos_plan = list(plan_info.get("pasos") or [])
+		if pasos_plan:
+			partes.append(
+				"**Pasos del cálculo**\n"
+				+ "\n".join(
+					f"- `{p.get('id')}` = `{p.get('expresion')}`"
+					for p in pasos_plan[:MAX_PASOS_PLAN_PUBLICOS]
+				)
+			)
+		supuestos_plan = list(plan_info.get("supuestos") or [])
+		if supuestos_plan:
+			partes.append(
+				"**Supuestos**\n"
+				+ "\n".join(f"- {s}" for s in supuestos_plan[:20])
+			)
+		partes.append(
+			"Cálculo determinista del servidor sobre los datos consultados; "
+			"no modifica la base ni usa cifras inventadas."
+		)
+		explicacion = "\n\n".join(p for p in partes if p)
+		tabla_comparativa = {
+			"columnas": list(tabla_plan.get("columnas") or []),
+			"filas": [list(f) for f in tabla_plan.get("filas") or []],
+		}
+		veredicto_efectividad = None
+
+	if _pide_mezcla_medidas(pregunta_det) and not plan_info:
 		# Varias medidas + una dimensión: la tabla la arma el servidor. Va al
 		# final de las ramas para que ningún completer de una sola medida la pise.
 		tabla_mezcla = _tabla_mezcla_medidas(
@@ -24094,6 +30421,34 @@ def ask(pregunta, conversacion=None, universo=None, periodo=None, desde=None, ha
 			tabla_comparativa = {
 				"columnas": tabla_mezcla[0],
 				"filas": tabla_mezcla[1],
+			}
+		else:
+			partes.append("No hay información en el período.")
+			explicacion = "\n\n".join(partes)
+			tabla_comparativa = {"columnas": None, "filas": None}
+
+	if (
+		not plan_info
+		and not proyeccion_contrato
+		and _pide_medidas_solicitadas_multiples(pregunta_det)
+		and not _pide_mezcla_medidas(pregunta_det)
+		and not _presentacion_categorias_legacy(pregunta_det)
+	):
+		# Tabla universal de medidas solicitadas: dimensiones + una columna por
+		# medida canónica, en el orden pedido. La lista tipada y el constructor
+		# son los mismos que usan las familias históricas.
+		medidas_tabla = _medidas_solicitadas_pregunta(pregunta_det)
+		tabla_medidas = _tabla_medidas_solicitadas(spec, resultado, medidas_tabla)
+		partes = [_titulo_medidas_solicitadas(spec, medidas_tabla)]
+		periodo_txt = _texto_periodo(pregunta, spec)
+		if periodo_txt:
+			partes.append(periodo_txt)
+		veredicto_efectividad = None
+		if tabla_medidas:
+			explicacion = "\n\n".join(partes)
+			tabla_comparativa = {
+				"columnas": tabla_medidas[0],
+				"filas": tabla_medidas[1],
 			}
 		else:
 			partes.append("No hay información en el período.")
@@ -24149,15 +30504,17 @@ def ask(pregunta, conversacion=None, universo=None, periodo=None, desde=None, ha
 	# Fila de Total al pie (dueño, 2026-12-07): se calcula sobre la tabla cruda
 	# y viaja aparte de `filas` para que las gráficas no la dibujen ni el
 	# recorte de 50 la borre.
-	fila_total = _fila_total(
-		spec,
-		mostrar,
-		info_exp.get("datos"),
-		pregunta_det,
-		user,
-		alcance,
-		resultado,
-	)
+	fila_total = None
+	if not plan_info:
+		fila_total = _fila_total(
+			spec,
+			mostrar,
+			info_exp.get("datos"),
+			pregunta_det,
+			user,
+			alcance,
+			resultado,
+		)
 	# Los números de la tabla llevan separador de miles (dueño, 2026-11-27):
 	# 5,434 en vez de 5434. El dinero ya viene formateado con "$".
 	mostrar = _tabla_con_miles(mostrar)
@@ -24168,8 +30525,51 @@ def ask(pregunta, conversacion=None, universo=None, periodo=None, desde=None, ha
 				{"columnas": mostrar["columnas"], "filas": [fila_total]}
 			)["filas"][0],
 		}
-	explicacion = _depurar_lectura_analitica(explicacion)
+	# La tabla del servidor es la única fuente: si el modelo escribió una
+	# tabla Markdown (a veces recortada o con columnas viejas), se quita para
+	# que el chat no muestre dos tablas.
+	if not explicacion_en_codigo and (
+		_resultado_de_un_solo_valor(spec, resultado)
+		or (
+			isinstance(mostrar, dict)
+			and mostrar.get("columnas")
+			and mostrar.get("filas")
+		)
+	):
+		# Un escalar no lleva tabla, y si el servidor ya tiene tabla, la del
+		# modelo sobra (se evita mostrarla dos veces o recortada).
+		explicacion = _sin_tablas_markdown(explicacion)
+	explicacion = _depurar_lectura_analitica(
+		explicacion,
+		preservar_cifras=(
+			intencion == "tendencia_efectividad"
+			or ((pack or {}).get("analisis") or {}).get("tipo") == "tendencia"
+		),
+	)
+	if not explicacion_en_codigo:
+		explicacion = _asegurar_lectura_analitica(
+			explicacion, pack, con_comparativo=not bool(veredicto_efectividad)
+		)
+		# El modelo pudo escribir Seguimiento/Ojo y omitir Lo que veo: al
+		# completar la lectura se fusionan las secciones repetidas y se quitan
+		# viñetas ya dichas.
+		explicacion = _depurar_lectura_analitica(
+			explicacion,
+			preservar_cifras=(
+				intencion == "tendencia_efectividad"
+				or ((pack or {}).get("analisis") or {}).get("tipo") == "tendencia"
+			),
+		)
+	if pack:
+		explicacion = _quitar_concentracion_temporal(
+			explicacion, (pack or {}).get("analisis")
+		)
 	explicacion = _agregar_causas_a_lectura(explicacion, pack)
+	if _permite_lectura_en_codigo(spec, pregunta_det):
+		explicacion = _enriquecer_analisis_individual(
+			explicacion, spec, resultado, pack, universo_turno,
+			seguimiento_extra=seguimiento_individual_extra,
+		)
 	_registrar_resultado_vacio(pregunta, user, intencion, spec, resultado)
 	# Período vacío / filtro sin coincidencias: rutina única para todas las
 	# familias (aviso con frescura y chip explícito del último mes con datos).
@@ -24231,6 +30631,9 @@ def ask(pregunta, conversacion=None, universo=None, periodo=None, desde=None, ha
 	sugerencias_id_final = (
 		_sugerencias_id(origen_sugerencias, sugeridas) if sugeridas else ""
 	)
+	if isinstance(interpretacion_actual, dict):
+		interpretacion_actual = _interpretacion_sin_supuestos_periodo(interpretacion_actual)
+		info["interpretacion"] = interpretacion_actual
 	metodologia = _metodologia_respuesta(
 		pregunta, pregunta_det, spec, resultado, mostrar,
 		marco_contrato_actual, descomposicion, interpretacion_actual,
@@ -24238,9 +30641,36 @@ def ask(pregunta, conversacion=None, universo=None, periodo=None, desde=None, ha
 		rango_consultado, info_exp, explicacion_en_codigo,
 		consulta_id, resultado.get("cobertura") or {}, universo, confianza=confianza,
 	)
+	if plan_info:
+		metodologia["plan_calculo"] = dict(plan_info.get("publico") or {})
+		metodologia["formula"] = {
+			"tipo": "plan_calculo",
+			"etiqueta": plan_info.get("titulo") or "",
+			"expresion": plan_info.get("formula") or "",
+			"definicion": "Cálculo declarativo validado y evaluado por el servidor.",
+			"pasos": list(plan_info.get("pasos") or []),
+		}
+		supuestos_actuales = list(metodologia.get("supuestos") or [])
+		for sup in plan_info.get("supuestos") or []:
+			if sup not in supuestos_actuales:
+				supuestos_actuales.append(sup)
+		metodologia["supuestos"] = supuestos_actuales
+		definiciones_plan = dict(metodologia.get("definiciones") or {})
+		for col in plan_info["tabla"].get("columnas") or []:
+			definiciones_plan[str(col)] = {
+				"etiqueta": str(col),
+				"expresion": plan_info.get("formula") or "",
+				"tipo": "plan_calculo",
+				"definicion": (
+					"Resultado de un plan de cálculo declarativo evaluado por el servidor."
+				),
+			}
+		metodologia["definiciones"] = definiciones_plan
 	if plan_escenario:
 		metodologia["escenario"] = _escenario_publico(plan_escenario, escenario_info or {})
 		metodologia["titulo"] = _titulo_escenario(plan_escenario)
+	if es_ficha_taller:
+		metodologia["titulo"] = titulo_ficha
 	metodologia["drilldown"] = list(drilldown_actual)
 	if seguimiento.get("tipo") in ("datos", "aclaracion") and contexto_previo:
 		seguimiento = _agregar_detalles_seguimiento(
@@ -24252,7 +30682,7 @@ def ask(pregunta, conversacion=None, universo=None, periodo=None, desde=None, ha
 		)
 		metodologia["supuestos"] = [nota_seg] + list(metodologia.get("supuestos") or [])
 	metodologia["seguimiento"] = dict(seguimiento)
-	supuestos_interpretacion = _supuestos_interpretacion(interpretacion_actual)
+	supuestos_interpretacion = _supuestos_interpretacion(interpretacion_actual, pregunta=pregunta)
 	if supuestos_interpretacion:
 		bloque_supuestos = "**Supuestos**\n" + "\n".join(
 			f"- {s}" for s in supuestos_interpretacion
@@ -24278,6 +30708,83 @@ def ask(pregunta, conversacion=None, universo=None, periodo=None, desde=None, ha
 	)
 	contexto_turno["seguimiento"] = dict(seguimiento)
 	contexto_turno["acciones_contextuales"] = acciones_contextuales
+	if sugerencia_modo == "Aclaración":
+		# Fase 4: estado conversacional explícito con la opción elegida para
+		# reutilizarla en el siguiente turno y auditarla.
+		base_estado = dict(contexto_turno)
+		if isinstance(contexto_previo, dict) and contexto_previo.get("decisiones_semanticas"):
+			base_estado["decisiones_semanticas"] = list(
+				contexto_previo.get("decisiones_semanticas") or []
+			)
+		tipo_previo = ""
+		if isinstance(contexto_previo, dict):
+			tipo_previo = str(contexto_previo.get("aclaracion_tipo") or "")
+		contexto_turno = _ambiguedad.registrar_eleccion(
+			base_estado,
+			pregunta,
+			pregunta,
+			tipo=tipo_previo or "aclaracion",
+			indice=sugerencia_indice if isinstance(sugerencia_indice, int) else 0,
+		)
+	# Fase 9: estado conversacional explícito y aplicado como parche validado
+	# sobre el turno anterior (no reconstruido desde cero en el seguimiento).
+	estado_previo_turno = (
+		_estado_conversacional.desde_contexto(contexto_previo)
+		if isinstance(contexto_previo, dict) and contexto_previo
+		else _estado_conversacional.vacio()
+	)
+	estado_derivado = _estado_conversacional.desde_contexto(contexto_turno)
+	parche_estado = _estado_conversacional.parche_entre(
+		estado_previo_turno, estado_derivado
+	)
+	resultado_parche = _estado_conversacional.parchear(
+		estado_previo_turno, parche_estado
+	)
+	estado_turno = (
+		resultado_parche.get("estado")
+		if resultado_parche.get("aplicado")
+		else estado_derivado
+	)
+	conflictos_estado = list(resultado_parche.get("conflictos") or [])
+	if conflictos_estado:
+		try:
+			_observabilidad.registrar_evento(
+				"estado_conflicto",
+				severidad="Advertencia"
+				if any(c.get("severidad") == "alta" for c in conflictos_estado)
+				else "Info",
+				pregunta=pregunta or "",
+				consulta_id=consulta_id or "",
+				operacion="estado_conversacional",
+				detalle={"conflictos": conflictos_estado},
+			)
+		except Exception:
+			pass
+	contexto_turno["estado_conversacional"] = estado_turno
+	estado_publico = _estado_conversacional.publico(estado_turno)
+	estado_publico["conflictos"] = conflictos_estado
+	if isinstance(metodologia, dict):
+		metodologia["estado_conversacional"] = estado_publico
+	traza_orq.marcar(
+		"presentacion",
+		detalle={
+			"tabla": bool((mostrar or {}).get("columnas")),
+			"filas": len((mostrar or {}).get("filas") or []),
+			"lectura_codigo": bool(explicacion_en_codigo),
+		},
+	)
+	traza_decision = _traza_decision_turno(
+		descomposicion=descomposicion,
+		interpretacion=interpretacion_actual,
+		contrato_info=contrato_info,
+		resultado_contrato=resultado_contrato,
+		estado=estado_turno,
+		info=info,
+		conflictos_estado=conflictos_estado,
+	)
+	_registrar_traza_orquestacion(
+		traza_orq, pregunta, consulta_id, "ask", decision=traza_decision
+	)
 	contexto_guardar = _contexto_para_guardar(contexto_turno) or {}
 	contexto_guardar["seguimiento"] = dict(seguimiento)
 	sugerencia_analisis = _sugerencia_analisis(
@@ -24385,14 +30892,26 @@ def ask(pregunta, conversacion=None, universo=None, periodo=None, desde=None, ha
 		"columnas": mostrar["columnas"],
 		"filas": mostrar["filas"],
 		"fila_total": mostrar.get("fila_total"),
+		"orquestacion": traza_orq.resumen(),
+		"estado_conversacional": estado_publico,
 		"cobertura": resultado["cobertura"],
 		"contrato": contrato_info,
 		"metodologia": metodologia,
+		"plan_calculo": (
+			plan_info.get("publico") if isinstance(plan_info, dict) else None
+		),
 		"linaje": metodologia.get("linaje"),
 		"confianza": metodologia.get("confianza"),
 		"advertencias_confianza": (metodologia.get("confianza") or {}).get("advertencias") or [],
 		"fecha_corte": metodologia.get("fecha_corte"),
-		"seguimiento": seguimiento if seguimiento.get("tipo") != "nueva" else None,
+		"seguimiento": (
+			seguimiento
+			if (
+				seguimiento.get("tipo") != "nueva"
+				or seguimiento.get("cambio_tema")
+			)
+			else None
+		),
 		"drilldown": list(drilldown_actual),
 		"escenario": (
 			_escenario_publico(plan_escenario, escenario_info or {})
@@ -24440,6 +30959,50 @@ def progreso(consulta_id=None):
 	if not isinstance(dato, dict):
 		return {"etapa": "", "texto": ""}
 	return {"etapa": dato.get("etapa") or "", "texto": dato.get("texto") or ""}
+
+
+def _tabla_tendencia_efectividad(spec, resultado):
+	"""Tabla mensual de tendencia: período + efectividad + variación en pp.
+
+	Usa la misma definición canónica de efectividad que el resto del asistente
+	(recolectadas / ingresadas). Cada fila es un mes con datos dentro de la
+	ventana resuelta; la variación es contra el mes inmediato anterior de la
+	serie (puntos porcentuales). El código calcula todo, no el modelo.
+	"""
+	porcentajes = _puntos_tendencia_efectividad(spec, resultado)
+	if not porcentajes:
+		return None
+	columnas = [
+		"Mes",
+		"Ingresadas",
+		"Recolectadas",
+		"Efectividad",
+		"Variación (pp)",
+		"Objetivo",
+	]
+	filas = []
+	previo = None
+	for p in porcentajes:
+		mes = str(p.get("grupo") or "")
+		pct = p.get("pct")
+		var = _calc.puntos_pp(pct, previo) if previo is not None and pct is not None else None
+		variacion = (
+			f"{float(var):+.1f} pp"
+			if var is not None
+			else "—"
+		)
+		filas.append(
+			[
+				_mes_legible(mes),
+				p.get("total") or 0,
+				p.get("recuperadas") or 0,
+				f"{pct or 0:.1f}%",
+				variacion,
+				p.get("vs_objetivo") or "",
+			]
+		)
+		previo = pct
+	return columnas, filas
 
 
 def _tabla_efectividad(spec, porcentajes):
@@ -24580,22 +31143,12 @@ def _frase_veredicto_efectividad(veredicto):
 
 # Encabezados legibles para las columnas que llegan crudas del SQL. El resto
 # se arregla quitando "_" y capitalizando (decisión del dueño 2026-10-29).
+# Las dimensiones se derivan de `modelo_semantico.ETIQUETAS_DIMENSION` (fuente
+# única); aquí solo quedan las etiquetas específicas de columnas calculadas.
 ETIQUETAS_COLUMNA = {
-	"id_plaza": "Plaza",
-	"plaza": "Plaza",
-	"id_taller": "Taller",
-	"taller_asignado": "Taller",
-	"parte_pieza": "Tipo de pieza",
-	"region_pais": "Región",
-	"region": "Región",
-	"tipo_carga": "Tipo CDR",
-	"tipo": "Submarca",
-	"modelo": "Modelo",
-	"marca": "Marca",
-	"piezades": "Nombre pieza",
+	**_modelo_semantico.ETIQUETAS_DIMENSION,
 	"siniestros": "Siniestros",
 	"mes": "Mes",
-	"semana": "Semana",
 	"trimestre": "Trimestre",
 	"cuatrimestre": "Cuatrimestre",
 	"variacion": "Variación",
@@ -24603,19 +31156,13 @@ ETIQUETAS_COLUMNA = {
 	"promedio_3": "Promedio 3",
 	"anterior": "Bloque anterior",
 	"actual": "Bloque actual",
-	"estado": "Estado",
 	"no_recolectadas": "No recolectadas en periodo",
-	"id_estatus": "Estatus",
 	"no_localizadas": "No localizadas",
-	"siniestro": "Siniestro",
-	"pais_origen": "País de origen",
-	"estadolocalidad": "Estado",
 	"recolectadas_en_periodo": "Recolectadas en periodo",
 	"fecha_hora_carga": "Fecha de ingreso",
 	"fecha_hora_recoleccion": "Fecha de recolección",
 	"fecha_inicio": "Fecha de inicio",
 	"fecha_completado": "Fecha de completado",
-	"id_recoleccion": "Recolección",
 	"preciovale": "Precio",
 	"precio_promedio": "Precio promedio",
 	"precios": "Precios",
@@ -24628,11 +31175,34 @@ ETIQUETAS_COLUMNA = {
 def _titulo_columna(nombre):
 	"""Encabezado de tabla sin guiones bajos ("valor_pendientes" → "Valor pendientes")."""
 	clave = str(nombre or "")
-	etiqueta = ETIQUETAS_COLUMNA.get(clave.lower())
+	minus = clave.lower()
+	etiqueta = ETIQUETAS_COLUMNA.get(minus)
+	if not etiqueta:
+		# Etiqueta canónica de la medida (fuente única: modelo semántico).
+		medida = (_modelo_semantico.MEDIDAS.get(minus) or {})
+		etiqueta = medida.get("etiqueta")
 	if etiqueta:
 		return etiqueta
 	texto = clave.replace("_", " ").strip()
 	return texto[:1].upper() + texto[1:] if texto else clave
+
+
+def _etiqueta_columna_resultado(nombre, spec=None):
+	"""Encabezado de una columna cruda del resultado, con contexto del spec.
+
+	Un conteo genérico (`piezas`) filtrado por un estatus toma la etiqueta de
+	la medida/categoría de ese estatus (p. ej. estatus Pendiente → Pendientes),
+	en lugar de quedarse en «Piezas».
+	"""
+	etiqueta = _titulo_columna(nombre)
+	if not isinstance(spec, dict):
+		return etiqueta
+	if str(nombre or "").strip().lower() != "piezas":
+		return etiqueta
+	valor = _estatus_semantico.valor_en_spec(spec)
+	if not valor:
+		return etiqueta
+	return _estatus_semantico.etiqueta_columna_valor(valor) or etiqueta
 
 
 def _todo_en_cero(spec, resultado):
@@ -24801,7 +31371,11 @@ def _formatear_pivote_dinero(filas):
 
 
 def _resultado_de_un_solo_valor(spec, resultado):
-	"""Una fila, una medida y sin desglose: es una cifra, no una tabla."""
+	"""Una fila, una medida y sin desglose: es una cifra, no una tabla.
+
+	La efectividad es la excepción: siempre se presenta con sus cuatro columnas
+	(Ingresadas, Recolectadas, Efectividad, Objetivo), aunque sea una sola fila.
+	"""
 	aggs = [a for a in (spec.get("aggregations") or []) if isinstance(a, dict)]
 	return (
 		len(resultado.get("filas") or []) == 1
@@ -25182,6 +31756,27 @@ def _fila_total(
 		return None
 
 
+def _resultado_legible_presentacion(spec, resultado):
+	"""Copia las filas con nulos y catálogos legibles para la tabla del chat.
+
+	Se aplica en la frontera de presentación para que cualquier camino
+	(genérico, pivote, gráfica o tabla de código) muestre «Taller» en vez de
+	«10», «Sin tipo CDR» en vez de NULL y el estatus como texto.
+	"""
+	if not isinstance(resultado, dict):
+		return resultado
+	filas = list(resultado.get("filas") or [])
+	if not filas:
+		return resultado
+	try:
+		filas = _filas_legibles(spec, resultado, filas)
+		filas = _tipo_carga_legible(resultado, filas, _mapa_tipo_carga(resultado))
+		filas = _estatus_legible(resultado, filas, _mapa_estatus(resultado))
+	except Exception:
+		pass
+	return {**resultado, "filas": filas}
+
+
 def _tabla_para_chat(spec, resultado, porcentajes, datos=None):
 	"""Tabla que se pinta en el chat (no se toca ninguna fila)."""
 	return _tabla_para_chat_base(spec, resultado, porcentajes, datos)
@@ -25197,6 +31792,7 @@ def _tabla_para_chat_base(spec, resultado, porcentajes, datos=None):
 	sin filas tampoco hay tabla.
 	"""
 	datos = datos or {}
+	resultado_legible = _resultado_legible_presentacion(spec, resultado)
 	aggs = spec.get("aggregations") or []
 	if spec.get("group_by") and len(aggs) == 1 and aggs[0].get("filtros") and datos.get("filas"):
 		# Ranking con filtro: explain ya dejó solo los grupos con dato, en orden.
@@ -25205,7 +31801,7 @@ def _tabla_para_chat_base(spec, resultado, porcentajes, datos=None):
 		if spec.get("render_chart"):
 			return {"columnas": resultado.get("columnas"), "filas": datos["filas"]}
 		return {
-			"columnas": [_titulo_columna(c) for c in datos.get("columnas") or []],
+			"columnas": [_etiqueta_columna_resultado(c, spec) for c in datos.get("columnas") or []],
 			"filas": _formatear_dinero(
 				spec,
 				{"columnas": datos.get("columnas")},
@@ -25232,7 +31828,7 @@ def _tabla_para_chat_base(spec, resultado, porcentajes, datos=None):
 	if tabla:
 		return {"columnas": tabla[0], "filas": tabla[1]}
 	if spec.get("render_chart"):
-		return resultado
+		return resultado_legible
 	if _es_spec_efectividad(spec):
 		if datos.get("porcentajes") is not None:
 			# `explain` corrió y no dejó ninguna fila que pase el corte de
@@ -25240,12 +31836,13 @@ def _tabla_para_chat_base(spec, resultado, porcentajes, datos=None):
 			# descartados y contradiría el "no hay").
 			return {"columnas": None, "filas": None}
 		# Sin `explain` (proveedor caído) no venían los porcentajes; se calculan
-		# aquí para no perder la tabla cuando hay más de una fila.
+		# aquí para no perder la tabla (también cuando es una sola fila de las
+		# cuatro columnas de efectividad).
 		tabla = _tabla_efectividad(spec, _porcentajes(spec, resultado))
-		if tabla and len(tabla[1]) > 1:
+		if tabla:
 			return {"columnas": tabla[0], "filas": tabla[1]}
 		return {"columnas": None, "filas": None}
-	filas_resultado = resultado.get("filas") or []
+	filas_resultado = resultado_legible.get("filas") or []
 	limite = spec.get("limit")
 	if (
 		limite
@@ -25261,9 +31858,15 @@ def _tabla_para_chat_base(spec, resultado, porcentajes, datos=None):
 		# Un solo valor se contesta en la frase (el modelo o el bloque de código
 		# ya lo escriben); no se pinta la tabla de una casilla.
 		return {"columnas": None, "filas": None}
+	columnas_tabla = [_etiqueta_columna_resultado(c, spec) for c in resultado.get("columnas") or []]
+	if _estatus_semantico.es_spec_pivot(spec):
+		columnas_tabla = [
+			"No recolectadas" if c == "No recolectadas en periodo" else c
+			for c in columnas_tabla
+		]
 	return {
-		"columnas": [_titulo_columna(c) for c in resultado.get("columnas") or []],
-		"filas": _formatear_dinero(spec, resultado, filas_resultado),
+		"columnas": columnas_tabla,
+		"filas": _formatear_dinero(spec, resultado_legible, filas_resultado),
 	}
 
 
@@ -25395,6 +31998,54 @@ def _definiciones_metodologia(mostrar, marco, spec):
 		clave = _sin_acentos(str(columna)).strip().lower()
 		if clave in por_norm:
 			salida[str(columna)] = por_norm[clave]
+	return salida
+
+
+def _orden_items_desde_criterio(criterio, columnas):
+	"""Convierte el criterio efectivo de `explain` en un item de metodología.
+
+	`llm_factory._ordenar` puede reordenar las filas (efectividad por porcentaje,
+	medida única) aunque el SQL del spec traiga otro `order_by`; la metodología
+	debe anunciar el orden que la tabla sí tiene.
+	"""
+	texto = str(criterio or "").strip()
+	if not texto:
+		return []
+	baja = _sin_acentos(texto).lower()
+	direccion = "desc"
+	base = texto
+	if baja.endswith("de menor a mayor"):
+		direccion = "asc"
+		base = texto[: -len("de menor a mayor")].strip()
+	elif baja.endswith("de mayor a menor"):
+		base = texto[: -len("de mayor a menor")].strip()
+	if _sin_acentos(base).strip().lower() in ("la medida", "medida", "la medida principal"):
+		etiqueta = str((columnas or ["La medida"])[-1] or "La medida")
+	else:
+		etiqueta = base[:1].upper() + base[1:] if base else "La medida"
+	return [{
+		"campo": "orden_efectivo",
+		"etiqueta": etiqueta,
+		"direccion": direccion,
+		"texto": (
+			f"{etiqueta} "
+			+ ("de menor a mayor" if direccion == "asc" else "de mayor a menor")
+		),
+	}]
+
+
+def _orden_visible(orden_items, columnas):
+	"""Solo anuncia criterios de orden que la tabla muestra como columna."""
+	visibles = {
+		_sin_acentos(str(c)).strip().lower() for c in (columnas or []) if str(c).strip()
+	}
+	if not visibles:
+		return list(orden_items or [])
+	salida = []
+	for item in orden_items or []:
+		etiqueta = _sin_acentos(str(item.get("etiqueta") or "")).strip().lower()
+		if etiqueta and etiqueta in visibles:
+			salida.append(item)
 	return salida
 
 
@@ -25543,20 +32194,11 @@ def _confianza_de_respuesta(
 	total_base = None
 	grupos_bajo_minimo = 0
 	if _es_spec_efectividad(spec):
-		config = _config_analisis()
-		min_piezas = int(config.get("min_piezas_porcentaje") or 50)
-		min_ingresadas = spec.get("min_ingresadas")
-		min_base = int(min_ingresadas or min_piezas)
-		pcts = _porcentajes(spec, resultado)
-		if pcts:
-			if spec.get("group_by"):
-				if min_ingresadas:
-					grupos_bajo_minimo = sum(
-						1 for p in pcts
-						if 0 < (p.get("total") or 0) < min_base
-					)
-			else:
-				total_base = pcts[0].get("total")
+		# La efectividad es una razón observada: no se le aplica el piso de
+		# base ni se reportan grupos excluidos por un mínimo automático.
+		min_base = 0
+		total_base = None
+		grupos_bajo_minimo = 0
 	confianza = _calidad.evaluar_confianza(
 		rango=rango_uso,
 		corte=corte,
@@ -25569,14 +32211,65 @@ def _confianza_de_respuesta(
 	return confianza
 
 
-def _supuestos_interpretacion(interpretacion):
-	"""Supuestos declarados por la interpretación del agente, ya normalizados."""
+def _es_supuesto_de_periodo(texto):
+	"""True si el supuesto es sobre asumir/elegir un período.
+
+	El período nunca es una suposición del modelo: lo fija la pregunta o el
+	selector de la interfaz y el servidor lo aplica con `_aplicar_periodo`.
+	"""
+	t = _sin_acentos(texto or "")
+	if re.search(r"\bperiodos?\b", t):
+		return True
+	unidades = (
+		r"mes|ano|trimestre|cuatrimestre|semestre|semana|fecha|rango|"
+		r"enero|febrero|marzo|abril|mayo|junio|julio|agosto|septiembre|"
+		r"octubre|noviembre|diciembre"
+	)
+	if re.search(rf"\b(?:{unidades})\b.*\b(?:en\s+curso|actual|corriente|por\s+defecto)\b", t):
+		return True
+	if re.search(rf"\b(?:asumi|asumio|supuse|use|utilice|tome)\b.*\b(?:{unidades})\b", t):
+		return True
+	if re.search(rf"\b(?:sin|no)\s+(?:indica|menciona|especifica|trae|hay)\b.*\b(?:{unidades})\b", t):
+		return True
+	return False
+
+
+def _interpretacion_sin_supuestos_periodo(interpretacion):
 	if not isinstance(interpretacion, dict):
-		return []
-	salida = []
+		return interpretacion
+	supuestos = interpretacion.get("supuestos")
+	if not isinstance(supuestos, list) or not supuestos:
+		return interpretacion
+	limpios = [s for s in supuestos if not _es_supuesto_de_periodo(s)]
+	if len(limpios) == len(supuestos):
+		return interpretacion
+	nueva = dict(interpretacion)
+	nueva["supuestos"] = limpios
+	return nueva
+
+
+def _supuestos_interpretacion(interpretacion, pregunta=None):
+	"""Supuestos declarados por la interpretación, sin los de período.
+
+	La aclaración de terminología solo va si la pregunta original menciona
+	«recolectable».
+	"""
+	textos = [pregunta]
+	if not pregunta and isinstance(interpretacion, dict):
+		textos.extend([
+			interpretacion.get("pregunta_original"),
+			interpretacion.get("pregunta_interpretada"),
+		])
+	salida = (
+		[SUPUESTO_TERMINOLOGIA_RECOLECTABLE]
+		if _menciona_recolectable(*textos)
+		else []
+	)
+	if not isinstance(interpretacion, dict):
+		return salida
 	for item in interpretacion.get("supuestos") or []:
 		texto = " ".join(str(item or "").split())[:200].strip()
-		if not texto or texto in salida:
+		if not texto or texto in salida or _es_supuesto_de_periodo(texto):
 			continue
 		salida.append(texto)
 		if len(salida) >= _interpretacion.MAX_SUPUESTOS:
@@ -25678,6 +32371,13 @@ def _metodologia_respuesta(
 			"direccion": direccion,
 			"texto": f"{etiqueta} {'de menor a mayor' if direccion == 'asc' else 'de mayor a menor'}",
 		})
+	criterio_orden_efectivo = str(datos_explain.get("orden") or "").strip()
+	if criterio_orden_efectivo:
+		# La tabla ya pudo reordenarse en `explain` (efectividad por porcentaje,
+		# medida única): ese es el orden real, no el `order_by` original del SQL.
+		orden_items = _orden_items_desde_criterio(
+			criterio_orden_efectivo, columnas
+		)
 	if _pide_mezcla_medidas(pregunta_det):
 		# La mezcla ordena por una medida pedida (o por la que se pidió
 		# explícitamente): el texto, la tabla y el spec deben declarar el
@@ -25714,8 +32414,15 @@ def _metodologia_respuesta(
 				else "Efectividad de mayor a menor"
 			),
 		}]
+	# El criterio de orden solo se anuncia si la tabla muestra esa columna:
+	# un alias interno (p. ej. `total`) no debe aparecer como “Ordenado por
+	# Total” en tablas que no lo pintan.
+	orden_items = _orden_visible(orden_items, columnas)
 	limite = (spec or {}).get("limit")
-	supuestos = list(marco.get("supuestos_proyeccion") or [])
+	supuestos = []
+	for supuesto in list(marco.get("supuestos_proyeccion") or []):
+		if supuesto not in supuestos:
+			supuestos.append(supuesto)
 	if (spec or {}).get("group_by") and orden_items and limite:
 		supuestos.append(
 			f"Se muestran como máximo {limite} filas, ordenadas por "
@@ -25728,7 +32435,7 @@ def _metodologia_respuesta(
 		supuestos.append("El período se tomó del selector de la interfaz.")
 	if (contrato_info or {}).get("reparado"):
 		supuestos.append("La consulta se completó automáticamente para cubrir todo lo pedido.")
-	supuestos_interpretacion = _supuestos_interpretacion(interpretacion)
+	supuestos_interpretacion = _supuestos_interpretacion(interpretacion, pregunta=pregunta)
 	if supuestos_interpretacion:
 		supuestos = supuestos_interpretacion + [
 			s for s in supuestos if s not in supuestos_interpretacion
@@ -25917,7 +32624,7 @@ def _contexto_turno(
 	if not dimensiones and isinstance(spec, dict):
 		dimensiones = list(spec.get("group_by") or [])
 	supuestos = list(met.get("supuestos") or [])
-	for supuesto in _supuestos_interpretacion(interp):
+	for supuesto in _supuestos_interpretacion(interp, pregunta=pregunta):
 		if supuesto not in supuestos:
 			supuestos.append(supuesto)
 	return {
@@ -25933,6 +32640,7 @@ def _contexto_turno(
 		"proyeccion": _json(marco.get("proyeccion") or [], []),
 		"proyeccion_canonica": bool(marco.get("proyeccion_canonica")),
 		"presentacion": marco.get("presentacion") or met.get("presentacion") or "",
+		"intencion": met.get("intencion") or "",
 		"columnas": list(mostrar.get("columnas") or []),
 		"filas_muestra": _json((mostrar.get("filas") or [])[:5], []),
 		"fila_total": _json(mostrar.get("fila_total"), None),
@@ -26061,7 +32769,10 @@ def _contexto_ultimo_turno(conversacion, user):
 			if not ctx.get("pregunta_interpretada"):
 				ctx["pregunta_interpretada"] = interp.get("pregunta_interpretada") or ""
 			if not ctx.get("supuestos"):
-				ctx["supuestos"] = _supuestos_interpretacion(interp)
+				ctx["supuestos"] = _supuestos_interpretacion(
+					interp,
+					pregunta=ctx.get("pregunta") or ctx.get("pregunta_interpretada"),
+				)
 			if not ctx.get("dimensiones"):
 				ctx["dimensiones"] = list(
 					interp.get("agrupacion") or interp.get("dimensiones") or []
@@ -26103,28 +32814,301 @@ _RE_SEG_MEDIDA_NUEVA = re.compile(
 	r"tasa|resumen|lista\w*|dame|dime|muestra\w*|cuales?|top)\b"
 )
 _RE_SEG_REFERENCIA = re.compile(
-	r"\b(?:esos|esas|ese|esa|esto|eso|mismo|mismos|mismas|anterior|arriba|"
-	r"resultado|tabla|filas?)\b"
+	r"\b(?:esos|esas|ese|esa|esto|eso|mismo|misma|mismos|mismas|"
+	r"lo\s+mismo|anterior|arriba|resultado|resultados|tabla|filas?|"
+	r"dicho|mencionad\w*)\b"
+)
+_RE_SEG_CAMBIO_TEMA = re.compile(
+	r"\b(?:cambia(?:ndo)?\s+de\s+tema|otro\s+tema|otra\s+(?:consulta|pregunta|cosa)|"
+	r"dejando\s+(?:eso|esto|lo\s+anterior)|nueva\s+(?:consulta|pregunta)|"
+	r"por\s+otro\s+lado|volviendo\s+a\s+lo)\b"
+)
+_RE_SEG_INICIO_DEPENDIENTE = re.compile(
+	r"^(?:y|e|pero|ahora|tambien|ademas|entonces|luego|despues|solo|"
+	r"unicamente|en|por|de|del|con|sin|para|entre|desde|hasta|"
+	r"quita|quitar|quitame|elimina|borra|remueve|agrega|anade|cambia|"
+	r"sube|baja|este|esta|estos|estas|ultimo|ultima|ultimos|ultimas|"
+	r"hoy|ayer|otra\s+vez)\b"
 )
 
 
+def _familia_semantica_de_pregunta(pregunta):
+	"""Familia determinista reconocible con contenido propio (o cadena vacía)."""
+	try:
+		for nombre, detector in (
+			("ficha_taller", _pide_ficha_taller),
+			("tendencia", _pide_tendencia_efectividad),
+			("mapa_efectividad", _pide_mapa_efectividad),
+			("formula", _pide_formula),
+			("metrica", _pide_metrica),
+			("recoleccion_bloque", _pide_recoleccion_por_bloque),
+			("semanal", _pide_semanas),
+			("anomalias", _pide_anomalias),
+			("mezcla_volumen", _pide_mezcla_volumen_efectividad),
+			("categorias_multiples", _pide_categorias_multiples),
+			("porcentaje_categorias", _pide_porcentaje_de_categorias),
+			("porcentaje_dimension", _pide_porcentaje_por_dimension),
+		):
+			if detector(pregunta):
+				return nombre
+	except Exception:
+		pass
+	return ""
+
+
+def _medida_desde_spec(spec):
+	"""Medida semántica aproximada del spec (para comparar temas entre turnos)."""
+	if not isinstance(spec, dict):
+		return ""
+	alias = {
+		str(a.get("alias") or "").strip().lower()
+		for a in (spec.get("aggregations") or [])
+		if isinstance(a, dict) and a.get("alias")
+	}
+	if {"total", "recolectadas", "recolectadas_inconsistentes"} <= alias:
+		return "efectividad"
+	if {"ingresadas", "recolectadas", "marcas"} <= alias:
+		return "ficha_taller"
+	if "siniestros" in alias:
+		return "siniestros"
+	if "preciovale" in alias or "precio_promedio" in alias or "precio_total" in alias:
+		return "precio"
+	if "recolectadas" in alias or "recolectadas_periodo" in alias:
+		return "recolectadas"
+	if "pendientes" in alias:
+		return "pendientes"
+	if "total" in alias or "piezas" in alias or "ingresadas" in alias:
+		return "ingresadas"
+	return ""
+
+
+def _filtros_tema_spec(spec):
+	set_ = set()
+	if not isinstance(spec, dict):
+		return set_
+	for campo, cond in (spec.get("filters") or {}).items():
+		if campo in CAMPOS_DE_FECHA or campo in ("recolectable", "rutas_validas"):
+			continue
+		for valor in _valores_en_condicion(cond):
+			if valor is not None and str(valor).strip():
+				set_.add((str(campo).lower(), _texto_normalizado(valor)))
+	return set_
+
+
+def _filtros_tema_pregunta(pregunta):
+	set_ = set()
+	try:
+		filtros = _filtros_para_descomposicion(pregunta) or []
+	except Exception:
+		filtros = []
+	for filtro in filtros:
+		if not isinstance(filtro, dict):
+			continue
+		concepto = filtro.get("concepto")
+		campo = _campo_de_filtro(concepto, "Pieza") or concepto
+		if not campo or campo in CAMPOS_DE_FECHA or campo in ("recolectable", "rutas_validas"):
+			continue
+		valor = filtro.get("valor")
+		if valor is not None and str(valor).strip():
+			set_.add((str(campo).lower(), _texto_normalizado(valor)))
+	return set_
+
+
+def _temas_distintos(contexto, pregunta, des):
+	"""True si la consulta actual trata un tema distinto del turno anterior."""
+	if not isinstance(contexto, dict):
+		return False
+	prev_spec = contexto.get("spec") if isinstance(contexto.get("spec"), dict) else {}
+	met = contexto.get("metodologia_base") if isinstance(contexto.get("metodologia_base"), dict) else {}
+	prev_familia = str(
+		met.get("intencion") or contexto.get("intencion") or contexto.get("presentacion") or ""
+	).strip().lower()
+	if prev_familia in ("otra", "general"):
+		prev_familia = ""
+	if _es_spec_ficha_taller(prev_spec):
+		prev_familia = "ficha_taller"
+	curr_familia = _familia_semantica_de_pregunta(pregunta)
+	if curr_familia or prev_familia:
+		prev_fam = "ficha_taller" if "ficha" in prev_familia else prev_familia
+		if curr_familia and prev_fam and curr_familia != prev_fam:
+			return True
+		if curr_familia and not prev_fam:
+			return True
+	prev_medida = _medida_desde_spec(prev_spec)
+	curr_medida = str((des or {}).get("medida") or "").lower()
+	if curr_medida in ("otra",):
+		curr_medida = ""
+	medidas_actuales = [m for m in ((des or {}).get("medidas_solicitadas") or []) if m]
+	if not curr_medida and medidas_actuales:
+		curr_medida = str(medidas_actuales[0]).lower()
+	if prev_medida and curr_medida and prev_medida != curr_medida:
+		# una medida distinta en una consulta completa es otro tema
+		return True
+	prev_g = {
+		str(x).lower() for x in (prev_spec.get("group_by") or []) if str(x).strip()
+	}
+	curr_g = set()
+	for dim in (des or {}).get("agrupacion") or (des or {}).get("dimensiones") or []:
+		try:
+			campo = _campo_de_dimension(dim, "Pieza") or dim
+		except Exception:
+			campo = dim
+		curr_g.add(str(campo).lower())
+	if curr_g and prev_g and curr_g != prev_g:
+		return True
+	if curr_g and not prev_g:
+		return True
+	prev_f = _filtros_tema_spec(prev_spec)
+	curr_f = _filtros_tema_pregunta(pregunta)
+	if curr_f and prev_f and curr_f != prev_f:
+		return True
+	if curr_f and not prev_f:
+		return True
+	return False
+
+
+def _pregunta_trae_tema_propio(pregunta, texto, des):
+	"""True si el turno contiene una consulta completa con tema propio.
+
+	Se apoya en hechos tipados (medida, dimensiones, familias deterministas) y
+	en las referencias explícitas al turno anterior; no en frases cerradas.
+	"""
+	if _RE_SEG_REFERENCIA.search(texto or ""):
+		return False
+	if (des or {}).get("seguimiento") or _RE_SEG_CAMBIO_TEMA.search(texto or ""):
+		return False
+	if _familia_semantica_de_pregunta(pregunta):
+		return True
+	medida = str((des or {}).get("medida") or "").lower()
+	medidas = [m for m in ((des or {}).get("medidas_solicitadas") or []) if m]
+	if medida in ("", "otra") and not medidas:
+		return False
+	dims = (des or {}).get("dimensiones") or (des or {}).get("agrupacion") or []
+	if not dims and not (des or {}).get("comparacion"):
+		return False
+	# "y <medida> por <dimensión>" sigue siendo un ajuste del turno anterior.
+	if re.match(r"^(?:y|e)\b", texto or ""):
+		return False
+	return True
+
+
+def _es_fragmento_dependiente(pregunta, texto, des):
+	"""Frase que necesita el turno anterior: período, filtro o ajuste suelto."""
+	if not texto:
+		return False
+	if _RE_SEG_REFERENCIA.search(texto) or (des or {}).get("seguimiento"):
+		return True
+	if _RE_SEG_CAMBIO_TEMA.search(texto):
+		return False
+	if _familia_semantica_de_pregunta(pregunta):
+		return False
+	medida = str((des or {}).get("medida") or "").lower()
+	medidas = [m for m in ((des or {}).get("medidas_solicitadas") or []) if m]
+	if medida not in ("", "otra") or medidas:
+		return False
+	try:
+		if _pide_valores_catalogo(pregunta) and not _RE_SEG_INICIO_DEPENDIENTE.search(texto):
+			return False
+	except Exception:
+		pass
+	texto_analisis = re.sub(r"^por\s+favor\b[\s,]*", "", texto).strip()
+	return bool(_RE_SEG_INICIO_DEPENDIENTE.search(texto_analisis))
+
+
+def _problemas_de_seguimiento(contexto, pregunta):
+	"""Problemas estructurales del seguimiento contra el turno anterior."""
+	problemas = []
+	if not isinstance(contexto, dict):
+		problemas.append({
+			"tipo": "seguimiento_sin_contexto",
+			"severidad": "alta",
+			"mensaje": "La frase depende de un turno anterior que no existe o no es utilizable.",
+		})
+		return problemas
+	if not isinstance(contexto.get("spec"), dict):
+		problemas.append({
+			"tipo": "seguimiento_sin_spec",
+			"severidad": "alta",
+			"mensaje": "El turno anterior no tiene un Query Spec reutilizable.",
+		})
+		return problemas
+	spec = contexto.get("spec") or {}
+	try:
+		operaciones = _estado_conversacional.operaciones_seguimiento(
+			pregunta, contexto, doctype=spec.get("doctype") or "Pieza"
+		)
+	except Exception:
+		operaciones = []
+	if _es_spec_ficha_taller(spec):
+		for op in operaciones or []:
+			if op.get("tipo") == "cambiar_agrupacion":
+				problemas.append({
+					"tipo": "seguimiento_incompatible",
+					"severidad": "alta",
+					"mensaje": (
+						"La consulta anterior es una ficha individual sin agrupación; "
+						"no se le puede aplicar un cambio de agrupación."
+					),
+				})
+	for op in operaciones or []:
+		if op.get("tipo") != "quitar_filtro":
+			continue
+		filtros = spec.get("filters") or {}
+		campos = [c for c in (op.get("campos") or []) if c]
+		if campos and not any(c in filtros for c in campos):
+			problemas.append({
+				"tipo": "seguimiento_sin_cambio",
+				"severidad": "media",
+				"campos": campos,
+				"mensaje": "El filtro que se quiere quitar no está aplicado en la consulta anterior.",
+			})
+	return problemas
+
+
 def _clasificar_seguimiento(pregunta, contexto):
-	"""Clasifica el turno: nueva, datos, explicativo o aclaracion."""
+	"""Clasifica el turno: nueva, datos, explicativo o aclaracion.
+
+	Además detecta cambios de tema entre turnos y problemas estructurales del
+	seguimiento (`relacion`, `cambio_tema`, `problemas`): una consulta completa
+	con tema propio no hereda el spec anterior; una frase dependiente sin
+	contexto o un ajuste incompatible se marcan para pedir aclaración.
+	"""
 	base = {
 		"tipo": "nueva",
 		"motivo": "No hay una respuesta anterior con consulta.",
+		"relacion": "nueva",
+		"cambio_tema": False,
+		"problemas": [],
 		"base_mensaje_id": "",
 		"base_consulta_id": "",
 		"base_pregunta": "",
 		"heredado": [],
 		"cambiado": [],
 	}
+	texto = _sin_acentos(pregunta or "").strip().lower()
+	texto = re.sub(r"^[\s¿?¡!.,;:]+", "", texto)
+	try:
+		des = _descomposicion.descomponer(pregunta or "")
+	except Exception:
+		des = {}
 	if not isinstance(contexto, dict) or (
 		not contexto.get("spec") and not contexto.get("metodologia_base")
 	):
+		if texto and _es_fragmento_dependiente(pregunta, texto, des):
+			base.update({
+				"relacion": "sin_contexto",
+				"problemas": [{
+					"tipo": "seguimiento_sin_contexto",
+					"severidad": "alta",
+					"mensaje": (
+						"La frase parece un seguimiento de la conversación, pero no "
+						"hay un turno anterior suficiente para saber a qué consulta "
+						"se refiere."
+					),
+				}],
+				"motivo": "Frase dependiente del turno anterior sin contexto.",
+			})
 		return base
-	texto = _sin_acentos(pregunta or "").strip().lower()
-	texto = re.sub(r"^[\s¿?¡!.,;:]+", "", texto)
 	if not texto:
 		return base
 	base.update({
@@ -26141,6 +33125,8 @@ def _clasificar_seguimiento(pregunta, contexto):
 		tipo, motivo = "explicativo", "Pregunta causal sobre el turno anterior."
 	elif _RE_ACLARACION.search(texto):
 		tipo, motivo = "aclaracion", "Corrección o aclaración sobre el turno anterior."
+	elif _RE_SEG_CAMBIO_TEMA.search(texto):
+		tipo, motivo = "nueva", "Cambio de tema explícito en el turno."
 	else:
 		medida_nueva = bool(_RE_SEG_MEDIDA_NUEVA.search(texto))
 		empieza_ref = bool(re.match(
@@ -26148,15 +33134,59 @@ def _clasificar_seguimiento(pregunta, contexto):
 		))
 		contiene_ref = bool(_RE_SEG_REFERENCIA.search(texto))
 		empieza_cambio = bool(re.match(
-			r"^(?:en|por|del?|de\s+la|de\s+los|de\s+las|para|con|sin|solo|"
-			r"agrega|anade|quita|cambia|ahora)\b",
+			r"^(?:en|entre|desde|hasta|este|esta|estos|estas|ultimo|ultima|"
+			r"ultimos|ultimas|hoy|ayer|por|del?|de\s+la|de\s+los|de\s+las|"
+			r"para|con|sin|solo|agrega|anade|quita|cambia|ahora)\b",
 			texto,
 		))
 		if empieza_ref or contiene_ref or (empieza_cambio and not medida_nueva):
 			tipo, motivo = "datos", "Referencia o cambio sobre el turno anterior."
 		else:
 			tipo, motivo = "nueva", "Parece una consulta nueva."
-	return {**base, "tipo": tipo, "motivo": motivo}
+	resultado = {**base, "tipo": tipo, "motivo": motivo}
+	tema_propio = bool(
+		_pregunta_trae_tema_propio(pregunta or "", texto, des)
+	)
+	medida_exp = (
+		str((des or {}).get("medida") or "").lower() not in ("", "otra")
+		or bool((des or {}).get("medidas_solicitadas"))
+	)
+	if (
+		resultado["tipo"] == "nueva"
+		and explicito
+		and not tema_propio
+		and not medida_exp
+		and not _familia_semantica_de_pregunta(pregunta or "")
+	):
+		resultado.update({
+			"tipo": "datos",
+			"motivo": "Cambio de período sobre el turno anterior.",
+		})
+	if (
+		resultado["tipo"] in ("datos", "aclaracion") and tema_propio
+	) or _RE_SEG_CAMBIO_TEMA.search(texto):
+		resultado.update({
+			"tipo": "nueva",
+			"motivo": (
+				"Cambio de tema explícito en el turno."
+				if _RE_SEG_CAMBIO_TEMA.search(texto)
+				else "La pregunta trae un tema/consulta completa propia; se trata como consulta nueva."
+			),
+			"relacion": "cambio_tema",
+			"cambio_tema": True,
+		})
+	elif resultado["tipo"] == "nueva":
+		if _temas_distintos(contexto, pregunta or "", des):
+			resultado["relacion"] = "cambio_tema"
+			resultado["cambio_tema"] = True
+		else:
+			resultado["relacion"] = "nueva"
+	elif resultado["tipo"] in ("datos", "aclaracion"):
+		resultado["relacion"] = "seguimiento"
+		resultado["problemas"] = _problemas_de_seguimiento(contexto, pregunta or "")
+	elif resultado["tipo"] == "explicativo":
+		resultado["relacion"] = "seguimiento"
+	return resultado
 
 
 def _agregar_detalles_seguimiento(contexto, seguimiento, spec, pregunta, periodo, desde, hasta):
@@ -26229,14 +33259,54 @@ def _spec_seguimiento_datos(contexto, pregunta):
 	except Exception:
 		spec = dict(base)
 	spec.pop("render_chart", None)
-	if _trae_periodo(pregunta or "") or _trae_rango_de_fechas(pregunta or ""):
-		rango_nuevo = _rango_de_comparacion(pregunta or "")
-		rango_viejo = _rango_del_spec(spec)
-		if not rango_viejo:
+	def _rango_viejo(spec_actual):
+		rango_viejo_ = _rango_del_spec(spec_actual)
+		if not rango_viejo_:
 			periodo_prev = (contexto or {}).get("periodo") or {}
-			rango_viejo = (periodo_prev.get("desde"), periodo_prev.get("hasta"))
-		if rango_nuevo and rango_viejo and rango_viejo[0] and rango_viejo[1]:
+			rango_viejo_ = (periodo_prev.get("desde"), periodo_prev.get("hasta"))
+		return rango_viejo_
+
+	try:
+		operaciones = _estado_conversacional.operaciones_seguimiento(
+			pregunta or "", contexto
+		)
+	except Exception:
+		operaciones = []
+
+	periodo_op = next(
+		(op for op in operaciones if op.get("tipo") == "cambiar_periodo"), None
+	)
+	rango_nuevo = None
+	if periodo_op:
+		datos_periodo = periodo_op.get("periodo") or {}
+		rango_nuevo = (datos_periodo.get("desde"), datos_periodo.get("hasta"))
+	if not rango_nuevo and (
+		_trae_periodo(pregunta or "") or _trae_rango_de_fechas(pregunta or "")
+	):
+		rango_nuevo = _rango_de_comparacion(pregunta or "")
+	if rango_nuevo and all(rango_nuevo):
+		rango_viejo = _rango_viejo(spec)
+		if rango_viejo and rango_viejo[0] and rango_viejo[1]:
 			spec = _spec_con_rango(spec, rango_viejo, rango_nuevo)
+
+	for op in operaciones:
+		if op.get("tipo") == "quitar_filtro":
+			campos = set(op.get("campos") or [])
+			if campos:
+				filtros = dict(spec.get("filters") or {})
+				for campo in campos:
+					filtros.pop(campo, None)
+				spec["filters"] = filtros
+				for agg in spec.get("aggregations") or []:
+					if isinstance(agg, dict) and isinstance(agg.get("filtros"), dict):
+						for campo in campos:
+							agg["filtros"].pop(campo, None)
+		elif op.get("tipo") == "cambiar_agrupacion":
+			campos = [str(c) for c in (op.get("campos") or []) if str(c).strip()]
+			if campos:
+				spec["group_by"] = campos[:3]
+				spec.pop("order_by", None)
+				spec.setdefault("limit", 50)
 	return spec
 
 
@@ -26495,15 +33565,22 @@ def _aplicar_accion_contextual(spec, accion):
 		campo = accion.get("campo")
 		valor = accion.get("valor")
 		if campo in permitidos and valor:
-			cond = _valores_de_condicion(campo, [valor])
-			if cond:
-				filtros = dict(spec.get("filters") or {})
-				filtros[campo] = cond
-				spec["filters"] = filtros
-			if list(spec.get("group_by") or []) == [campo]:
-				spec["group_by"] = []
-				spec["order_by"] = []
-				spec["limit"] = 1
+			filtros = dict(spec.get("filters") or {})
+			if campo == "id_estatus":
+				for campo_nuevo, cond in _filtros_de_estatus([valor]).items():
+					filtros[campo_nuevo] = cond
+			else:
+				cond = _valores_de_condicion(campo, [valor])
+				if cond:
+					filtros[campo] = cond
+			spec["filters"] = filtros
+			# Filtrar un valor específico desde una celda de la tabla es una
+			# consulta individual sobre esa entidad, para cualquier métrica:
+			# no se sigue agrupando/listando ni ordenando grupos.
+			spec["group_by"] = []
+			spec["order_by"] = []
+			spec["limit"] = 1
+			spec.pop("min_ingresadas", None)
 			spec.pop("render_chart", None)
 	elif tipo == "medida" and doctype == "Pieza":
 		medida_accion = str(accion.get("medida") or "")
@@ -27754,7 +34831,10 @@ def replicar_calificacion(nombre):
 	columnas = mostrar.get("columnas")
 	filas = mostrar.get("filas")
 	if not columnas:
-		columnas = [_titulo_columna(c) for c in (resultado.get("columnas") or [])]
+		columnas = [
+			_etiqueta_columna_resultado(c, spec)
+			for c in (resultado.get("columnas") or [])
+		]
 		filas = _formatear_dinero(spec, resultado, resultado.get("filas") or [])
 		filas = _tabla_con_miles({"columnas": columnas, "filas": filas})["filas"]
 	if fila_total is not None and columnas:
@@ -27847,7 +34927,10 @@ def _replicar_resultado_mensaje(doc, fila, pregunta):
 	columnas = mostrar.get("columnas")
 	filas = mostrar.get("filas")
 	if not columnas:
-		columnas = [_titulo_columna(c) for c in (resultado.get("columnas") or [])]
+		columnas = [
+			_etiqueta_columna_resultado(c, spec)
+			for c in (resultado.get("columnas") or [])
+		]
 		filas = _formatear_dinero(spec, resultado, resultado.get("filas") or [])
 		filas = _tabla_con_miles({"columnas": columnas, "filas": filas})["filas"]
 	if fila_total is not None and columnas:
@@ -28498,19 +35581,47 @@ def cobertura_analisis(periodo=None, desde=None, hasta=None):
 
 
 @frappe.whitelist()
-def canonicos_vocabulario():
+def canonicos_vocabulario(tipo=None):
 	"""Términos canónicos que se pueden elegir al agregar un sinónimo."""
 	_solo_administradores()
-	return _vocabulario.canonicos_validos()
+	return _vocabulario.canonicos_validos(tipo=tipo)
 
 
 @frappe.whitelist()
-def agregar_sinonimo(nombre, termino, canonico, notas=None):
+def modelo_semantico_publicado():
+	"""Contrato publicado de la capa semántica (solo administradores)."""
+	_solo_administradores()
+	from fc_molduplastic_frappe_ia.molduplastic_ia import semantica_gobernada as _sg
+
+	return _sg.publicar_modelo()
+
+
+@frappe.whitelist()
+def auditar_equivalencias_catalogo():
+	"""Auditoría de valores duplicados/equivalencias en catálogos reales."""
+	_solo_administradores()
+	from fc_molduplastic_frappe_ia.molduplastic_ia import equivalencias as _eq
+
+	catalogos = {}
+	try:
+		catalogos = dict(_catalogos_de_valores())
+	except Exception:
+		pass
+	try:
+		catalogos["parte_pieza"] = list(_valores_parte_pieza())
+	except Exception:
+		catalogos.setdefault("parte_pieza", [])
+	return {"ok": True, "auditoria": _eq.auditar_equivalencias(catalogos)}
+
+
+@frappe.whitelist()
+def agregar_sinonimo(nombre, termino, canonico, notas=None, tipo=None):
 	"""Aprende un sinónimo desde una pregunta no entendida.
 
 	`termino` se guarda en la forma de comparación (minúsculas, sin acentos) y
-	`canonico` debe ser uno de los que ya usan las reglas; si no, no serviría de
-	nada. La fila de la pregunta queda en `Revisada`.
+	`canonico` debe ser un destino tipado válido (negocio, acción, conector o
+	período canónico); si no, no serviría de nada. La fila de la pregunta queda
+	en `Revisada`.
 	"""
 	_solo_administradores()
 	pregunta = frappe.get_doc("IA Pregunta No Entendida", nombre)
@@ -28521,7 +35632,7 @@ def agregar_sinonimo(nombre, termino, canonico, notas=None):
 	termino = _vocabulario.normalizar_termino(termino)
 	if not termino:
 		frappe.throw("Escribe el término que usa la persona.")
-	elegido = _vocabulario.canonico_valido(canonico)
+	elegido = _vocabulario.normalizar_destino(canonico, tipo=tipo)
 	if not elegido:
 		frappe.throw(
 			f"«{canonico}» no es un término que el asistente ya entienda. Elige uno de la lista."
@@ -28897,6 +36008,79 @@ def evaluacion_corrida_detalle(nombre):
 	corrida["resultados"] = resultados
 	corrida.pop("retroalimentacion_json", None)
 	return {"ok": True, "corrida": corrida, "resultados": resultados}
+
+
+@frappe.whitelist()
+def evaluacion_candidatos(estado=None, limite=50):
+	"""Lista candidatos a golden capturados desde observabilidad (admin)."""
+	_solo_administradores()
+	try:
+		tope = min(max(int(limite or 50), 1), 200)
+	except (TypeError, ValueError):
+		tope = 50
+	filtros = {}
+	if estado:
+		filtros["estado"] = str(estado)
+	return {
+		"ok": True,
+		"candidatos": frappe.get_all(
+			"IA Evaluacion Candidato",
+			filters=filtros,
+			fields=[
+				"name", "clave", "pregunta", "estado", "tipo_fallo", "origen",
+				"frecuencia", "consulta_id", "aseguradora", "primera_vez",
+				"ultima_vez", "evaluacion_id", "aprobado_por", "fecha_aprobacion",
+			],
+			order_by="ultima_vez desc, creation desc",
+			limit_page_length=tope,
+		),
+	}
+
+
+@frappe.whitelist()
+def evaluacion_capturar_candidatos(limite=500):
+	"""Convierte fallos técnicos de observabilidad en candidatos a golden."""
+	_solo_administradores()
+	from fc_molduplastic_frappe_ia.molduplastic_ia import evaluacion_continua
+
+	return evaluacion_continua.capturar_candidatos_observabilidad(limite=limite)
+
+
+@frappe.whitelist()
+def evaluacion_aprobar_candidato(nombre, promover_golden=0):
+	"""Aprueba un candidato; primero lo crea como evaluación (golden=0)."""
+	_solo_administradores()
+	from fc_molduplastic_frappe_ia.molduplastic_ia import evaluacion_continua
+
+	try:
+		promover = bool(int(promover_golden))
+	except (TypeError, ValueError):
+		promover = bool(promover_golden)
+	return evaluacion_continua.aprobar_candidato(
+		nombre, promover_golden=promover
+	)
+
+
+@frappe.whitelist()
+def evaluacion_promover_candidato_golden(nombre):
+	"""Promueve a golden un candidato ya aprobado (admin)."""
+	_solo_administradores()
+	from fc_molduplastic_frappe_ia.molduplastic_ia import evaluacion_continua
+
+	return evaluacion_continua.promover_golden_candidato(nombre)
+
+
+@frappe.whitelist()
+def evaluacion_reprobar_specs(limite=50, normalizar=1):
+	"""Replay de specs históricos sin LLM (validación + compilación SQL)."""
+	_solo_administradores()
+	from fc_molduplastic_frappe_ia.molduplastic_ia import evaluacion_continua
+
+	try:
+		norm = bool(int(normalizar))
+	except (TypeError, ValueError):
+		norm = bool(normalizar)
+	return evaluacion_continua.replay_historico(limite=limite, normalizar=norm)
 
 
 @frappe.whitelist()

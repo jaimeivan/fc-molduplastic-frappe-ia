@@ -136,6 +136,41 @@ class TestContratoUniversal(FrappeTestCase):
 		self.assertFalse(res_mala["cumple"])
 		self.assertGreater(res_buena["puntaje"], res_mala["puntaje"])
 
+	def test_filtro_parte_acepta_singular_plural_y_filtros_por_agregacion(self):
+		obligacion = {"tipo": "filtro", "concepto": "parte", "valor": "FAROS"}
+		global_singular = {
+			"doctype": "Pieza",
+			"filters": {"parte_pieza": ["=", "FARO"]},
+			"aggregations": [{"func": "count", "field": "*", "alias": "x"}],
+		}
+		self.assertTrue(contrato._filtro_en_spec(global_singular, obligacion))
+		en_agregacion = {
+			"doctype": "Pieza",
+			"filters": {},
+			"aggregations": [
+				{
+					"func": "count",
+					"field": "*",
+					"alias": "no_recolectadas",
+					"filtros": {
+						"parte_pieza": ["like", "FARO%"],
+						"estadolocalidad": ["=", "Yucatán"],
+					},
+				}
+			],
+		}
+		self.assertTrue(contrato._filtro_en_spec(en_agregacion, obligacion))
+		self.assertTrue(
+			contrato._filtro_en_spec(
+				en_agregacion, {"tipo": "filtro", "concepto": "estado", "valor": "Yucatán"}
+			)
+		)
+		self.assertFalse(
+			contrato._filtro_en_spec(
+				en_agregacion, {"tipo": "filtro", "concepto": "parte", "valor": "MOTOR"}
+			)
+		)
+
 	def test_constructor_generico_combina_medidas_dimensiones_y_filtros(self):
 		marco = {
 			"presentacion": "tabla",

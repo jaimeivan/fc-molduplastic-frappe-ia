@@ -240,6 +240,20 @@ class TestDescomposicionSemantica(FrappeTestCase):
 		self.assertEqual(d["periodo"], {"tipo": "mes", "texto": "septiembre"})
 		self.assertEqual(d["agrupacion"], [])
 
+	def test_suma_total_en_pesos_de_todas_las_marcas_es_escalar(self):
+		d = descomposicion.descomponer(
+			"cual es la suma total en pesos de piezas ingresadas de todas las marcas"
+		)
+		self.assertEqual(d["medida"], "precio_total")
+		self.assertEqual(d["agrupacion"], [])
+		self.assertEqual(d["dimensiones"], [])
+		self.assertEqual(d["intencion"], "conteo")
+		conteo = descomposicion.descomponer(
+			"cuantas piezas ingresaron de todas las marcas"
+		)
+		self.assertEqual(conteo["medida"], "ingresadas")
+		self.assertEqual(conteo["agrupacion"], [])
+
 	def test_erratas_abreviaturas_y_dos_dimensiones(self):
 		d = descomposicion.descomponer("kntas pizas por marca i por estado en sep?")
 		self.assertEqual(d["medida"], "piezas")
@@ -806,7 +820,57 @@ class TestEsquemaHibrido(FrappeTestCase):
 		self.assertIn("total", alias)
 		self.assertIn("recolectadas", alias)
 		self.assertEqual(spec["group_by"], ["taller_asignado"])
-		self.assertIn("min_ingresadas", spec)
+		# Sin número explícito en la pregunta no hay piso automático.
+		self.assertNotIn("min_ingresadas", spec)
+
+	def test_suma_total_en_pesos_de_todas_las_marcas_ejecuta_escalar(self):
+		pregunta = (
+			"cual es la suma total en pesos de piezas ingresadas de todas las marcas"
+		)
+		agente = interpretacion.normalizar(
+			_interp(
+				pregunta_interpretada=(
+					"¿Cuál es la suma total en pesos de las piezas ingresadas "
+					"de todas las marcas?"
+				),
+				intencion="otra",
+				medida="precio_total",
+				dimensiones=[],
+				agrupacion=[],
+				periodo={"tipo": "mes", "texto": ""},
+			)
+		)
+		spec_modelo = {
+			"doctype": "Pieza",
+			"fields": [],
+			"filters": {
+				"fecha_hora_carga": [
+					"between", "2026-11-01 00:00:00", "2026-11-30 23:59:59",
+				]
+			},
+			"aggregations": [
+				{
+					"func": "sum", "field": "preciovale", "alias": "precios",
+					"filtros": {"recolectable": ["=", 1]},
+				}
+			],
+			"group_by": [],
+			"order_by": [],
+			"limit": 1,
+			"render_chart": None,
+			"out_of_scope": False,
+		}
+		res, _, _, ejecutar = self._ask_hibrido(
+			pregunta,
+			interpretacion_del_agente=agente,
+			spec=spec_modelo,
+		)
+		self.assertTrue(res.get("ok"), res)
+		spec = ejecutar.call_args.args[0]
+		self.assertEqual(spec["group_by"], [])
+		self.assertEqual(spec["aggregations"][0]["func"], "sum")
+		self.assertEqual(spec["aggregations"][0]["field"], "preciovale")
+		self.assertNotIn("table", res["respuesta"].lower())
 
 	def test_la_supervision_bloquea_un_valor_inventado(self):
 		spec = api._aplicar_supervision_interpretacion(
@@ -820,3 +884,95 @@ class TestEsquemaHibrido(FrappeTestCase):
 			"piezas de la plaza ZZZ",
 		)
 		self.assertTrue(spec["respuesta_directa"].startswith("VALOR_INEXISTENTE: plaza|"))
+
+	def test_chip_tipo_cdr_elige_la_lectura_principal_no_una_alternativa_invalida(self):
+		# Pregunta real del chip «Tipo CDR: muestra talleres con numero de
+		# pendientes,plaza y tipo»: la lectura principal agrupa por tipo_carga;
+		# una alternativa del modelo filtraba tipo_carga = "CDR" (valor que no
+		# existe en el catálogo) y ganaba por puntaje, terminando en el aviso
+		# de catálogo. La alternativa inválida no puede ganarle a la principal.
+		pregunta = (
+			"Tipo CDR: muestra talleres con numero de pendientes,plaza y tipo"
+		)
+		agente = interpretacion.normalizar(
+			_interp(
+				pregunta_interpretada=(
+					"Muestra los talleres con el número de piezas pendientes, "
+					"su plaza y su tipo CDR"
+				),
+				intencion="conteo_agrupado",
+				medida="pendientes",
+				dimensiones=["taller", "plaza", "tipo_carga"],
+				agrupacion=["taller", "plaza", "tipo_carga"],
+				orden="desc",
+				limite=50,
+				alternativas=[
+					{
+						"etiqueta": "Solo talleres tipo CDR",
+						"motivo": (
+							"«Tipo CDR» puede leerse como filtrar únicamente las "
+							"piezas cuyo tipo_carga es CDR (Taller)"
+						),
+						"pregunta_interpretada": (
+							"Muestra los talleres de tipo CDR con el número de "
+							"piezas pendientes y su plaza"
+						),
+						"intencion": "conteo_agrupado",
+						"medida": "pendientes",
+						"dimensiones": ["taller", "plaza"],
+						"agrupacion": ["taller", "plaza"],
+						"filtros": [
+							{
+								"concepto": "tipo_carga",
+								"valor": "CDR",
+								"operador": "incluir",
+							}
+						],
+						"orden": "desc",
+						"limite": 50,
+					}
+				],
+			)
+		)
+		spec_modelo = {
+			"doctype": "Pieza",
+			"fields": [],
+			"filters": {
+				"fecha_hora_carga": [
+					"between", "2026-11-01 00:00:00", "2026-11-30 23:59:59",
+				]
+			},
+			"aggregations": [
+				{
+					"func": "count",
+					"field": "*",
+					"alias": "pendientes",
+					"filtros": {
+						"id_estatus": ["is", "null"],
+						"fecha_hora_recoleccion": ["is", "null"],
+						"recolectable": ["=", 1],
+					},
+				}
+			],
+			"group_by": ["taller_asignado", "id_plaza", "tipo_carga"],
+			"order_by": [{"field": "pendientes", "dir": "desc"}],
+			"limit": 50,
+			"render_chart": None,
+			"out_of_scope": False,
+		}
+		res, _, _, ejecutar = self._ask_hibrido(
+			pregunta, interpretacion_del_agente=agente, spec=spec_modelo
+		)
+		self.assertTrue(res.get("ok"), res)
+		self.assertNotIn("No encontré el tipo CDR", res.get("respuesta", ""))
+		ejecutar.assert_called()
+		spec_ejecutado = ejecutar.call_args.args[0]
+		self.assertEqual(
+			spec_ejecutado["group_by"],
+			["taller_asignado", "id_plaza", "tipo_carga"],
+		)
+		self.assertEqual(
+			[a["alias"] for a in spec_ejecutado["aggregations"]],
+			["pendientes"],
+		)
+		self.assertNotIn("tipo_carga", spec_ejecutado.get("filters") or {})

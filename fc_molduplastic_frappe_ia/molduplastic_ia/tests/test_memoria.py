@@ -228,7 +228,7 @@ class TestContextoEstructuradoYMemoria(FrappeTestCase):
 					pregunta_interpretada="¿cuántas piezas de la marca Nissan en septiembre?",
 					filtros=[{"concepto": "marca", "valor": "Nissan"}],
 					agrupacion=["taller"],
-					supuestos=["Asumí el mes en curso"],
+					supuestos=["Interpreté 'entrega' como recolección"],
 				)
 			),
 		}
@@ -256,7 +256,9 @@ class TestContextoEstructuradoYMemoria(FrappeTestCase):
 		)
 		self.assertIn("marca", [f.get("campo") for f in ctx["filtros"]])
 		self.assertIn("taller", ctx.get("dimensiones") or [])
-		self.assertIn("Asumí el mes en curso", ctx.get("supuestos") or [])
+		self.assertIn(
+			"Interpreté 'entrega' como recolección", ctx.get("supuestos") or []
+		)
 		self.assertTrue(str(ctx.get("periodo", {}).get("desde", "")).startswith("2026-09-01"))
 		self.assertEqual(ctx.get("universo"), "Todas las aseguradoras")
 		self.assertTrue(ctx.get("spec"))

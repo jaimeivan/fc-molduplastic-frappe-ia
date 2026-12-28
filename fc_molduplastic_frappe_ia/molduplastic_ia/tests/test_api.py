@@ -620,7 +620,7 @@ class TestCompletarEfectividad(FrappeTestCase):
 		}
 		out = api._completar_efectividad(spec, "¿Qué tipo de pieza se recolecta menos?")
 		self.assertEqual(out["group_by"], ["parte_pieza"])
-		self.assertEqual(out["min_ingresadas"], 50)
+		self.assertNotIn("min_ingresadas", out)
 		self.assertEqual(out["limit"], 1)
 		self.assertEqual(out["order_by"], [{"field": "recolectadas", "dir": "asc"}])
 
@@ -636,7 +636,7 @@ class TestCompletarEfectividad(FrappeTestCase):
 		}
 		out = api._completar_efectividad(spec, "¿qué taller recolecta más?")
 		self.assertEqual(out["order_by"], [{"field": "recolectadas", "dir": "desc"}])
-		self.assertEqual(out["min_ingresadas"], 50)
+		self.assertNotIn("min_ingresadas", out)
 
 	def test_top_lee_el_n_y_el_minimo_de_la_pregunta(self):
 		spec = {
@@ -686,7 +686,7 @@ class TestCompletarEfectividad(FrappeTestCase):
 		}
 		out = api._completar_efectividad(spec, "¿Qué marcas tienen menor efectividad de recolección?")
 		self.assertEqual(out["group_by"], ["marca"])
-		self.assertEqual(out["min_ingresadas"], 50)
+		self.assertNotIn("min_ingresadas", out)
 		self.assertEqual(out["limit"], 1)
 		self.assertEqual(out["order_by"], [{"field": "recolectadas", "dir": "asc"}])
 
@@ -719,7 +719,7 @@ class TestCompletarEfectividad(FrappeTestCase):
 		for pregunta, esperado in casos.items():
 			self.assertEqual(api._minimo_de_la_pregunta(pregunta), esperado, pregunta)
 
-	def test_efectividad_normal_aplica_el_minimo_configurado(self):
+	def test_efectividad_normal_no_aplica_piso_automatico(self):
 		spec = {
 			"doctype": "Pieza",
 			"fields": [],
@@ -730,9 +730,9 @@ class TestCompletarEfectividad(FrappeTestCase):
 			"group_by": ["taller_asignado"],
 		}
 		out = api._completar_efectividad(spec, "¿cuál es el porcentaje de efectividad por taller?")
-		# Sin número en la pregunta manda el piso configurado
-		# (`min_piezas_porcentaje`, 50 por defecto).
-		self.assertEqual(out["min_ingresadas"], api._minimo_piezas_porcentaje())
+		# La efectividad no lleva piso automático; solo aplica si la persona
+		# pide un número explícito ("con 500 o más").
+		self.assertNotIn("min_ingresadas", out)
 		self.assertNotIn("order_by", out)
 		self.assertNotIn("limit", out)
 
@@ -747,13 +747,13 @@ class TestCompletarEfectividad(FrappeTestCase):
 			"group_by": list(group_by),
 		}
 
-	def test_el_minimo_configurado_es_un_piso(self):
-		"""El valor de Settings manda; la pregunta solo puede pedir más."""
+	def test_el_minimo_configurado_no_es_piso_de_efectividad(self):
+		"""Settings no impone piso; solo un número explícito de la pregunta."""
 		with patch.object(api, "_minimo_piezas_porcentaje", return_value=250):
 			out = api._completar_efectividad(
 				self._spec_efectividad(), "efectividad por taller"
 			)
-			self.assertEqual(out["min_ingresadas"], 250)
+			self.assertNotIn("min_ingresadas", out)
 			out = api._completar_efectividad(
 				self._spec_efectividad(), "efectividad por taller con al menos 500 piezas"
 			)
@@ -761,7 +761,7 @@ class TestCompletarEfectividad(FrappeTestCase):
 			out = api._completar_efectividad(
 				self._spec_efectividad(), "efectividad por taller con al menos 10 piezas"
 			)
-			self.assertEqual(out["min_ingresadas"], 250)
+			self.assertEqual(out["min_ingresadas"], 10)
 			out = api._completar_efectividad(
 				self._spec_efectividad(group_by=()), "efectividad en el mes"
 			)
@@ -1183,6 +1183,59 @@ class TestNoRecuperadas(FrappeTestCase):
 		self.assertFalse(
 			api._pide_no_recuperadas("¿cuántas piezas no recolectadas en periodo hay?")
 		)
+
+	def test_detecta_conjugaciones_negadas(self):
+		for pregunta in (
+			"Cuantos faros no han sido recolectados en el estado de yucatan",
+			"¿cuántas piezas no fueron recuperadas?",
+			"¿cuántas piezas aún no se han entregado?",
+			"¿cuántas piezas no han logrado ser recolectadas?",
+		):
+			self.assertTrue(api._pide_no_recuperadas(pregunta), pregunta)
+			self.assertFalse(api._pide_recolectadas(pregunta), pregunta)
+		self.assertTrue(api._pide_recolectadas("¿cuántas piezas se recolectaron?"))
+
+	def test_conserva_filtros_de_valor_al_forzar_la_medida(self):
+		spec = {
+			"doctype": "Pieza",
+			"fields": [],
+			"filters": {
+				"parte_pieza": ["=", "FARO"],
+				"estadolocalidad": ["=", "Yucatán"],
+				"fecha_hora_carga": ["between", "2026-12-01 00:00:00", "2026-12-23 23:59:59"],
+			},
+			"aggregations": [{"func": "count", "field": "*", "alias": "x"}],
+			"group_by": [],
+			"limit": 1,
+		}
+		out = api._completar_no_recuperadas(
+			spec, "Cuantos faros no han sido recolectados en el estado de yucatan"
+		)
+		self.assertEqual(out["filters"]["parte_pieza"], ["=", "FARO"])
+		self.assertEqual(out["filters"]["estadolocalidad"], ["=", "Yucatán"])
+		self.assertNotIn("fecha_hora_carga", out["filters"])
+		self.assertEqual(
+			[a["alias"] for a in out["aggregations"]],
+			[
+				"no_recolectadas",
+				"inconsistentes_no_recolectadas",
+				"rezagadas_no_recolectadas",
+			],
+		)
+
+	def test_completa_sin_perder_filtros_de_valor(self):
+		spec = {
+			"doctype": "Pieza",
+			"fields": [],
+			"filters": {"parte_pieza": ["=", "FARO"]},
+			"aggregations": [{"func": "count", "field": "*", "alias": "x"}],
+			"group_by": [],
+			"limit": 1,
+		}
+		out = api._completar_no_recuperadas(
+			spec, "cuántas piezas no recuperadas de faros hay en septiembre"
+		)
+		self.assertEqual(out["filters"], {"parte_pieza": ["=", "FARO"]})
 
 	def test_detecta_motivos_de_no_entrega(self):
 		self.assertTrue(
@@ -2933,8 +2986,8 @@ class TestSiniestrosPendientes(FrappeTestCase):
 		self.assertEqual(
 			out["aggregations"][0]["filtros"],
 			{
-				"id_estatus": ["is", "null"],
-				"fecha_hora_recoleccion": ["is", "null"],
+				"id_estatus": ["is", "empty"],
+				"fecha_hora_recoleccion": ["is", "empty"],
 				"recolectable": ["=", 1],
 			},
 		)
@@ -3560,8 +3613,8 @@ class TestPrioridadPendientes(FrappeTestCase):
 		self.assertEqual(out["group_by"], [])
 		self.assertEqual(out["order_by"], [{"field": "preciovale", "dir": "desc"}])
 		self.assertEqual(out["limit"], 10)
-		self.assertEqual(out["filters"]["id_estatus"], ["is", "null"])
-		self.assertEqual(out["filters"]["fecha_hora_recoleccion"], ["is", "null"])
+		self.assertEqual(out["filters"]["id_estatus"], ["is", "empty"])
+		self.assertEqual(out["filters"]["fecha_hora_recoleccion"], ["is", "empty"])
 		self.assertEqual(out["filters"]["recolectable"], ["=", 1])
 		# Sin período en la pregunta se asume el mes en curso.
 		desde, hasta = api._periodo_mes_actual()
@@ -4180,7 +4233,8 @@ class TestPartePieza(FrappeTestCase):
 		out = api._completar_parte(
 			self._spec(), "cuántas piezas de parte FACIA hay por taller en septiembre"
 		)
-		self.assertEqual(out["filters"]["piezades"], ["like", "FACIA%"])
+		self.assertEqual(out["filters"]["parte_pieza"], ["=", "FACIA"])
+		self.assertNotIn("piezades", out["filters"])
 		self.assertEqual(out["group_by"], ["taller_asignado"])
 		self.assertEqual(out["aggregations"][0]["alias"], "piezas")
 
@@ -5280,7 +5334,8 @@ class TestParteSinLaPalabra(FrappeTestCase):
 		out = api._completar_valor_especifico(
 			self._spec(), "piezas de faro de la marca Nissan en septiembre"
 		)
-		self.assertEqual(out["filters"]["piezades"], ["like", "FARO%"])
+		self.assertEqual(out["filters"]["parte_pieza"], ["=", "FARO"])
+		self.assertNotIn("piezades", out["filters"])
 		self.assertEqual(
 			[out["filters"]["marca"][0], out["filters"]["marca"][1].upper()],
 			["=", "NISSAN"],
@@ -5308,12 +5363,12 @@ class TestParteSinLaPalabra(FrappeTestCase):
 		)
 		self.assertEqual(api._patron_piezades("FACIA", "piezas de facia"), "FACIA%")
 
-	def test_quita_la_categoria_del_modelo(self):
+	def test_conserva_la_categoria_y_el_concepto_con_posicion(self):
 		spec = self._spec({"parte_pieza": ["=", "FACIA"]})
 		out = api._completar_valor_especifico(
 			spec, "piezas de facia delantera en septiembre"
 		)
-		self.assertNotIn("parte_pieza", out["filters"])
+		self.assertEqual(out["filters"]["parte_pieza"], ["=", "FACIA"])
 		self.assertEqual(out["filters"]["piezades"], ["like", "FACIA%DEL%"])
 
 
@@ -5578,7 +5633,8 @@ class TestSinonimoRefaccion(FrappeTestCase):
 		out = api._completar_parte(
 			self._spec(), "cuántas piezas de refacción FACIA hay por taller en septiembre"
 		)
-		self.assertEqual(out["filters"]["piezades"], ["like", "FACIA%"])
+		self.assertEqual(out["filters"]["parte_pieza"], ["=", "FACIA"])
+		self.assertNotIn("piezades", out["filters"])
 		self.assertEqual(out["group_by"], ["taller_asignado"])
 
 	def test_refacciones_danadas_es_piezas_ingresadas(self):
@@ -5995,7 +6051,8 @@ class TestParteEnPlural(FrappeTestCase):
 		out = api._completar_valor_especifico(
 			self._spec(), "piezas de faros de la marca Nissan en septiembre"
 		)
-		self.assertEqual(out["filters"]["piezades"], ["like", "FARO%"])
+		self.assertEqual(out["filters"]["parte_pieza"], ["=", "FARO"])
+		self.assertNotIn("piezades", out["filters"])
 		self.assertEqual(
 			[out["filters"]["marca"][0], out["filters"]["marca"][1].upper()],
 			["=", "NISSAN"],
@@ -6679,7 +6736,7 @@ class TestMayorRecoleccionEnTabla(FrappeTestCase):
 			["total", "recolectadas", "recolectadas_inconsistentes", "recolectadas_periodo"],
 		)
 		self.assertEqual(out["limit"], 1)
-		self.assertEqual(out["min_ingresadas"], 50)
+		self.assertNotIn("min_ingresadas", out)
 		# El render_chart del modelo apuntaba a "piezas", que ya no existe.
 		self.assertNotIn("render_chart", out)
 
@@ -7084,7 +7141,7 @@ class TestSemanas(FrappeTestCase):
 		self.assertEqual([a["alias"] for a in out["aggregations"]], list(api.ALIAS_EFECTIVIDAD))
 		self.assertEqual(out["order_by"], [{"field": "semana", "dir": "asc"}])
 		self.assertEqual(out["limit"], 500)
-		self.assertGreaterEqual(out.get("min_ingresadas") or 0, 1)
+		self.assertNotIn("min_ingresadas", out)
 
 	def test_serie_de_siniestros_por_semana(self):
 		out = api._completar_semanas(self._spec(), "siniestros por semana de septiembre")
@@ -7139,7 +7196,7 @@ class TestSemanas(FrappeTestCase):
 		self.assertEqual(out["group_by"], ["semana"])
 		self.assertEqual(out["limit"], 1)
 		self.assertEqual(out["order_by"], [{"field": "recolectadas", "dir": "desc"}])
-		self.assertGreaterEqual(out.get("min_ingresadas") or 0, 1)
+		self.assertNotIn("min_ingresadas", out)
 
 	def test_ranking_semanal_en_plural(self):
 		out = api._completar_semanas(self._spec(), "¿qué semanas tuvieron más siniestros?")
@@ -7606,7 +7663,10 @@ class TestPiezasPorEstatus(FrappeTestCase):
 			self._spec(), "¿cuántas piezas con estatus pendiente del taller CELLINI?"
 		)
 		self.assertEqual(out["filters"]["id_estatus"], ["is", "empty"])
-		self.assertEqual(out["aggregations"][0]["alias"], "piezas")
+		self.assertEqual(
+			out["filters"]["fecha_hora_recoleccion"], ["is", "empty"]
+		)
+		self.assertEqual(out["aggregations"][0]["alias"], "pendientes")
 		self.assertEqual(out["group_by"], [])
 		self.assertEqual(out["limit"], 1)
 
@@ -9521,6 +9581,7 @@ class TestFichaTaller(FrappeTestCase):
 		alias = [a["alias"] for a in out["aggregations"]]
 		self.assertIn("ingresadas", alias)
 		self.assertIn("recolectadas", alias)
+		self.assertIn("rezagadas_recolectadas", alias)
 		self.assertIn("no_recolectadas", alias)
 		# Es un subconjunto de las ingresadas: estatus de no entrega + recolectable.
 		filtros_nr = out["aggregations"][alias.index("no_recolectadas")]["filtros"]
@@ -9533,6 +9594,19 @@ class TestFichaTaller(FrappeTestCase):
 		self.assertEqual(out["filters"]["taller_asignado"], ["=", "CELLINI"])
 		self.assertEqual(out["filters"]["fecha_hora_carga"][1], "2026-09-01 00:00:00")
 		self.assertEqual(out["filters"]["recolectable"], ["=", 1])
+
+	def test_spec_de_ficha_se_reconoce_en_un_seguimiento(self):
+		out = api._completar_ficha_taller(
+			self._spec(), "ficha del taller CELLINI en septiembre"
+		)
+		self.assertTrue(api._es_spec_ficha_taller(out))
+		self.assertFalse(
+			api._permite_lectura_en_codigo(out, "en septiembre")
+		)
+		self.assertEqual(
+			api._motivo_sugerencia_analisis(out, "en septiembre"),
+			"ficha_taller",
+		)
 
 	def test_el_periodo_del_selector_se_aplica(self):
 		# "resumen del taller" sin período debe tomar el selector (dueño, 2026-12-03).
@@ -9589,24 +9663,106 @@ class TestFichaTaller(FrappeTestCase):
 			[
 				"Ingresadas",
 				"Recolectadas",
+				"Rezagadas recolectadas",
 				"No recolectadas",
 				"Pendientes",
 				"Efectividad",
 				"Marcas",
+				"Tipo CDR",
 				"Variación de efectividad vs período anterior",
 			],
 		)
 		self.assertEqual(filas[0][1], 200)
 		# Recolectadas = en periodo + inconsistentes (100 + 20); las rezagadas
-		# recolectadas (30) no suman.
+		# recolectadas (30) se muestran aparte y no suman.
 		self.assertEqual(filas[1][1], 120)
-		self.assertEqual(filas[2][1], 5)
-		self.assertEqual(filas[3][1], 40)
-		self.assertEqual(filas[4][1], "60.0%")
-		self.assertEqual(filas[5][1], 12)
+		self.assertEqual(filas[2][1], 30)
+		self.assertEqual(filas[3][1], 5)
+		self.assertEqual(filas[4][1], 40)
+		self.assertEqual(filas[5][1], "60.0%")
+		self.assertEqual(filas[6][1], 12)
+		self.assertEqual(filas[7][1], "—")
 		# Efectividad 120/200 = 60.0% contra 60.0% del período anterior.
-		self.assertEqual(filas[6][1], "+0.0 pts")
+		self.assertEqual(filas[8][1], "+0.0 pts")
 
+	def test_tipo_cdr_en_la_ficha(self):
+		resultado = {
+			"columnas": ["ingresadas", "recolectadas", "marcas"],
+			"filas": [[100, 50, 5]],
+		}
+		for taller, esperado in (
+			("GWM SOLANA ACUEDUCTO", "Agencia"),
+			("CELLINI", "Taller"),
+		):
+			spec = {
+				"group_by": [],
+				"filters": {"taller_asignado": ["=", taller]},
+			}
+			_, filas = api._tabla_ficha_taller(spec, resultado, None)
+			self.assertEqual(
+				dict(filas).get("Tipo CDR"), esperado, taller
+			)
+
+
+	def test_nombre_de_varias_palabras_no_se_marca_como_desconocido(self):
+		for pregunta in (
+			"ficha de GWM SOLANA ACUEDUCTO",
+			"ficha de gwm solana acueducto",
+			"cuantas piezas del taller GWM SOLANA ACUEDUCTO en septiembre",
+			"piezas de la marca Great Wall Motor (GWM) en septiembre",
+		):
+			self.assertEqual(api._desconocidos_consulta(pregunta), [], pregunta)
+			self.assertIsNone(api._aclaracion_sin_sentido(pregunta), pregunta)
+		self.assertTrue(api._pide_ficha_taller("ficha de GWM SOLANA ACUEDUCTO"))
+		self.assertEqual(
+			api._taller_mencionado("ficha de GWM SOLANA ACUEDUCTO")[0],
+			"GWM SOLANA ACUEDUCTO",
+		)
+		# El texto ajeno al dominio sigue pidiendo aclaración.
+		self.assertTrue(
+			api._desconocidos_consulta("dame la pizza de las piezas por taller")
+		)
+
+	def test_ask_ficha_de_taller_multipalabra_responde_sin_modelo(self):
+		frappe.set_user("pruebas.gnp@molduplastic.test")
+		self.addCleanup(frappe.set_user, "Administrator")
+		with patch.object(api, "generate_spec") as generar, \
+			patch.object(api, "explain") as explicar:
+			res = api.ask(
+				"ficha de GWM SOLANA ACUEDUCTO",
+				periodo="personalizado",
+				desde="2026-09-01",
+				hasta="2026-09-30",
+			)
+		self.assertTrue(res.get("ok"), res)
+		self.assertNotIn("No entendí", res.get("respuesta") or "")
+		self.assertNotEqual(res.get("sugerencias_modo"), "Aclaración")
+		self.assertEqual(res["columnas"], ["Concepto", "Valor"])
+		self.assertEqual(
+			[f[0] for f in res["filas"]],
+			[
+				"Ingresadas",
+				"Recolectadas",
+				"Rezagadas recolectadas",
+				"No recolectadas",
+				"Pendientes",
+				"Efectividad",
+				"Marcas",
+				"Tipo CDR",
+				"Variación de efectividad vs período anterior",
+			],
+		)
+		self.assertIn(["Tipo CDR", "Agencia"], res["filas"])
+		spec = res.get("spec") or {}
+		self.assertEqual(
+			spec.get("filters", {}).get("taller_asignado"),
+			["=", "GWM SOLANA ACUEDUCTO"],
+		)
+		self.assertIn("rezagadas_recolectadas", [
+			a.get("alias") for a in spec.get("aggregations") or []
+		])
+		generar.assert_not_called()
+		explicar.assert_not_called()
 
 	def test_variacion_sin_periodo_anterior(self):
 		spec = {
@@ -9801,3 +9957,58 @@ class TestProgreso(FrappeTestCase):
 		for etapa, texto in api.ETAPAS_PROGRESO.items():
 			self.assertTrue(texto.endswith("…"), etapa)
 		self.assertEqual(len(api.ETAPAS_PROGRESO), 5)
+
+
+class TestParteFiltraCategoria(FrappeTestCase):
+	"""“cuántos motores…” filtra la categoría parte_pieza, no descripciones."""
+
+	def test_motores_usa_parte_pieza_y_no_limita_por_prefijo_de_nombre(self):
+		spec = {
+			"doctype": "Pieza", "fields": [], "filters": {},
+			"aggregations": [{"func": "count", "field": "*", "alias": "recolectadas"}],
+			"group_by": ["marca"], "order_by": [], "limit": 50,
+		}
+		pregunta = "cuantos motores se recolectaron por marca de vehiculo"
+		out = api._completar_valor_especifico(spec, pregunta)
+		self.assertEqual(out["filters"]["parte_pieza"], ["=", "MOTOR"])
+		self.assertNotIn("piezades", out["filters"])
+		self.assertEqual(out["group_by"], ["marca"])
+
+	def test_faros_no_recolectados_conserva_medida_y_filtra_categoria(self):
+		spec = {
+			"doctype": "Pieza", "fields": [], "filters": {},
+			"aggregations": api._aggs_no_recuperadas(
+				"2026-12-01 00:00:00", "2026-12-23 23:59:59"
+			),
+			"group_by": [], "order_by": [], "limit": 1,
+		}
+		pregunta = "Cuantos faros no han sido recolectados en el estado de yucatan"
+		out = api._completar_parte(spec, pregunta)
+		self.assertEqual(
+			[a["alias"] for a in out["aggregations"]],
+			[
+				"no_recolectadas",
+				"inconsistentes_no_recolectadas",
+				"rezagadas_no_recolectadas",
+			],
+		)
+		self.assertEqual(out["filters"]["parte_pieza"], ["=", "FARO"])
+		self.assertNotIn("piezades", out["filters"])
+		out = api._completar_valor_especifico(out, pregunta)
+		self.assertEqual(out["filters"]["estadolocalidad"], ["=", "Yucatán"])
+		self.assertEqual(
+			[a["alias"] for a in out["aggregations"]],
+			[
+				"no_recolectadas",
+				"inconsistentes_no_recolectadas",
+				"rezagadas_no_recolectadas",
+			],
+		)
+
+	def test_descomposicion_reconoce_la_negacion_con_auxiliares(self):
+		des = api._descomposicion_semantica(
+			"Cuantos faros no han sido recolectados en el estado de yucatan"
+		)
+		self.assertEqual(des["medida"], "no_recolectadas")
+		self.assertEqual(des["intencion"], "conteo")
+		self.assertNotIn("recolectadas", [p.get("valor") for p in des["proyeccion"]])

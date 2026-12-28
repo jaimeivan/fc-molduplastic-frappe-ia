@@ -75,14 +75,15 @@ class TestResumenFiltrado(FrappeTestCase):
 				"2026-09-01", "2026-09-30",
 			)
 			self.assertEqual(spec["filters"].get(campo), condicion, pregunta)
-		# La parte se filtra por el concepto (`piezades`) para respetar la
-		# posición de la pieza.
+		# La parte se filtra por su categoría de catálogo (`parte_pieza`), que
+		# incluye todas las descripciones del tipo (ALMA FACIA, REF.FACIA…).
 		det = api._pregunta_det("resumen del tipo de pieza FACIA")
 		spec = api._preparar_spec(
 			copy.deepcopy(base), det, "personalizado",
 			"resumen del tipo de pieza FACIA", "2026-09-01", "2026-09-30",
 		)
-		self.assertEqual(spec["filters"].get("piezades"), ["like", "FACIA%"])
+		self.assertEqual(spec["filters"].get("parte_pieza"), ["=", "FACIA"])
+		self.assertNotIn("piezades", spec["filters"])
 
 	def test_resumen_de_ciudad_pregunta_plaza_o_estado(self):
 		aclaracion = api._aclaracion_necesaria("resumen de CDMX")

@@ -8,28 +8,37 @@ import re
 
 import frappe
 
+from fc_molduplastic_frappe_ia.molduplastic_ia import query_ir as _query_ir
 from fc_molduplastic_frappe_ia.molduplastic_ia.campos import normalizar_ingreso
+from fc_molduplastic_frappe_ia.molduplastic_ia.modelo_semantico import (
+	FUNCIONES_AGREGACION as _FUNCIONES_AGREGACION,
+	MAX_AGGS as _MAX_AGGS,
+	MAX_COND_POR_CAMPO as _MAX_COND_POR_CAMPO,
+	MAX_FIELDS as _MAX_FIELDS,
+	MAX_GROUP_BY as _MAX_GROUP_BY,
+	MAX_VALORES_IN as _MAX_VALORES_IN,
+	OPERADORES_COMPARACION as _OPERADORES_COMPARACION,
+	OPERADORES_FILTRO as _OPERADORES_FILTRO,
+	TIPOS_GRAFICO as _TIPOS_GRAFICO,
+)
 from fc_molduplastic_frappe_ia.molduplastic_ia.regiones import estado_canonico, region_de
 from fc_molduplastic_frappe_ia.molduplastic_ia.whitelist import (
 	FIELDTYPES_NUMERICOS,
 	get_whitelist,
 )
 
-OPERADORES_PERMITIDOS = {
-	"=", "!=", ">", "<", ">=", "<=", "like", "not_like", "in", "not_in", "in_like",
-	"between", "is", "mes_distinto", "mes_igual",
-}
-OPERADORES_COMPARACION = {"=", "!=", ">", "<", ">=", "<="}
-FUNCIONES_AGREGACION = {"count", "count_distinct", "sum", "avg", "min", "max"}
+OPERADORES_PERMITIDOS = set(_OPERADORES_FILTRO)
+OPERADORES_COMPARACION = set(_OPERADORES_COMPARACION)
+FUNCIONES_AGREGACION = set(_FUNCIONES_AGREGACION)
 # count_distinct no acepta '*': COUNT(DISTINCT *) no tiene sentido en SQL.
 FUNCIONES_SIN_STAR = {"count_distinct"}
-TIPOS_GRAFICO = {"bar", "line", "pie"}
-ALIAS_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]{0,30}$")
-MAX_FIELDS = 20
-MAX_AGGS = 10
-MAX_GROUP_BY = 3
-MAX_VALORES_IN = 100
-MAX_COND_POR_CAMPO = 3
+TIPOS_GRAFICO = set(_TIPOS_GRAFICO)
+ALIAS_RE = _query_ir.ALIAS_RE
+MAX_FIELDS = _MAX_FIELDS
+MAX_AGGS = _MAX_AGGS
+MAX_GROUP_BY = _MAX_GROUP_BY
+MAX_VALORES_IN = _MAX_VALORES_IN
+MAX_COND_POR_CAMPO = _MAX_COND_POR_CAMPO
 
 
 class SpecInvalida(frappe.ValidationError):
@@ -63,8 +72,13 @@ def validar_spec(spec):
 		"min_ingresadas",
 		"render_chart",
 		"out_of_scope",
+		"plan_calculo",
 	}:
 		raise SpecInvalida("El spec contiene claves no permitidas.")
+	try:
+		_query_ir.validar_ir(spec)
+	except _query_ir.IrInvalida as e:
+		raise SpecInvalida(str(e))
 
 	whitelist = get_whitelist()
 	doctype = spec.get("doctype")
@@ -177,7 +191,7 @@ def validar_spec(spec):
 			if chart.get(eje) not in columnas_salida:
 				raise SpecInvalida(f"render_chart.{eje} debe ser una columna del resultado.")
 
-	return {
+	resultado = {
 		"doctype": doctype,
 		"fields": fields,
 		"filters": filters_norm,
@@ -189,6 +203,9 @@ def validar_spec(spec):
 		"render_chart": chart,
 		"out_of_scope": False,
 	}
+	if isinstance(spec.get("plan_calculo"), dict):
+		resultado["plan_calculo"] = spec["plan_calculo"]
+	return resultado
 
 
 def _normalizar_agg(agg, campos_ok, info):
@@ -370,10 +387,15 @@ PREFIJO_EXISTE_CATALOGO = "EXISTE_CATALOGO:"
 PREFIJO_CATALOGO_PLAZA_DE = "CATALOGO_PLAZA_DE:"
 PREFIJO_CATALOGO_PLAZAS_DE = "CATALOGO_PLAZAS_DE:"
 PREFIJO_CATALOGO_LISTA = "CATALOGO_LISTA:"
+PREFIJO_CATALOGO_VALORES = "CATALOGO_VALORES:"
 PREFIJO_VALOR_INEXISTENTE = "VALOR_INEXISTENTE:"
 CAMPOS_CATALOGO = {
 	"plaza", "taller", "marca", "submarca", "estado", "region",
 	"parte", "tipo_carga", "pais",
+}
+CAMPOS_CATALOGO_VALORES = {
+	"estado", "region", "tipo_carga", "taller", "plaza", "marca",
+	"submarca", "pais", "parte", "estatus",
 }
 CAMPOS_VALOR_INEXISTENTE = CAMPOS_CATALOGO | {"modelo"}
 MAX_LARGO_LUGAR = 60
@@ -432,6 +454,11 @@ def _validar_respuesta_directa(spec):
 		if campo != "plazas":
 			raise SpecInvalida("respuesta_directa: esa lista de catálogo no es válida.")
 		return {"respuesta_directa": f"{PREFIJO_CATALOGO_LISTA} {campo}"}
+	if texto.upper().startswith(PREFIJO_CATALOGO_VALORES):
+		campo = texto[len(PREFIJO_CATALOGO_VALORES) :].strip().lower()
+		if campo not in CAMPOS_CATALOGO_VALORES:
+			raise SpecInvalida("respuesta_directa: esa lista de valores de catálogo no es válida.")
+		return {"respuesta_directa": f"{PREFIJO_CATALOGO_VALORES} {campo}"}
 	if texto.upper().startswith(PREFIJO_VALOR_INEXISTENTE):
 		resto = texto[len(PREFIJO_VALOR_INEXISTENTE) :].strip()
 		campo, separador, valor = resto.partition("|")

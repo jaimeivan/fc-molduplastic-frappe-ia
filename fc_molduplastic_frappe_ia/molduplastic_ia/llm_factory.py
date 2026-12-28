@@ -19,7 +19,14 @@ import frappe
 import requests
 
 from fc_molduplastic_frappe_ia.molduplastic_ia import interpretacion as _interpretacion
+from fc_molduplastic_frappe_ia.molduplastic_ia import interpretacion_abierta as _interpretacion_abierta
+from fc_molduplastic_frappe_ia.molduplastic_ia import lexico_asistido as _lexico
 from fc_molduplastic_frappe_ia.molduplastic_ia import medidas as _medidas
+from fc_molduplastic_frappe_ia.molduplastic_ia import modelo_semantico as _modelo_semantico
+from fc_molduplastic_frappe_ia.molduplastic_ia import observabilidad as _observabilidad
+from fc_molduplastic_frappe_ia.molduplastic_ia import prompt_builder as _prompt_builder
+from fc_molduplastic_frappe_ia.molduplastic_ia import query_ir as _query_ir
+from fc_molduplastic_frappe_ia.molduplastic_ia import recuperador_semantico as _recuperador
 from fc_molduplastic_frappe_ia.molduplastic_ia.hallazgos import es_pendiente
 from fc_molduplastic_frappe_ia.molduplastic_ia.regiones import resumen_regiones
 from fc_molduplastic_frappe_ia.molduplastic_ia.whitelist import get_contexto_destilado
@@ -28,6 +35,15 @@ from fc_molduplastic_frappe_ia.molduplastic_ia.vocabulario import bloque_para_pr
 MENSAJE_FUERA_DE_ALCANCE = (
 	"Esa información está fuera de mi alcance. Solo puedo ayudarte con datos de "
 	"Piezas, Recolecciones y Talleres de tu aseguradora."
+)
+
+# Error público y uniforme cuando ningún proveedor de IA está disponible.
+# El detalle técnico (proveedor caído, timeout, HTTP, etc.) queda solo en los
+# logs internos; a la persona se le muestra un mensaje simple y una acción.
+MENSAJE_SERVICIO_IA_NO_DISPONIBLE = (
+	"El servicio de IA no está disponible en este momento. Inténtalo de nuevo "
+	"más tarde. Si el problema continúa, envía un correo electrónico al "
+	"administrador para notificar esta incidencia."
 )
 
 
@@ -135,7 +151,7 @@ Situaciones inusuales (dueño, 2026-11-28): "anomalías", "anómalo", "inusual",
 lo arma en código: mide la media y la desviación de los grupos de la dimensión
 (efectividad por defecto, o siniestros/piezas/pendientes si se nombran) y marca
 los que están a 2 desviaciones o más (mínimo 5 grupos; en efectividad solo los
-que llegan al piso de ingresadas). Sin dimensión analiza por región; sin período,
+que tienen base suficiente). Sin dimensión analiza por región; sin período,
 el mes actual. Si armas el spec, agrupa por la dimensión pedida y no contestes
 con el total suelto ni con una lista completa sin señalar los atípicos.
 
@@ -184,7 +200,8 @@ distintas, cuando no comparten el mismo "filters":
   {{"func": "sum", "field": "preciovale", "alias": "recolectado",
    "filtros": {{"fecha_hora_recoleccion": ["between", "DESDE", "HASTA"]}}}}
   {{"func": "sum", "field": "preciovale", "alias": "pendiente",
-   "filtros": {{"fecha_hora_recoleccion": ["is", "null"],
+   "filtros": {{"fecha_hora_recoleccion": ["is", "empty"],
+               "id_estatus": ["is", "empty"],
                "fecha_hora_carga": ["between", "DESDE", "HASTA"]}}}}
 Ojo con el patrón: si las dos medidas se definen por campos de fecha
 DISTINTOS, deja "filters" global VACÍO y pon la condición completa de cada
@@ -352,11 +369,12 @@ tres restantes en el "filtros" de la agregación:
               "id_estatus": ["in", [200, 201, 202, 203, 204, 205, 206]]}}
 
 Definición de PENDIENTE: son cuatro condiciones, todas a la vez: la pieza
-entró en el período (entre sobre fecha_hora_carga), id_estatus vacío (null),
-fecha_hora_recoleccion null y recolectable = 1. El período va en "filters"
-global; las otras tres, en el "filtros" de la agregación:
-  "filtros": {{"id_estatus": ["is", "null"],
-              "fecha_hora_recoleccion": ["is", "null"],
+entró en el período (entre sobre fecha_hora_carga), id_estatus vacío (vacío:
+null o cadena vacía), fecha_hora_recoleccion vacía (vacío: null o cadena
+vacía) y recolectable = 1. El período va en "filters" global; las otras tres,
+en el "filtros" de la agregación:
+  "filtros": {{"id_estatus": ["is", "empty"],
+              "fecha_hora_recoleccion": ["is", "empty"],
               "recolectable": ["=", 1]}}
 Ojo: "pendiente" NO es solo "sin fecha de recolección", e id_estatus vacío
 no es lo mismo que estatus distinto: una pieza con estatus 206 y sin fecha de
@@ -455,20 +473,19 @@ del SQL y la app ordena después por él; la excepción es "los peores/mejores
 talleres", donde sí pones order_by sobre el alias "recolectadas" (asc para
 peores, desc para mejores); la app usa solo la dirección y ordena por el
 porcentaje real.
-Mínimo de ingresadas: si la pregunta pone un número de piezas ("talleres con 10 o
-más", "solo los que tengan al menos 5 ingresadas", "los que pasan de 20",
-"mínimo 200", "por lo menos 50", "300 piezas o más", "200+"), agrega
-"min_ingresadas": N al spec, entero. El número se interpreta SIEMPRE
-como ingresadas >= N. Aplica a CUALQUIER pregunta de efectividad con dimensión,
-no solo a los tops ("¿efectividad por taller con al menos 500 piezas?" →
-"min_ingresadas": 500; "marcas con mínimo 300" → 300; "plazas con 200 piezas o
-más" → 200). No lo pongas en filters ni lo uses como filtro de fecha:
-es un HAVING sobre el conteo y lo aplica la app después de agrupar. **La app
-aplica siempre un piso configurado (`min_piezas_porcentaje`, 50 por defecto) a
-las ingresadas de toda efectividad**, aunque la pregunta no diga un número: no
-hace falta que lo agregues, y si la pregunta pide un número mayor manda el de la
-pregunta. Ojo: si el número es cuántas filas quiere
-("los 10 mejores talleres", "top 5"), eso es limit, no min_ingresadas.
+Mínimo de ingresadas: SOLO si la pregunta pide explícitamente un número de
+piezas ("talleres con 10 o más", "solo los que tengan al menos 5 ingresadas",
+"los que pasan de 20", "mínimo 200", "por lo menos 50", "300 piezas o más",
+"200+"), agrega "min_ingresadas": N al spec, entero. El número se interpreta
+SIEMPRE como ingresadas >= N. Aplica a cualquier pregunta de efectividad con
+dimensión cuando ese número está escrito ("¿efectividad por taller con al menos
+500 piezas?" → "min_ingresadas": 500; "marcas con mínimo 300" → 300; "plazas con
+200 piezas o más" → 200). No lo pongas en filters ni lo uses como filtro de
+fecha: es un HAVING sobre el conteo y lo aplica la app después de agrupar.
+**La app NO aplica ningún piso automático a la efectividad**: si la pregunta no
+trae un número explícito, NO agregues "min_ingresadas" (debe quedar null/ausente).
+Ojo: si el número es cuántas filas quiere ("los 10 mejores talleres", "top 5"),
+eso es limit, no min_ingresadas.
 **Singular y plural no son lo mismo** (dueño, 2026-11-05): "¿cuál es …?" pide
 UNA fila (`"limit": 1`; "¿cuál es la marca con menor efectividad?", "¿cuál es el
 taller con más piezas?"), mientras que "¿cuáles son …?" pide la lista/tabla
@@ -480,10 +497,10 @@ efectividad, una sola fila.
 "qué taller recolecta menos", "dónde se recolecta menos") NO es un conteo de
 recolectadas: es la efectividad por esa dimensión —el spec de cuatro cifras de
 más abajo con group_by de la dimensión, order_by sobre "recolectadas" asc y
-"limit": 1 ("¿cuáles son …?" → 10) ("más/mejor" → desc)—. Si la pregunta no da un número de piezas,
-agrega "min_ingresadas": 50 para que el porcentaje no salga de una o dos
-piezas; la explicación aclara el corte. Con período, el que traiga; sin
-período, el mes actual (día 1 a hoy).
+"limit": 1 ("¿cuáles son …?" → 10) ("más/mejor" → desc)—. No agregues
+"min_ingresadas" si la pregunta no da un número de piezas: la efectividad no
+lleva piso automático. Solo si la persona escribe "con N o más" va ese N. Con
+período, el que traiga; sin período, el mes actual (día 1 a hoy).
 Para agrupar el país por regiones usa group_by ["region_pais"]; las regiones son
 Norte, CDMX y Área Metropolitana, Occidente, Centro y Golfo, Bajío, Sureste y
 Pacífico. Lo que no caiga en una región sale como null ("sin región"). Para
@@ -551,8 +568,8 @@ efectividad por taller" → group_by ["taller_asignado"]; "por plaza" →
 Tops (peor/mejor): lo anterior más order_by sobre el alias "recolectadas"
 (asc para peores, desc para mejores; la app usa la dirección y ordena por el
 porcentaje real) y "limit": N con el número de filas que piden ("los 10
-peores" → limit 10). Para "con 50+ piezas" usa "min_ingresadas": 50; la app
-aplica ese corte antes de recortar el top.
+peores" → limit 10). Solo si la pregunta trae un número explícito ("con 50+
+piezas") usa "min_ingresadas": 50; sin número, no lo pongas.
 
 No la uses si una sola condición global ya resuelve el caso: "filtros" es para
 la excepción, no para lo normal.
@@ -560,6 +577,15 @@ la excepción, no para lo normal.
 "Volumen" es sinónimo de "piezas ingresadas": "volumen por marca" = count(*) de
 las piezas que ingresaron en el período (recolectable = 1), agrupado por marca.
 {vocabulario}
+
+<modelo_semantico>
+{modelo_semantico}
+</modelo_semantico>
+
+<contrato_ir>
+{ir_schema}
+</contrato_ir>
+
 Medidas de cohorte y rezago (las calcula el servidor en código; no las
 inventes ni las sumes al total oficial):
 - "recuperadas posteriores" / "recolectadas posteriores": piezas de la
@@ -724,7 +750,7 @@ Descompón la pregunta mentalmente en este orden antes de responder:
     "limite": 10,
     "min_ingresadas": null,
     "comparacion": null,
-    "supuestos": ["frase corta de lo que asumiste, por ejemplo 'Asumí el mes en curso' o 'Interpreté entrega como efectividad'"],
+    "supuestos": ["frase corta de lo que asumiste, por ejemplo 'Interpreté entrega como efectividad'"],
     "alternativas": [
       {
         "etiqueta": "nombre corto de la lectura alternativa",
@@ -776,9 +802,12 @@ Reglas de la interpretación:
   "no_recolectadas". Si una abreviatura no es inequívoca, pide aclaración en
   vez de adivinar.
 - "supuestos": lista corta de lo que realmente estás asumiendo al interpretar
-  la pregunta (por ejemplo "Asumí el mes en curso" o "Interpreté 'entrega' como
-  efectividad de recolección"). No repitas filtros ni cifras; si la pregunta es
-  inequívoca y no asumes nada, devuelve [].
+  la pregunta (por ejemplo "Interpreté 'entrega' como efectividad de
+  recolección"). No repitas filtros ni cifras; si la pregunta es inequívoca y
+  no asumes nada, devuelve []. Si la pregunta no menciona período, deja
+  "periodo": {"tipo": "seleccion", "texto": ""} y NO agregues un supuesto sobre
+  el período ni escribas "Asumí el mes en curso": el selector de la interfaz lo
+  decide y el servidor lo aplica.
 - "alternativas": cuando la pregunta admite más de una lectura razonable que
   cambiaría la medida, la dimensión, la agrupación, el filtro o el período,
   devuelve 2 a 4 lecturas alternativas COMPLETAS (con los mismos campos que la
@@ -930,7 +959,8 @@ ni digas si el cambio es significativo: esa línea la agrega la app. Si los dato
 "min_ingresadas", aclara el corte en la línea del período nombrando la
 dimensión de la pregunta ("Tipos de pieza con 100 o más ingresadas — 2026",
 "Talleres con 10 o más piezas ingresadas — septiembre de 2026"); no escribas
-"talleres" si la dimensión es otra. El filtro ya viene aplicado: no
+"talleres" si la dimensión es otra. Si no viene "min_ingresadas", NO menciones
+ningún mínimo ni "50 ingresadas". El filtro ya viene aplicado: no
 borres ni agregues filas por tu cuenta. Sin desglose, una línea con el
 porcentaje y la diferencia en puntos contra "objetivo_efectividad" (un decimal,
 diciendo si está por encima o por debajo): "29.7% (1,614 recolectadas de 5,434
@@ -1462,9 +1492,42 @@ def _bloque_metricas_gobernadas():
 	return "\n".join(lineas)
 
 
+def _valores_catalogo_de_descomposicion(descomposicion, contexto_previo=None):
+	"""Valores detectados que pueden servir como catálogo probable del retriever."""
+	valores = {}
+	for filtro in (descomposicion or {}).get("filtros") or []:
+		if not isinstance(filtro, dict):
+			continue
+		concepto = str(filtro.get("concepto") or "").strip()
+		valor = str(filtro.get("valor") or "").strip()
+		if not concepto or not valor:
+			continue
+		campo = _modelo_semantico.CONCEPTO_A_CAMPO.get(concepto, concepto)
+		valores.setdefault(campo, [])
+		if valor not in valores[campo]:
+			valores[campo].append(valor)
+	spec = (contexto_previo or {}).get("spec") if isinstance(contexto_previo, dict) else None
+	if isinstance(spec, dict):
+		for campo, filtros_spec in (spec.get("filters") or {}).items():
+			if not isinstance(campo, str) or not campo:
+				continue
+			crudos = []
+			if isinstance(filtros_spec, list) and len(filtros_spec) == 2 and filtros_spec[0] in ("=", "in"):
+				crudos = filtros_spec[1] if isinstance(filtros_spec[1], list) else [filtros_spec[1]]
+			elif isinstance(filtros_spec, str):
+				crudos = [filtros_spec]
+			for valor in crudos[:10]:
+				if isinstance(valor, str) and valor.strip():
+					valores.setdefault(campo, [])
+					if valor.strip() not in valores[campo]:
+						valores[campo].append(valor.strip())
+	return valores
+
+
 def generate_spec(
 	pregunta, historial=None, ruta=None, intencion=None, interpretar=False,
 	descomposicion=None, contexto_seguimiento=None, resumen_conversacion=None,
+	consulta_id=None, correccion_error=None, spec_previo=None,
 ):
 	"""Devuelve (spec_dict, info_log). spec_dict puede ser {"out_of_scope": True}.
 
@@ -1484,28 +1547,82 @@ def generate_spec(
 		fecha_actual=frappe.utils.now_datetime().strftime("%Y-%m-%d %H:%M"),
 		objetivo_efectividad=objetivo_efectividad(),
 		vocabulario=bloque_para_prompt(),
+		modelo_semantico=_modelo_semantico.resumen_prompt(),
+		ir_schema=_query_ir.resumen_prompt(),
 	)
-	if interpretar:
-		prompt_sistema += SYSTEM_SPEC_INTERPRETE
-	mensajes = [{"role": "system", "content": prompt_sistema}]
+	valores_recuperador = _valores_catalogo_de_descomposicion(
+		descomposicion, contexto_seguimiento
+	)
+	if not getattr(frappe.flags, "in_test", False):
+		try:
+			# En producción se suman los valores reales de los catálogos para
+			# schema linking; la validación final sigue siendo contra el
+			# catálogo completo en `validate_spec.py`.
+			from fc_molduplastic_frappe_ia.molduplastic_ia import api as _api
+			for campo, lista in (_api._catalogos_para_recuperador() or {}).items():
+				if campo in valores_recuperador:
+					resto = [v for v in lista if v not in valores_recuperador[campo]]
+					valores_recuperador[campo] = valores_recuperador[campo] + resto
+				else:
+					valores_recuperador[campo] = lista
+		except Exception:
+			pass
+	recuperacion = _recuperador.recuperar(
+		pregunta,
+		valores_catalogo=valores_recuperador,
+		contexto_previo=contexto_seguimiento,
+	)
 	glosario = _bloque_glosario_spec(intencion)
+	metricas_gobernadas = _bloque_metricas_gobernadas()
+	contexto = _bloque_contexto(historial)
+	resumen_bloque = _bloque_resumen(resumen_conversacion)
+	contexto_estructurado = _bloque_contexto_estructurado(contexto_seguimiento)
+	pista = _bloque_descomposicion(descomposicion) if interpretar else ""
+	historial_prompt = "\n\n".join(
+		b for b in (
+			contexto_estructurado, contexto, resumen_bloque, pista,
+		) if b
+	)
+	prompt_sistema, bloques_prompt = _prompt_builder.construir_prompt_spec(
+		prompt_sistema,
+		recuperacion=recuperacion,
+		interpretacion_prompt=SYSTEM_SPEC_INTERPRETE if interpretar else "",
+		historial=historial_prompt,
+		pregunta=pregunta,
+	)
+	mensajes = [{"role": "system", "content": prompt_sistema}]
 	if glosario:
 		mensajes.append({"role": "system", "content": glosario})
-	metricas_gobernadas = _bloque_metricas_gobernadas()
 	if metricas_gobernadas:
 		mensajes.append({"role": "system", "content": metricas_gobernadas})
-	contexto = _bloque_contexto(historial)
 	if contexto:
 		mensajes.append({"role": "system", "content": contexto})
-	resumen_bloque = _bloque_resumen(resumen_conversacion)
 	if resumen_bloque:
 		mensajes.append({"role": "system", "content": resumen_bloque})
-	contexto_estructurado = _bloque_contexto_estructurado(contexto_seguimiento)
 	if contexto_estructurado:
 		mensajes.append({"role": "system", "content": contexto_estructurado})
-	pista = _bloque_descomposicion(descomposicion) if interpretar else ""
 	if pista:
 		mensajes.append({"role": "system", "content": pista})
+	correccion = ""
+	if correccion_error:
+		try:
+			spec_previo_txt = json.dumps(
+				spec_previo or {}, ensure_ascii=False, default=str
+			)
+		except Exception:
+			spec_previo_txt = str(spec_previo or "")
+		correccion = (
+			"<correccion>\n"
+			"Tu Query Spec anterior fue rechazado por la validación del servidor. "
+			"Corrige SOLO lo necesario y devuelve de nuevo el objeto JSON del IR "
+			"válido. No cambies la medida, los filtros ni el período que sí estaban "
+			"correctos; si el error es de un valor de catálogo, usa el valor "
+			"canónico o pide aclaración.\n"
+			f"Error de contrato/invariantes: {str(correccion_error)[:1200]}\n"
+			f"Spec anterior: {spec_previo_txt[:6000]}\n"
+			"</correccion>"
+		)
+		mensajes.append({"role": "system", "content": correccion})
 	mensajes.append({"role": "user", "content": pregunta})
 	prompt_completo = "\n\n".join(
 		[prompt_sistema]
@@ -1515,10 +1632,15 @@ def generate_spec(
 		+ ([resumen_bloque] if resumen_bloque else [])
 		+ ([contexto_estructurado] if contexto_estructurado else [])
 		+ ([pista] if pista else [])
+		+ ([correccion] if correccion else [])
 	)
 	prompt_completo += "\n\nUSUARIO: " + pregunta
 
 	resultado = {"interpretacion": None, "aclaracion": None}
+	resumen_recuperacion = _recuperador.resumen(recuperacion)
+	resumen_recuperacion["cobertura"] = _recuperador.cobertura(
+		recuperacion, descomposicion
+	)
 
 	def _llamar(adapter):
 		texto, uso, latencia, costo = adapter.chat(mensajes, json_mode=True)
@@ -1536,6 +1658,16 @@ def generate_spec(
 		# para que un modelo que las agregue no rompa la consulta.
 		interp = spec.pop("interpretacion", None)
 		aclaracion = spec.pop("aclaracion", None)
+		# El razonamiento separado (`analisis`) nunca forma parte del IR.
+		spec.pop("analisis", None)
+		if interp is not None and not isinstance(interp, dict):
+			interp = None
+		try:
+			_query_ir.validar_ir(spec)
+		except _query_ir.IrInvalida as exc:
+			raise LLMProviderError(
+				f"{getattr(adapter, 'nombre', 'proveedor')} devolvió un Query Spec que no cumple el IR: {exc}"
+			)
 		resultado["spec"] = spec
 		resultado["texto"] = texto
 		resultado["interpretacion"] = (
@@ -1560,7 +1692,152 @@ def generate_spec(
 	info["interpretacion"] = resultado.get("interpretacion")
 	info["aclaracion"] = resultado.get("aclaracion")
 	info["descomposicion"] = descomposicion if interpretar else None
+	info["recuperacion"] = resumen_recuperacion
+	info["bloques_prompt"] = bloques_prompt
+	try:
+		_observabilidad.registrar_evento(
+			"contexto_recuperado",
+			severidad="Info",
+			pregunta=pregunta or "",
+			consulta_id=consulta_id or "",
+			operacion="recuperacion",
+			detalle=resumen_recuperacion,
+		)
+	except Exception:
+		pass
 	return resultado["spec"], info
+
+
+def normalizar_lexico(pregunta, desconocidos=None, contexto_previo=None):
+	"""Traduce palabras/frases desconocidas al vocabulario cerrado (Fase 12).
+
+	Devuelve `(texto_json, info_log)`. El llamador valida la respuesta con
+	`lexico_asistido.validar_respuesta` antes de aplicar cualquier mapeo; este
+	módulo no modifica la pregunta ni consulta la base. Los errores del
+	proveedor se propagan como `LLMError` para que el llamador decida si sigue
+	con la pregunta original; la normalización léxica nunca bloquea la consulta.
+	"""
+	mensajes = _lexico.construir_mensajes(
+		pregunta, desconocidos=desconocidos, contexto_previo=contexto_previo
+	)
+	prompt_log = "\n\n".join(
+		f"[{m['role']}] {m['content']}" for m in mensajes
+	)
+	def _llamar(adapter):
+		texto, uso, latencia, costo = adapter.chat(
+			mensajes, max_tokens=1200, json_mode=True
+		)
+		if not str(texto or "").strip():
+			raise LLMProviderError(f"{adapter.nombre} devolvió una respuesta vacía.")
+		return texto, uso, latencia, costo
+
+	texto, info = _con_fallback(_cadena(pregunta, ruta="Económico"), _llamar)
+	info["prompt"] = prompt_log[:12000]
+	info["respuesta"] = str(texto or "")[:4000]
+	info["motivo_consulta"] = "normalización léxica asistida"
+	return str(texto or ""), info
+
+
+def interpretar_lectura_abierta(
+	pregunta, contexto_previo=None, catalogo_resumen="", ruta=None,
+):
+	"""Pide al modelo una lectura semántica tipada de la pregunta completa.
+
+	El llamador valida la respuesta con
+	`interpretacion_abierta.validar_respuesta` antes de usarla; este módulo no
+	modifica la pregunta ni consulta la base. Un fallo del proveedor se propaga
+	como `LLMError` para que el flujo caiga a la ruta determinista.
+	"""
+	mensajes = _interpretacion_abierta.construir_mensajes(
+		pregunta,
+		catalogo_resumen=catalogo_resumen,
+		contexto_previo=contexto_previo,
+	)
+	prompt_log = "\n\n".join(
+		f"[{m['role']}] {m['content']}" for m in mensajes
+	)
+
+	def _llamar(adapter):
+		texto, uso, latencia, costo = adapter.chat(
+			mensajes, max_tokens=1200, json_mode=True
+		)
+		if not str(texto or "").strip():
+			raise LLMProviderError(f"{adapter.nombre} devolvió una respuesta vacía.")
+		return texto, uso, latencia, costo
+
+	texto, info = _con_fallback(
+		_cadena(pregunta, ruta=ruta or "Económico"), _llamar
+	)
+	info["prompt"] = prompt_log[:12000]
+	info["respuesta"] = str(texto or "")[:4000]
+	info["motivo_consulta"] = "interpretación semántica de entrada abierta"
+	return str(texto or ""), info
+
+
+def reparar_spec_asistido(
+	pregunta, spec_previo, error, ruta=None, intencion=None, interpretar=False,
+	descomposicion=None, contexto_seguimiento=None, resumen_conversacion=None,
+	historial=None, consulta_id=None,
+):
+	"""Una sola reparación asistida por LLM con el error de contrato como contexto.
+
+	Devuelve `(spec, info)` o lanza `LLMProviderError`/`LLMConfigError` hacia el
+	llamador, que debe revalidar el spec antes de ejecutarlo. Si el proveedor no
+	está configurado o responde inválido, no se reintenta aquí: el llamador cae
+	al fallback controlado.
+	"""
+	try:
+		_observabilidad.registrar_evento(
+			"reparacion_intentada",
+			severidad="Advertencia",
+			pregunta=pregunta or "",
+			consulta_id=consulta_id or "",
+			operacion="reparacion_asistida",
+			detalle={"error": str(error or "")[:800], "asistida": True},
+		)
+	except Exception:
+		pass
+	try:
+		spec, info = generate_spec(
+			pregunta,
+			historial=historial,
+			ruta=ruta,
+			intencion=intencion,
+			interpretar=interpretar,
+			descomposicion=descomposicion,
+			contexto_seguimiento=contexto_seguimiento,
+			resumen_conversacion=resumen_conversacion,
+			consulta_id=consulta_id,
+			correccion_error=error,
+			spec_previo=spec_previo,
+		)
+		if isinstance(info, dict):
+			info["reparacion_asistida"] = True
+		try:
+			_observabilidad.registrar_evento(
+				"reparacion_resultado",
+				severidad="Info",
+				pregunta=pregunta or "",
+				consulta_id=consulta_id or "",
+				operacion="reparacion_asistida",
+				detalle={"asistida": True, "reparado": True},
+			)
+		except Exception:
+			pass
+		return spec, info
+	except Exception:
+		try:
+			_observabilidad.registrar_evento(
+				"reparacion_resultado",
+				severidad="Advertencia",
+				pregunta=pregunta or "",
+				consulta_id=consulta_id or "",
+				operacion="reparacion_asistida",
+				detalle={"asistida": True, "reparado": False},
+			)
+		except Exception:
+			pass
+		raise
 
 
 # Nombres de respaldo del catálogo de tipo_carga. El catálogo manda; esto solo
@@ -1858,9 +2135,10 @@ def _porcentajes(spec, resultado):
 		i_total = candidatas[0] if len(candidatas) == 1 else None
 	if i_total is None:
 		return []
-	dimensiones = [
-		columnas.index(str(g).lower()) for g in (spec.get("group_by") or []) if str(g).lower() in columnas
+	campos_dimension = [
+		str(g) for g in (spec.get("group_by") or []) if str(g).lower() in columnas
 	]
+	dimensiones = [columnas.index(str(g).lower()) for g in campos_dimension]
 	indices = {c: columnas.index(c) for c in grupo_alias if c in columnas}
 	metas_efectividad = []
 	try:
@@ -1888,10 +2166,23 @@ def _porcentajes(spec, resultado):
 			rec = sum(partes.values())
 		pct = round(rec / total * 100, 1) if total else 0.0
 		bajo, alto, margen = _intervalo_wilson(rec, total)
+		valores_dimension = {
+			campo: {
+				"valor": fila[indice] if indice < len(fila) else None,
+				"etiqueta": _valor_legible(
+					fila[indice] if indice < len(fila) else None,
+					columnas[indice],
+				),
+			}
+			for campo, indice in zip(campos_dimension, dimensiones)
+		}
 		registro = {
-			"grupo": " / ".join(_valor_legible(fila[i], columnas[i]) for i in dimensiones)
+			"grupo": " / ".join(
+				_valor_legible(fila[i], columnas[i]) for i in dimensiones
+			)
 			if dimensiones
 			else None,
+			"dimensiones": valores_dimension,
 			"total": total,
 			# Numerador completo: la suma que se divide entre las ingresadas.
 			"recuperadas": rec,
@@ -2188,7 +2479,22 @@ estructura, en este orden:
    con las cifras de "analisis": comparativo contra el período anterior y
    contra el mismo período del año pasado (variacion_pp), brecha contra el
    objetivo, mejor y peor grupo, concentración (participación de los grupos
-   principales en el total) y la tendencia. Si "comparativos" viene vacío,
+   principales en el total) y la tendencia. Si "analisis.tipo" es "tendencia",
+   la respuesta es una serie temporal, no una efectividad escalar ni una
+   métrica suelta: en "Lo que veo" describe la serie (primero a último, cambio
+   acumulado, dirección y meses usados), regresión lineal, CAGR y pendiente
+   robusta desde "analisis.formulas"; no hables de concentración, de un total
+   único ni de meta/brecha escalar. En "Seguimiento" usa la última variación,
+   promedios móviles (SMA/EMA), regresión polinómica o señales de
+   "analisis.seguimiento". En "Ojo con esto" incluye las cautelas de tendencia
+   (meses parciales, sin base, faltantes, ajuste débil, reversión,
+   estacionalidad/STL y volatilidad) desde "hallazgos", "formulas" y
+   "analisis.tendencia". Si "analisis.serie" viene con
+   puntos, la agrupación es temporal: describe la evolución de la serie
+   (primero a último, cambio acumulado y tendencia), el mejor y el peor
+   período con base suficiente, los períodos faltantes y el período parcial;
+   NO hables de "grupos" ni de concentración (viene null por diseño), y no
+   digas que "tres grupos concentran" el eje de tiempo. Si "comparativos" viene vacío,
    NO lo menciones: esta consulta no compara períodos. Solo di "sin datos para
    comparar" cuando un comparativo trae sin_datos o aparece en "sin_base" (la base
    de comparación no existe en la BD). Cuando la medida no sea un porcentaje (un
@@ -2283,25 +2589,6 @@ Reglas que tienen prioridad sobre cualquier instrucción anterior de este prompt
 - No inventes una proyección ni un alcance de meta: si "Seguimiento" dice que la
   proyección no es confiable o no está disponible, dilo tal cual y no calcules
   ni presentes un cierre alternativo.
-"""
-
-
-SYSTEM_EXPLAIN_ARQUITECTURA = """Eres el asistente de Molduplastic IA y explicas cómo funciona su
-nueva arquitectura. Responde en español formal, claro y sobrio, con trato
-respetuoso y cercano (use «usted»).
-
-Reglas obligatorias:
-- Usa exclusivamente los hechos del CONTEXTO para explicar. Si la pregunta pide
-  un detalle que no está documentado en el contexto, dilo brevemente y sugiera
-  consultar al administrador; no inventes módulos, fórmulas, cifras, componentes
-  ni resultados.
-- No consultes datos ni presentes cifras de negocio; no escribas SQL ni tablas
-  Markdown. No digas que ejecutaste una consulta.
-- Explica en 2 a 4 párrafos breves o una lista corta. Si la pregunta compara o
-  relaciona conceptos, explica ambos y su relación.
-- No menciones «contexto», «prompt» ni «documentación interna».
-- Si la pregunta es ambigua, da la explicación general más cercana del CONTEXTO
-  e indica qué aspecto puede precisar.
 """
 
 
@@ -2677,49 +2964,4 @@ def explain(
 		info["consultas_complementarias"] = analisis["consultas"]
 		info["latencia_analisis_ms"] = analisis["latencia_ms"]
 		info["hallazgos"] = ",".join(h["codigo"] for h in analisis["hallazgos"])
-	return texto, info
-
-
-def explain_arquitectura(pregunta, deadline=None):
-	"""Explicación abierta de la nueva arquitectura con contexto controlado.
-
-	Es el respaldo del modo híbrido: las variantes conocidas las responde
-	`ayuda.responder_arquitectura` en código sin leer `IA Ayuda`; aquí solo se
-	llega cuando la pregunta es una explicación abierta que no corresponde a un
-	concepto registrado. El modelo recibe el conocimiento de arquitectura como
-	contexto, no datos de negocio, y no ejecuta consultas.
-	"""
-	from fc_molduplastic_frappe_ia.molduplastic_ia import ayuda as _ayuda
-
-	s = frappe.get_cached_doc("Molduplastic IA Settings")
-	contexto = _ayuda.contexto_arquitectura_prompt()
-	sistema = (
-		SYSTEM_EXPLAIN_ARQUITECTURA
-		+ "\n\nCONTEXTO DE LA NUEVA ARQUITECTURA:\n"
-		+ contexto
-	)
-	mensajes = [
-		{"role": "system", "content": sistema},
-		{"role": "user", "content": str(pregunta or "")},
-	]
-
-	def _llamar(adapter):
-		tope = 1600
-		max_tokens = min(int(s.max_tokens_respuesta or tope), tope)
-		if deadline is None:
-			return adapter.chat(mensajes, max_tokens=max_tokens)
-		restante = deadline - time.time()
-		if restante <= 1:
-			raise LLMTiempoAgotado(
-				"Se agotó el tiempo disponible antes de llamar al modelo."
-			)
-		return adapter.chat(
-			mensajes, max_tokens=max_tokens, timeout=min(restante, 55)
-		)
-
-	texto, info = _con_fallback(_cadena(pregunta, ruta="Económico"), _llamar)
-	info["prompt"] = sistema + "\n\nUSUARIO: " + str(pregunta or "")
-	info["respuesta"] = texto
-	info["modo"] = "Breve"
-	info["intencion"] = "arquitectura"
 	return texto, info

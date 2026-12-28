@@ -6,10 +6,9 @@ textos y chips compuestos en código (`AYUDA_DEFECTO`), sin leer la tabla
 `IA Ayuda` ni consultar Pieza. `IA Ayuda` queda como registro histórico de
 configuración, pero no participa en las respuestas.
 
-La ayuda de la nueva arquitectura es híbrida: las variantes conocidas salen de
-conocimiento en código (`responder_arquitectura`) y las explicaciones abiertas
-no registradas usan el respaldo con modelo de
-`llm_factory.explain_arquitectura` con contexto controlado.
+La ayuda de la nueva arquitectura solo responde variantes registradas con
+conocimiento en código (`responder_arquitectura`). Las preguntas abiertas sobre
+la arquitectura ya no se responden como ayuda ni usan modelo.
 """
 
 import re
@@ -634,35 +633,6 @@ _RE_TERMINO_ARQUITECTURA = re.compile(
 	)
 )
 
-# Peticiones abiertas de explicación sobre el sistema/asistente: no tienen por
-# fuerza un término de la arquitectura registrado, así que se respaldan con el
-# modelo usando un contexto controlado (híbrido). Se excluyen consultas de
-# datos con período, dimensión, conteo o fecha explícita.
-_RE_EXPLICACION_ABIERTA_EXTRA = re.compile(
-	r"\b(?:que\s+(?:papel|rol)\s+(?:juega|cumple)|que\s+problema(?:s)?\s+resuelve|"
-	r"que\s+limitacion(?:es)?\s+tiene|que\s+impacto\s+tiene|que\s+rol\s+cumple|"
-	r"como\s+se\s+(?:conecta|conectan|integra|integran|relaciona|relacionan|"
-	r"compone|componen|organiza|organizan)|"
-	r"como\s+ayuda|que\s+aporta|que\s+se\s+puede\s+hacer\s+con|"
-	r"que\s+ocurre\s+cuando|que\s+pasa\s+cuando|"
-	r"por\s+que\s+(?:existe|se\s+usa|se\s+creo|es\s+importante)|"
-	r"que\s+ventaja(?:s)?\s+(?:ofrece|ofrecen)|que\s+beneficio(?:s)?\s+(?:ofrece|ofrecen))\b"
-)
-_RE_CONTEXTO_SISTEMA = re.compile(
-	r"\b(?:asistente|sistema|arquitectura|analisis|analitica|modelo|motor|capa|"
-	r"contrato|diseno|implementacion|modulo|componente|mecanismo|flujo|proceso|"
-	r"consulta|respuesta|tabla|reporte|tablero|metrica|medida|indicador|dato|datos|"
-	r"informacion|fuente|calculo|logica|regla|configuracion|administracion|usuario|"
-	r"permisos?|alcance|seguridad|rendimiento|cache|agregado|prueba|evaluacion|version|"
-	r"nueva|nuevo|mejora|automatizacion|validacion|trazabilidad|error|fallo|"
-	r"sincronizacion|mantenimiento|generacion|interpretacion|intencion|plan|esquema|"
-	r"vista|base|proveedor|token|latencia|costo|calidad|confianza|pronostico|"
-	r"presupuesto|meta|alerta|seguimiento|semantica|semantico|metadato|metadatos)\b"
-)
-_RE_CONSULTA_DATO_ABIERTA = re.compile(
-	r"\b(?:cuant[oa]s?|cuanto|cuanta|dame|muestrame|muestra|lista|listar|top|"
-	r"ranking|promedio|suma|total|porcentaje\s+de)\b|\b\d{4}-\d{2}-\d{2}\b"
-)
 _RE_POR_DIMENSION = re.compile(
 	r"\bpor\s+(?:taller|region|plaza|estado|marca|submarca|tipo|parte|estatus|siniestro)\b"
 )
@@ -860,9 +830,8 @@ def sugerencias_arquitectura():
 def responder_arquitectura(pregunta):
 	"""Respuesta determinista de arquitectura desde conocimiento en código.
 
-	No consulta `IA Ayuda` ni la base. Devuelve None cuando la pregunta es una
-	explicación abierta que no corresponde a un concepto registrado; en ese caso
-	`api` usa el respaldo híbrido con el modelo.
+	No consulta `IA Ayuda` ni la base. Devuelve None cuando la pregunta no
+	corresponde a un concepto registrado; las preguntas abiertas no se responden.
 	"""
 	texto = _plano(pregunta)
 	claves = _clave_arquitectura(texto)
@@ -878,58 +847,6 @@ def responder_arquitectura(pregunta):
 		"sugerencias": sugerencias_arquitectura(),
 		"origen": "codigo",
 	}
-
-
-def respuesta_general_arquitectura():
-	"""Respaldo en código cuando el modelo no está disponible o falla."""
-	contenido, clave = _texto_arquitectura({}, ["arquitectura_general"])
-	return {
-		"tipo": "arquitectura",
-		"clave": clave,
-		"texto": contenido,
-		"sugerencias": sugerencias_arquitectura(),
-		"origen": "codigo_respaldo",
-	}
-
-
-def contexto_arquitectura_prompt():
-	"""Contexto de hechos de la arquitectura para el respaldo con modelo."""
-	partes = []
-	for fila in AYUDA_DEFECTO:
-		if not str(fila.get("clave") or "").startswith("arquitectura_"):
-			continue
-		partes.append(
-			f"### {fila.get('titulo') or fila['clave']}\n{fila.get('contenido') or ''}"
-		)
-	return "\n\n".join(partes)
-
-
-def es_explicacion_abierta(pregunta):
-	"""True si pide explicar el sistema sin ser una consulta de datos."""
-	texto = _plano(pregunta)
-	if not texto or _RE_TERMINO_ARQUITECTURA.search(texto):
-		return False
-	# Una pregunta de datos del negocio (“resumen de la plaza CDMX en el último
-	# mes con datos”, “efectividad por región…”) no es explicación abierta de
-	# arquitectura aunque comparta palabras como “resumen”, “datos” o “cómo”.
-	if _reglas.parece_consulta_datos(pregunta):
-		return False
-	if not (
-		_RE_EXPLICACION_ARQUITECTURA.search(texto)
-		or _RE_EXPLICACION_ABIERTA_EXTRA.search(texto)
-	):
-		return False
-	if not _RE_CONTEXTO_SISTEMA.search(texto):
-		return False
-	if (
-		_RE_PERIODO_DATO.search(texto)
-		or _RE_POR_DIMENSION.search(texto)
-		or _RE_CONSULTA_DATO_ABIERTA.search(texto)
-	):
-		return False
-	if re.search(r"\bque\s+pasa\s+si\b", texto):
-		return False
-	return True
 
 
 def detectar_tipo(pregunta):
@@ -955,8 +872,6 @@ def detectar_tipo(pregunta):
 		and _RE_TERMINO_ARQUITECTURA.search(texto)
 		and not _reglas.parece_consulta_datos(pregunta)
 	):
-		return "arquitectura"
-	if es_explicacion_abierta(texto):
 		return "arquitectura"
 	if _RE_METODOLOGIA.search(texto):
 		return "metodologia"

@@ -93,8 +93,107 @@ class TestCatalogo(FrappeTestCase):
 			"recolecciones por plaza en noviembre",
 			"efectividad por plaza en septiembre",
 			"piezas de la marca Nissan",
+			"lista de talleres de la marca Nissan",
+			"lista de talleres en septiembre",
+			"estados con más piezas",
+			"cuantas regiones hay",
 		):
 			self.assertIsNone(api._pide_catalogo(pregunta), pregunta)
+
+	def test_valores_de_catalogo_se_piden_sin_medida_ni_periodo(self):
+		for pregunta, accion, campo in (
+			("estados de la república", "lista_valores", "estado"),
+			("estados de la republica", "lista_valores", "estado"),
+			("dame los estados", "lista_valores", "estado"),
+			("regiones", "lista_valores", "region"),
+			("cuales son las regiones", "lista_valores", "region"),
+			("tipos cdr", "lista_valores", "tipo_carga"),
+			("dame los tipos cdr", "lista_valores", "tipo_carga"),
+			("lista de talleres", "lista_valores", "taller"),
+			("dame las plazas", "lista_valores", "plaza"),
+			("lista de plazas", "lista_plazas", None),
+			(
+				"dame las regiones del país y sus estados",
+				"tabla_regiones",
+				None,
+			),
+		):
+			info = api._pide_catalogo(pregunta)
+			self.assertIsNotNone(info, pregunta)
+			self.assertEqual(info[0], accion, pregunta)
+			if campo:
+				self.assertEqual(info[1], campo, pregunta)
+
+	def test_texto_de_listas_de_catalogo(self):
+		catalogos = {
+			"tipo_carga_map": {
+				"Taller": "10",
+				"Agencia": "11",
+				"Audavales": "12",
+				"Equipo Pesado": "13",
+			},
+			"taller_asignado": ["Taller Sur", "Taller Norte"],
+			"id_plaza": ["MTY", "GDL"],
+			"marca": ["Nissan", "Toyota"],
+			"tipo": ["Versa"],
+			"estadolocalidad": ["Jalisco"],
+		}
+		with patch.object(api, "_catalogos_de_valores", return_value=catalogos):
+			estados = api._texto_catalogo("CATALOGO_VALORES: estado")
+			regiones = api._texto_catalogo("CATALOGO_VALORES: region")
+			tipos = api._texto_catalogo("CATALOGO_VALORES: tipo_carga")
+			talleres = api._texto_catalogo("CATALOGO_VALORES: taller")
+		self.assertIn("Estados de la República (32):", estados)
+		self.assertIn("- Aguascalientes", estados)
+		self.assertIn("- Zacatecas", estados)
+		self.assertIn("Regiones (7):", regiones)
+		self.assertIn("- Norte", regiones)
+		self.assertIn("- Pacífico", regiones)
+		self.assertIn("Tipos CDR (4):", tipos)
+		for tipo in ("Agencia", "Audavales", "Equipo Pesado", "Taller"):
+			self.assertIn(f"- {tipo}", tipos)
+		self.assertIn("Talleres (2):", talleres)
+		self.assertIn("- Taller Norte", talleres)
+		self.assertIn("- Taller Sur", talleres)
+
+	def test_ask_valores_de_catalogo_sin_modelo_ni_periodo(self):
+		frappe.set_user(USUARIO_GNP)
+		self.addCleanup(frappe.set_user, "Administrator")
+		catalogos = {
+			"tipo_carga_map": {
+				"Taller": "10",
+				"Agencia": "11",
+				"Audavales": "12",
+				"Equipo Pesado": "13",
+			},
+			"taller_asignado": ["Taller Norte", "Taller Sur"],
+			"id_plaza": ["MTY", "GDL"],
+			"marca": ["Nissan"],
+			"tipo": ["Versa"],
+			"estadolocalidad": ["Jalisco"],
+		}
+		with patch.object(api, "_catalogos_de_valores", return_value=catalogos):
+			for pregunta, contiene in (
+				("estados de la republica", "Aguascalientes"),
+				("regiones", "Pacífico"),
+				("tipos cdr", "Audavales"),
+				("lista de talleres", "Taller Norte"),
+				("lista de plazas", "Norte: MTY"),
+			):
+				with patch.object(api, "generate_spec") as generar, \
+					patch.object(api, "ejecutar") as ejecutar, \
+					patch.object(api, "explain") as explicar:
+					res = api.ask(
+						pregunta, periodo="personalizado",
+						desde="2026-01-01", hasta="2026-01-31",
+					)
+				self.assertTrue(res["ok"], (pregunta, res))
+				self.assertTrue(res.get("sin_consulta"), pregunta)
+				self.assertIn(contiene, res["respuesta"], pregunta)
+				self.assertNotIn("Del 1 de enero", res["respuesta"], pregunta)
+				generar.assert_not_called()
+				ejecutar.assert_not_called()
+				explicar.assert_not_called()
 
 	def test_el_spec_es_respuesta_directa_y_valida(self):
 		spec = api._spec_sin_modelo("existe la plaza monterrey?")
@@ -112,6 +211,7 @@ class TestCatalogo(FrappeTestCase):
 			"EXISTE_CATALOGO: plaza|",
 			"CATALOGO_PLAZA_DE: ",
 			"CATALOGO_LISTA: talleres",
+			"CATALOGO_VALORES: intruso",
 		):
 			with self.assertRaises(SpecInvalida):
 				validar_spec({"respuesta_directa": token})
@@ -217,6 +317,49 @@ class TestCatalogo(FrappeTestCase):
 		self.assertIn("No encontré la marca", res["respuesta"])
 		self.assertIn("xyz", res["respuesta"].lower())
 		self.assertIsNone(res.get("columnas"))
+		# Sin sugerencias del catálogo no se inventan chips.
+		self.assertEqual(res.get("preguntas_sugeridas"), [])
+		self.assertEqual(res.get("sugerencias_modo"), "")
+		generar.assert_not_called()
+		ejecutar.assert_not_called()
+		explicar.assert_not_called()
+
+	def test_opciones_de_valor_inexistente_corrige_mencion(self):
+		opciones = api._opciones_de_valor_inexistente(
+			"piezas de la marca NISSN en septiembre", "marca", "NISSN"
+		)
+		self.assertTrue(opciones)
+		self.assertTrue(opciones[0].startswith("Marca "))
+		self.assertIn("NISSN", "piezas de la marca NISSN en septiembre")
+		self.assertNotIn("NISSN", opciones[0])
+		self.assertIn("en septiembre", opciones[0])
+
+	def test_ask_valor_inexistente_mapeado_responde_con_chip_utilizable(self):
+		frappe.set_user(USUARIO_GNP)
+		self.addCleanup(frappe.set_user, "Administrator")
+		pregunta = (
+			"cuales son los centros de reparacion con mejor efectividad "
+			"de entrega en la plaza de Monterrey"
+		)
+		with patch.object(api, "generate_spec") as generar, \
+			patch.object(api, "ejecutar") as ejecutar, \
+			patch.object(api, "explain") as explicar:
+			res = api.ask(
+				pregunta,
+				periodo="personalizado", desde="2026-11-01", hasta="2026-11-30",
+				universo="TODAS",
+			)
+		self.assertTrue(res["ok"], res)
+		self.assertIn("MTY", res["respuesta"])
+		chips = res.get("preguntas_sugeridas") or []
+		self.assertTrue(chips, res)
+		self.assertEqual(res.get("sugerencias_modo"), "Aclaración")
+		self.assertTrue(chips[0].startswith("Plaza MTY:"), chips)
+		self.assertNotIn("Monterrey", chips[0])
+		# El chip ya no vuelve a caer en el aviso de valor inexistente ni en
+		# una aclaración: se puede ejecutar directo al hacer clic.
+		self.assertIsNone(api._pide_valor_inexistente(chips[0]))
+		self.assertIsNone(api._aclaracion_necesaria(chips[0]))
 		generar.assert_not_called()
 		ejecutar.assert_not_called()
 		explicar.assert_not_called()

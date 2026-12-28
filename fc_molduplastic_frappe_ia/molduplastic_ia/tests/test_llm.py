@@ -103,7 +103,7 @@ class FakeAdapter:
 
 	def chat(self, mensajes, **kwargs):
 		self.mensajes = mensajes
-		return "{}", {"entrada": 0, "salida": 0}, 0, 0.0
+		return '{"out_of_scope": true}', {"entrada": 0, "salida": 0}, 0, 0.0
 
 
 class TestReintentos(FrappeTestCase):
@@ -896,7 +896,8 @@ class TestPromptComparacion(FrappeTestCase):
 	def test_spec_mapea_tipo_de_pieza_y_pide_efectividad(self):
 		self.assertIn('"tipo de pieza" o "tipo de autoparte" también es parte_pieza', F.SYSTEM_SPEC)
 		self.assertIn('"¿Qué tipo de pieza se recolecta menos?"', F.SYSTEM_SPEC)
-		self.assertIn('"min_ingresadas": 50', F.SYSTEM_SPEC)
+		self.assertIn("NO aplica ningún piso automático", F.SYSTEM_SPEC)
+		self.assertIn('NO agregues "min_ingresadas"', F.SYSTEM_SPEC)
 
 	def test_prompt_explica_recolecciones_pendientes(self):
 		self.assertIn('"id_estatus": ["=", "301"]', F.SYSTEM_SPEC)
@@ -982,9 +983,10 @@ class TestPromptComparacion(FrappeTestCase):
 			'"fecha_hora_recoleccion": [["between", "DESDE", "HASTA"],', F.SYSTEM_SPEC
 		)
 
-	def test_prompt_pide_el_minimo_en_cualquier_efectividad(self):
-		self.assertIn("Aplica a CUALQUIER pregunta de efectividad con dimensión", F.SYSTEM_SPEC)
+	def test_prompt_pide_el_minimo_solo_si_es_explicito(self):
+		self.assertIn("SOLO si la pregunta pide explícitamente un número de", F.SYSTEM_SPEC)
 		self.assertIn('"min_ingresadas": 500', F.SYSTEM_SPEC)
+		self.assertNotIn("aplica siempre un piso configurado", F.SYSTEM_SPEC)
 
 	def test_explain_responde_con_la_primera_fila(self):
 		self.assertIn("contesta en UNA línea con el primer renglón", F.SYSTEM_EXPLAIN)

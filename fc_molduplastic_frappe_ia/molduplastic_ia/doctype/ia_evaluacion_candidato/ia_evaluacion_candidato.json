@@ -1,0 +1,182 @@
+{
+ "actions": [],
+ "autoname": "hash",
+ "creation": "2026-12-24 23:30:00.000000",
+ "doctype": "DocType",
+ "engine": "InnoDB",
+ "field_order": [
+  "clave",
+  "pregunta",
+  "estado",
+  "column_break_cand1",
+  "tipo_fallo",
+  "origen",
+  "frecuencia",
+  "column_break_cand2",
+  "consulta_id",
+  "usuario",
+  "aseguradora",
+  "sec_detalle",
+  "primera_vez",
+  "ultima_vez",
+  "detalle_json",
+  "sec_aprobacion",
+  "aprobado_por",
+  "fecha_aprobacion",
+  "evaluacion_id",
+  "motivo_rechazo",
+  "notas"
+ ],
+ "fields": [
+  {
+   "fieldname": "clave",
+   "fieldtype": "Data",
+   "label": "Clave de deduplicación",
+   "read_only": 1,
+   "reqd": 1,
+   "unique": 1,
+   "search_index": 1
+  },
+  {
+   "fieldname": "pregunta",
+   "fieldtype": "Small Text",
+   "in_list_view": 1,
+   "label": "Pregunta",
+   "reqd": 1
+  },
+  {
+   "default": "Candidato",
+   "fieldname": "estado",
+   "fieldtype": "Select",
+   "in_list_view": 1,
+   "in_standard_filter": 1,
+   "label": "Estado",
+   "options": "Candidato\nAprobado\nGolden\nRechazado"
+  },
+  {
+   "fieldname": "column_break_cand1",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "tipo_fallo",
+   "fieldtype": "Data",
+   "in_list_view": 1,
+   "in_standard_filter": 1,
+   "label": "Tipo de fallo"
+  },
+  {
+   "default": "Observabilidad",
+   "fieldname": "origen",
+   "fieldtype": "Data",
+   "label": "Origen"
+  },
+  {
+   "default": "1",
+   "fieldname": "frecuencia",
+   "fieldtype": "Int",
+   "in_list_view": 1,
+   "label": "Frecuencia"
+  },
+  {
+   "fieldname": "column_break_cand2",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "consulta_id",
+   "fieldtype": "Data",
+   "label": "Última consulta"
+  },
+  {
+   "fieldname": "usuario",
+   "fieldtype": "Link",
+   "label": "Usuario",
+   "options": "User"
+  },
+  {
+   "fieldname": "aseguradora",
+   "fieldtype": "Link",
+   "label": "Aseguradora",
+   "options": "Aseguradora"
+  },
+  {
+   "fieldname": "sec_detalle",
+   "fieldtype": "Section Break",
+   "label": "Detalle técnico"
+  },
+  {
+   "fieldname": "primera_vez",
+   "fieldtype": "Datetime",
+   "label": "Primera vez"
+  },
+  {
+   "fieldname": "ultima_vez",
+   "fieldtype": "Datetime",
+   "in_list_view": 1,
+   "label": "Última vez"
+  },
+  {
+   "fieldname": "detalle_json",
+   "fieldtype": "Long Text",
+   "label": "Detalle (JSON)",
+   "read_only": 1
+  },
+  {
+   "fieldname": "sec_aprobacion",
+   "fieldtype": "Section Break",
+   "label": "Aprobación humana"
+  },
+  {
+   "fieldname": "aprobado_por",
+   "fieldtype": "Link",
+   "label": "Aprobado por",
+   "options": "User",
+   "read_only": 1
+  },
+  {
+   "fieldname": "fecha_aprobacion",
+   "fieldtype": "Datetime",
+   "label": "Fecha de aprobación",
+   "read_only": 1
+  },
+  {
+   "fieldname": "evaluacion_id",
+   "fieldtype": "Data",
+   "label": "ID de IA Evaluacion",
+   "read_only": 1
+  },
+  {
+   "fieldname": "motivo_rechazo",
+   "fieldtype": "Small Text",
+   "label": "Motivo de rechazo"
+  },
+  {
+   "fieldname": "notas",
+   "fieldtype": "Small Text",
+   "label": "Notas"
+  }
+ ],
+ "index_web_pages_for_search": 0,
+ "links": [],
+ "modified": "2026-12-24 23:30:00.000000",
+ "modified_by": "Administrator",
+ "module": "Molduplastic IA",
+ "name": "IA Evaluacion Candidato",
+ "owner": "Administrator",
+ "permissions": [
+  {
+   "create": 1,
+   "delete": 1,
+   "email": 1,
+   "export": 1,
+   "print": 1,
+   "read": 1,
+   "report": 1,
+   "role": "System Manager",
+   "share": 1,
+   "write": 1
+  }
+ ],
+ "sort_field": "modified",
+ "sort_order": "DESC",
+ "track_changes": 1
+}

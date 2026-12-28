@@ -1,0 +1,222 @@
+{
+ "actions": [],
+ "autoname": "hash",
+ "creation": "2026-12-24 00:00:00.000000",
+ "doctype": "DocType",
+ "engine": "InnoDB",
+ "field_order": [
+  "titulo",
+  "frecuencia",
+  "estado",
+  "column_break_res1",
+  "fecha_hora",
+  "periodo_desde",
+  "periodo_hasta",
+  "column_break_res2",
+  "total_consultas",
+  "total_llamadas",
+  "spec_rechazadas",
+  "fallos",
+  "fallbacks",
+  "fallback_pct",
+  "errores_contrato",
+  "respuesta_vacia",
+  "contrato_reparado",
+  "medida_reparada",
+  "desacuerdo_interpretacion",
+  "column_break_res3",
+  "alertas_count",
+  "destinatarios",
+  "error",
+  "resumen",
+  "metricas_json",
+  "alertas_json"
+ ],
+ "fields": [
+  {
+   "fieldname": "titulo",
+   "fieldtype": "Data",
+   "in_list_view": 1,
+   "label": "T\u00edtulo",
+   "reqd": 1
+  },
+  {
+   "default": "Diaria",
+   "fieldname": "frecuencia",
+   "fieldtype": "Select",
+   "in_list_view": 1,
+   "in_standard_filter": 1,
+   "label": "Frecuencia",
+   "options": "Diaria\nSemanal"
+  },
+  {
+   "default": "Sin novedades",
+   "fieldname": "estado",
+   "fieldtype": "Select",
+   "in_list_view": 1,
+   "in_standard_filter": 1,
+   "label": "Estado",
+   "options": "Sin novedades\nGenerado\nEnviado\nError"
+  },
+  {
+   "fieldname": "column_break_res1",
+   "fieldtype": "Column Break"
+  },
+  {
+   "default": "Now",
+   "fieldname": "fecha_hora",
+   "fieldtype": "Datetime",
+   "in_list_view": 1,
+   "label": "Fecha y hora",
+   "reqd": 1
+  },
+  {
+   "fieldname": "periodo_desde",
+   "fieldtype": "Datetime",
+   "label": "Per\u00edodo desde"
+  },
+  {
+   "fieldname": "periodo_hasta",
+   "fieldtype": "Datetime",
+   "label": "Per\u00edodo hasta"
+  },
+  {
+   "fieldname": "column_break_res2",
+   "fieldtype": "Column Break"
+  },
+  {
+   "default": "0",
+   "fieldname": "total_consultas",
+   "fieldtype": "Int",
+   "in_list_view": 1,
+   "label": "Consultas"
+  },
+  {
+   "default": "0",
+   "fieldname": "total_llamadas",
+   "fieldtype": "Int",
+   "label": "Llamadas registradas"
+  },
+  {
+   "default": "0",
+   "fieldname": "spec_rechazadas",
+   "fieldtype": "Int",
+   "in_list_view": 1,
+   "label": "Spec rechazadas"
+  },
+  {
+   "default": "0",
+   "fieldname": "fallos",
+   "fieldtype": "Int",
+   "label": "Fallos LLM"
+  },
+  {
+   "default": "0",
+   "fieldname": "fallbacks",
+   "fieldtype": "Int",
+   "label": "Fallbacks"
+  },
+  {
+   "default": "0",
+   "fieldname": "fallback_pct",
+   "fieldtype": "Float",
+   "label": "Fallback (%)"
+  },
+  {
+   "default": "0",
+   "fieldname": "errores_contrato",
+   "fieldtype": "Int",
+   "label": "Contrato incumplido"
+  },
+  {
+   "default": "0",
+   "fieldname": "respuesta_vacia",
+   "fieldtype": "Int",
+   "label": "Respuestas vac\u00edas"
+  },
+  {
+   "default": "0",
+   "fieldname": "contrato_reparado",
+   "fieldtype": "Int",
+   "label": "Contrato reparado"
+  },
+  {
+   "default": "0",
+   "fieldname": "medida_reparada",
+   "fieldtype": "Int",
+   "label": "Medida reparada"
+  },
+  {
+   "default": "0",
+   "fieldname": "desacuerdo_interpretacion",
+   "fieldtype": "Int",
+   "label": "Desacuerdo interpretaci\u00f3n"
+  },
+  {
+   "fieldname": "column_break_res3",
+   "fieldtype": "Column Break"
+  },
+  {
+   "default": "0",
+   "fieldname": "alertas_count",
+   "fieldtype": "Int",
+   "in_list_view": 1,
+   "label": "Alertas t\u00e9cnicas"
+  },
+  {
+   "fieldname": "destinatarios",
+   "fieldtype": "Small Text",
+   "label": "Destinatarios"
+  },
+  {
+   "fieldname": "error",
+   "fieldtype": "Small Text",
+   "label": "Error de env\u00edo"
+  },
+  {
+   "fieldname": "resumen",
+   "fieldtype": "Long Text",
+   "label": "Resumen (texto)"
+  },
+  {
+   "fieldname": "metricas_json",
+   "fieldtype": "Code",
+   "label": "M\u00e9tricas (JSON)",
+   "options": "JSON",
+   "read_only": 1
+  },
+  {
+   "fieldname": "alertas_json",
+   "fieldtype": "Code",
+   "label": "Alertas t\u00e9cnicas (JSON)",
+   "options": "JSON",
+   "read_only": 1
+  }
+ ],
+ "index_web_pages_for_search": 0,
+ "links": [],
+ "modified": "2026-12-24 00:00:00.000000",
+ "modified_by": "Administrator",
+ "module": "Molduplastic IA",
+ "name": "IA Resumen Observabilidad",
+ "owner": "Administrator",
+ "permissions": [
+  {
+   "create": 1,
+   "delete": 1,
+   "email": 1,
+   "export": 1,
+   "print": 1,
+   "read": 1,
+   "report": 1,
+   "role": "System Manager",
+   "share": 1,
+   "write": 1
+  }
+ ],
+ "sort_field": "fecha_hora",
+ "sort_order": "DESC",
+ "states": [],
+ "title_field": "titulo",
+ "track_changes": 0
+}

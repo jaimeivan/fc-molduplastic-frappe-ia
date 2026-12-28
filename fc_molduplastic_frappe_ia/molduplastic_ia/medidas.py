@@ -14,335 +14,10 @@ cada posición conserva la etiqueta original y su expresión canónica.
 import re
 import unicodedata
 
-VERSION_METODOLOGIA = "2026-12-16.1"
-
-MEDIDAS = {
-	"ingresadas": {
-		"etiqueta": "Ingresadas",
-		"tipo": "atomica",
-		"alias": (
-			"ingresadas", "ingresada", "ingresados", "ingresado",
-			"piezas", "pieza", "total", "volumen", "ingresos", "ingreso",
-		),
-		"requisitos_sql": (("total", "ingresadas", "piezas"),),
-		"aliases_salida": ("total", "ingresadas", "piezas"),
-		"operacion_salida": "alias",
-		"aditiva": True,
-		"definicion": "Piezas ingresadas en el período (fecha de carga).",
-	},
-	"recolectadas": {
-		"etiqueta": "Recolectadas",
-		"tipo": "atomica",
-		"alias": (
-			"recolectadas", "recolectada", "recolectados", "recolectado",
-			"recuperadas", "recuperada", "recuperados", "recuperado",
-			"entregadas", "entregada", "entregados", "entregado",
-		),
-		"requisitos_sql": (("recolectadas", "recuperadas"),),
-		"aliases_salida": ("recolectadas", "recolectadas_inconsistentes"),
-		"operacion_salida": "suma_alias",
-		"aditiva": True,
-		"definicion": "Recolectadas en periodo + inconsistentes recolectadas.",
-	},
-	"no_recolectadas": {
-		"etiqueta": "No recolectadas",
-		"tipo": "atomica",
-		"alias": (
-			"no recolectadas", "no recolectada", "no recolectados", "no recolectado",
-			"no recuperadas", "no recuperada", "no recuperados", "no recuperado",
-			"no entregadas", "no entregada", "no entregados", "no entregado",
-		),
-		"requisitos_sql": (("no_recolectadas", "no_recuperadas"),),
-		"aliases_salida": ("no_recolectadas", "no_recuperadas"),
-		"operacion_salida": "alias",
-		"aditiva": True,
-		"definicion": "No recolectadas en periodo (estatus 200-206 dentro del período).",
-	},
-	"pendientes": {
-		"etiqueta": "Pendientes",
-		"tipo": "atomica",
-		"alias": ("pendientes", "pendiente", "por recolectar", "sin recolectar"),
-		"requisitos_sql": (("pendientes",),),
-		"aliases_salida": ("pendientes",),
-		"operacion_salida": "alias",
-		"aditiva": True,
-		"definicion": "Piezas sin estatus y sin fecha de recolección.",
-	},
-	"no_localizadas": {
-		"etiqueta": "No localizadas",
-		"tipo": "atomica",
-		"alias": ("no localizadas", "no localizada", "no localizados", "no localizado"),
-		"requisitos_sql": (("no_localizadas",),),
-		"aliases_salida": ("no_localizadas",),
-		"operacion_salida": "alias",
-		"aditiva": True,
-		"definicion": "Piezas con estatus Pieza no localizada (206).",
-	},
-	"siniestros": {
-		"etiqueta": "Siniestros",
-		"tipo": "atomica",
-		"alias": ("siniestros", "siniestro", "accidentes", "accidente", "reclamos", "reclamo"),
-		"requisitos_sql": (("siniestros",),),
-		"aliases_salida": ("siniestros",),
-		"operacion_salida": "alias",
-		"aditiva": False,
-		"definicion": "Siniestros únicos (COUNT DISTINCT).",
-	},
-	"inconsistentes_recolectadas": {
-		"etiqueta": "Inconsistentes recolectadas",
-		"tipo": "atomica",
-		"alias": (
-			"inconsistentes recolectadas", "inconsistente recolectada",
-			"inconsistencias recolectadas", "inconsistencia recolectada",
-		),
-		"requisitos_sql": (("inconsistentes_recolectadas",),),
-		"aliases_salida": ("inconsistentes_recolectadas",),
-		"operacion_salida": "alias",
-		"aditiva": True,
-		"definicion": "Piezas estatus 100 con recolección anterior a la carga.",
-	},
-	"inconsistentes_no_recolectadas": {
-		"etiqueta": "Inconsistentes no recolectadas",
-		"tipo": "atomica",
-		"alias": (
-			"inconsistentes no recolectadas", "inconsistente no recolectada",
-			"inconsistencias no recolectadas", "inconsistencia no recolectada",
-		),
-		"requisitos_sql": (("inconsistentes_no_recolectadas",),),
-		"aliases_salida": ("inconsistentes_no_recolectadas",),
-		"operacion_salida": "alias",
-		"aditiva": True,
-		"definicion": "Piezas estatus 200-206 con recolección anterior a la carga.",
-	},
-	"rezagadas_recolectadas": {
-		"etiqueta": "Rezagadas recolectadas",
-		"tipo": "atomica",
-		"alias": (
-			"rezagadas recolectadas", "rezagada recolectada",
-			"rezagos recolectados", "rezago recolectado",
-		),
-		"requisitos_sql": (("rezagadas_recolectadas",),),
-		"aliases_salida": ("rezagadas_recolectadas",),
-		"operacion_salida": "alias",
-		"aditiva": True,
-		"definicion": "Piezas estatus 100 recolectadas en el período y cargadas antes.",
-	},
-	"rezagadas_no_recolectadas": {
-		"etiqueta": "Rezagadas no recolectadas",
-		"tipo": "atomica",
-		"alias": (
-			"rezagadas no recolectadas", "rezagada no recolectada",
-			"rezagos no recolectados", "rezago no recolectado",
-		),
-		"requisitos_sql": (("rezagadas_no_recolectadas",),),
-		"aliases_salida": ("rezagadas_no_recolectadas",),
-		"operacion_salida": "alias",
-		"aditiva": True,
-		"definicion": "Piezas estatus 200-206 recolectadas en el período y cargadas antes.",
-	},
-	"inconsistentes": {
-		"etiqueta": "Inconsistentes",
-		"tipo": "paraguas",
-		"alias": ("inconsistentes", "inconsistente", "inconsistencias", "inconsistencia"),
-		"componentes": (
-			"inconsistentes_recolectadas",
-			"inconsistentes_no_recolectadas",
-		),
-		"resolucion_por_defecto": "suma",
-		"definicion": (
-			"Suma de inconsistentes recolectadas e inconsistentes no recolectadas."
-		),
-		"aditiva": True,
-	},
-	"rezagadas": {
-		"etiqueta": "Rezagadas",
-		"tipo": "paraguas",
-		"alias": ("rezagadas", "rezagada", "rezago", "rezagos"),
-		"componentes": (
-			"rezagadas_recolectadas",
-			"rezagadas_no_recolectadas",
-		),
-		"resolucion_por_defecto": "suma",
-		"definicion": (
-			"Suma de rezagadas recolectadas y rezagadas no recolectadas."
-		),
-		"aditiva": True,
-	},
-	"efectividad": {
-		"etiqueta": "Efectividad",
-		"tipo": "atomica",
-		"alias": (
-			"efectividad", "rendimiento", "eficiencia",
-			"tasa de recoleccion", "nivel de recoleccion",
-		),
-		"requisitos_sql": (("total",), ("recolectadas", "recuperadas")),
-		"aliases_salida": (),
-		"operacion_salida": "ratio",
-		"numerador_salida": ("recolectadas", "recolectadas_inconsistentes"),
-		"denominador_salida": ("total", "ingresadas", "piezas"),
-		"aditiva": False,
-		"definicion": "Recolectadas (A1+A2) sobre ingresadas; porcentaje.",
-	},
-	"precio_total": {
-		"etiqueta": "Precio total",
-		"tipo": "atomica",
-		"alias": (
-			"precio total", "valor total", "monto total", "precios", "valor",
-			"valen", "cuanto valen", "cuanto cuesta", "cuanto cuestan",
-			"monto", "importe", "suma",
-		),
-		"requisitos_sql": (("precios", "valor", "valor_pendientes"),),
-		"aliases_salida": ("precios", "valor", "valor_pendientes"),
-		"operacion_salida": "alias",
-		"aditiva": True,
-		"definicion": "Suma de preciovale.",
-	},
-	"precio_promedio": {
-		"etiqueta": "Precio promedio",
-		"tipo": "atomica",
-		"alias": (
-			"precio promedio", "costo promedio", "valor promedio",
-			"precio medio", "promedio de precio",
-		),
-		"requisitos_sql": (("precio_promedio", "promedio"),),
-		"aliases_salida": ("precio_promedio", "promedio"),
-		"operacion_salida": "alias",
-		"aditiva": False,
-		"definicion": "Promedio de preciovale.",
-	},
-	"cohorte_ingresadas": {
-		"etiqueta": "Cohorte ingresadas",
-		"tipo": "atomica",
-		"alias": ("cohorte ingresadas", "ingresadas de la cohorte"),
-		"requisitos_sql": (("cohorte_ingresadas",),),
-		"aliases_salida": ("cohorte_ingresadas",),
-		"operacion_salida": "alias",
-		"aditiva": True,
-		"definicion": "Piezas ingresadas en la cohorte del período.",
-	},
-	"cohorte_recolectadas_en_periodo": {
-		"etiqueta": "Cohorte recolectadas en periodo",
-		"tipo": "atomica",
-		"alias": (
-			"cohorte recolectadas en periodo",
-			"recolectadas en periodo de la cohorte",
-		),
-		"requisitos_sql": ((
-			"cohorte_recolectadas_en_periodo",
-			"cohorte_recolectadas_en_periodo_inconsistentes",
-		),),
-		"aliases_salida": (
-			"cohorte_recolectadas_en_periodo",
-			"cohorte_recolectadas_en_periodo_inconsistentes",
-		),
-		"operacion_salida": "suma_alias",
-		"aditiva": True,
-		"definicion": "Piezas de la cohorte recolectadas dentro del período (A1 + A2).",
-	},
-	"cohorte_recolectadas_acumuladas": {
-		"etiqueta": "Cohorte recolectadas acumuladas",
-		"tipo": "atomica",
-		"alias": (
-			"cohorte recolectadas acumuladas",
-			"recolectadas acumuladas de la cohorte",
-		),
-		"requisitos_sql": (("cohorte_recolectadas_acumuladas",),),
-		"aliases_salida": ("cohorte_recolectadas_acumuladas",),
-		"operacion_salida": "alias",
-		"aditiva": True,
-		"definicion": "Piezas de la cohorte con estatus 100 recolectadas hasta la fecha de corte.",
-	},
-	"cohorte_pendientes": {
-		"etiqueta": "Cohorte pendientes",
-		"tipo": "atomica",
-		"alias": ("cohorte pendientes", "pendientes de la cohorte"),
-		"requisitos_sql": (("cohorte_pendientes",),),
-		"aliases_salida": ("cohorte_pendientes",),
-		"operacion_salida": "alias",
-		"aditiva": True,
-		"definicion": "Piezas de la cohorte sin estatus y sin fecha de recolección.",
-	},
-	"cohorte_no_recolectadas": {
-		"etiqueta": "Cohorte no recolectadas",
-		"tipo": "atomica",
-		"alias": ("cohorte no recolectadas", "no recolectadas de la cohorte"),
-		"requisitos_sql": (("cohorte_no_recolectadas",),),
-		"aliases_salida": ("cohorte_no_recolectadas",),
-		"operacion_salida": "alias",
-		"aditiva": True,
-		"definicion": "Piezas de la cohorte en estatus 200-206 al corte.",
-	},
-	"cohorte_no_recolectadas_posteriores": {
-		"etiqueta": "Cohorte no recolectadas posteriores",
-		"tipo": "atomica",
-		"alias": (
-			"cohorte no recolectadas posteriores",
-			"no recolectadas posteriores de la cohorte",
-		),
-		"requisitos_sql": (("cohorte_no_recolectadas_posteriores",),),
-		"aliases_salida": ("cohorte_no_recolectadas_posteriores",),
-		"operacion_salida": "alias",
-		"aditiva": True,
-		"definicion": "Piezas de la cohorte en estatus 200-206 gestionadas después del período.",
-	},
-	"recuperadas_posteriores": {
-		"etiqueta": "Recuperadas posteriores",
-		"tipo": "atomica",
-		"alias": (
-			"recuperadas posteriores", "recolectadas posteriores",
-			"rezagadas posteriores", "recolectadas despues",
-			"recuperadas despues", "recoleccion posterior",
-		),
-		"requisitos_sql": (("recuperadas_posteriores",),),
-		"aliases_salida": ("recuperadas_posteriores",),
-		"operacion_salida": "alias",
-		"aditiva": True,
-		"definicion": "Piezas de la cohorte del período recolectadas después del período, hasta el corte.",
-	},
-	"faltante_inicial": {
-		"etiqueta": "Faltante inicial",
-		"tipo": "atomica",
-		"alias": ("faltante inicial", "faltante del periodo", "piezas faltantes"),
-		"requisitos_sql": (("faltante_inicial",),),
-		"aliases_salida": ("faltante_inicial",),
-		"operacion_salida": "alias",
-		"aditiva": True,
-		"definicion": "Piezas de la cohorte no recolectadas al cierre del período: ingresadas menos recolectadas.",
-	},
-	"faltante_restante": {
-		"etiqueta": "Faltante restante",
-		"tipo": "atomica",
-		"alias": ("faltante restante", "faltante pendiente", "faltante al corte"),
-		"requisitos_sql": (("faltante_restante",),),
-		"aliases_salida": ("faltante_restante",),
-		"operacion_salida": "alias",
-		"aditiva": True,
-		"definicion": "Faltante inicial menos piezas recuperadas después del período hasta el corte.",
-	},
-	"efectividad_madura": {
-		"etiqueta": "Efectividad madura",
-		"tipo": "atomica",
-		"alias": (
-			"efectividad madura", "tasa madura", "rendimiento maduro",
-			"efectividad con rezago", "efectividad incluyendo recuperadas posteriores",
-		),
-		"requisitos_sql": (("efectividad_madura",),),
-		"aliases_salida": ("efectividad_madura",),
-		"operacion_salida": "alias",
-		"aditiva": False,
-		"definicion": "Porcentaje de la cohorte recolectada en el período más la recuperada después hasta el corte.",
-	},
-	"rezago_neto": {
-		"etiqueta": "Rezago neto",
-		"tipo": "atomica",
-		"alias": ("rezago neto", "rezagadas netas", "rezago al corte"),
-		"requisitos_sql": (("rezago_neto",),),
-		"aliases_salida": ("rezago_neto",),
-		"operacion_salida": "alias",
-		"aditiva": True,
-		"definicion": "Piezas de la cohorte que siguen pendientes o no recolectadas al corte.",
-	},
-}
+from fc_molduplastic_frappe_ia.molduplastic_ia.modelo_semantico import (
+	MEDIDAS,
+	VERSION_METODOLOGIA,
+)
 
 
 def _sin_acentos(texto):
@@ -368,6 +43,8 @@ def resolver_expresion(texto):
 	clave = _normalizar_etiqueta(texto)
 	if not clave:
 		return None
+	if clave in MEDIDAS:
+		return clave
 	clave = re.sub(
 		r"^(?:(?:y|e|el|la|los|las|un|una)\s+)+", "", clave
 	).strip(" .,;:()")
@@ -377,6 +54,26 @@ def resolver_expresion(texto):
 		if clave == alias:
 			return _ALIAS_A_ID[alias]
 	return None
+
+
+def canonizar_lista(expresiones):
+	"""Lista ordenada y sin duplicados de medidas canónicas del catálogo.
+
+	Es la representación tipada de una enumeración de medidas pedidas por la
+	persona: conserva el orden de su enunciado y solo admite claves declaradas
+	en `MEDIDAS` (los alias como «total» o «piezas» se resuelven a su medida).
+	"""
+	salida = []
+	for expresion in expresiones or []:
+		crudo = str(expresion or "").strip()
+		if not crudo:
+			continue
+		canonica = resolver_expresion(crudo)
+		if not canonica and crudo.lower() == "total":
+			canonica = "ingresadas"
+		if canonica and canonica not in salida:
+			salida.append(canonica)
+	return salida
 
 
 def definicion(expresion):

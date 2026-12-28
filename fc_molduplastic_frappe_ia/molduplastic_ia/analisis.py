@@ -13,6 +13,8 @@ Convenciones:
 
 import math
 
+from fc_molduplastic_frappe_ia.molduplastic_ia import modelo_semantico as _modelo
+
 
 class TiempoAgotado(Exception):
 	"""El presupuesto de tiempo del análisis se agotó antes de terminar."""
@@ -78,7 +80,359 @@ def concentracion(pares, total, top_n=3):
 		"participacion_pct": round(sum(v for _, v in mayores) / total * 100, 1),
 		"total": total,
 		"principales": [etiqueta for etiqueta, _ in mayores],
+		"total_grupos": len({str(etiqueta) for etiqueta, _ in pares}),
 	}
+
+
+# --- Política de análisis por rol de dimensión ---------------------------
+
+
+def rol_dimension(campo):
+    return _modelo.rol_dimension(campo)
+
+
+def clasificar_dimensiones(dimensiones, roles=None):
+    return _modelo.clasificar_dimensiones(dimensiones, roles=roles)
+
+
+def concentracion_categorica(
+    pares, total, dimensiones, top_n=3, base_minima=0, permitida=True, roles=None
+):
+    """Concentración solo cuando el eje es categórico, hay más grupos que top_n y base.
+
+    Una dimensión temporal no es un grupo comparable para concentración: la
+    serie se analiza por su evolución. Mezclar tiempo con categorías tampoco
+    autoriza a concentrar combinaciones. Con `grupos <= top_n` el top_n siempre
+    sumaría el 100 %, así que la concentración no informa nada.
+    """
+    if not permitida:
+        return None
+    clasificacion = _modelo.clasificar_dimensiones(dimensiones, roles=roles)
+    if clasificacion.get("tipo") != "categorico":
+        return None
+    dimensiones_limpio = [
+        str(d).strip() for d in (dimensiones or ()) if str(d).strip()
+    ]
+    roles_mapa = clasificacion.get("roles") or {}
+    if not dimensiones_limpio or any(
+        roles_mapa.get(campo) != "categorica" for campo in dimensiones_limpio
+    ):
+        return None
+    etiquetas = {
+        str(etiqueta)
+        for etiqueta, _ in (pares or [])
+        if etiqueta is not None and str(etiqueta).strip()
+    }
+    if len(etiquetas) <= int(top_n or 0):
+        return None
+    if total is None or total <= 0:
+        return None
+    if base_minima and total < base_minima:
+        return None
+    salida = concentracion(pares or [], total, top_n)
+    if salida is not None:
+        salida["dimensiones"] = list(dimensiones or ())
+        salida["total_grupos"] = len(etiquetas)
+    return salida
+
+
+def _periodo_texto(periodo):
+    return "" if periodo is None else str(periodo).strip()
+
+
+def _mes_normalizado(texto):
+    texto = str(texto or "").strip()
+    if len(texto) >= 7 and texto[4] == "-":
+        try:
+            anio, mes = int(texto[:4]), int(texto[5:7])
+        except (TypeError, ValueError):
+            return None
+        if 1 <= mes <= 12:
+            return f"{anio:04d}-{mes:02d}"
+    return None
+
+
+def _meses_entre(desde, hasta):
+    inicio, fin = _mes_normalizado(desde), _mes_normalizado(hasta)
+    if not inicio or not fin or inicio > fin:
+        return []
+    anio, mes = int(inicio[:4]), int(inicio[5:7])
+    salida = []
+    for _ in range(240):
+        actual = f"{anio:04d}-{mes:02d}"
+        if actual > fin:
+            break
+        salida.append(actual)
+        mes += 1
+        if mes > 12:
+            mes = 1
+            anio += 1
+    return salida
+
+
+def _periodo_en_rango(periodo, rango, granularidad):
+    if str(granularidad or "").lower() != "mes" or not rango:
+        return True
+    if not isinstance(rango, (list, tuple)) or len(rango) < 2:
+        return True
+    mes = _mes_normalizado(periodo)
+    inicio = _mes_normalizado(str(rango[0])[:10])
+    fin = _mes_normalizado(str(rango[1])[:10])
+    if not mes or not inicio or not fin:
+        return True
+    return inicio <= mes <= fin
+
+
+def _periodos_faltantes(presentes, rango, granularidad):
+    if str(granularidad or "").lower() != "mes":
+        return []
+    presentes_mes = {m for m in (_mes_normalizado(p) for p in presentes) if m}
+    if not presentes_mes:
+        return []
+    esperados = []
+    if isinstance(rango, (list, tuple)) and len(rango) >= 2:
+        esperados = _meses_entre(str(rango[0])[:10], str(rango[1])[:10])
+    if not esperados:
+        ordenados = sorted(presentes_mes)
+        esperados = _meses_entre(ordenados[0], ordenados[-1])
+    return [mes for mes in esperados if mes not in presentes_mes]
+
+
+def _direccion_tendencia(delta, umbral=0.05):
+    if delta is None:
+        return ""
+    if delta > umbral:
+        return "creciente"
+    if delta < -umbral:
+        return "decreciente"
+    return "estable"
+
+
+def _resumen_extremo(punto, campo="efectividad_pct"):
+    if not punto:
+        return None
+    return {
+        "periodo": punto.get("periodo"),
+        "etiqueta": punto.get("etiqueta") or punto.get("periodo"),
+        "pct": punto.get("efectividad_pct"),
+        "efectividad_pct": punto.get("efectividad_pct"),
+        "valor": punto.get(campo) if campo != "efectividad_pct" else punto.get("efectividad_pct"),
+        "ingresadas": punto.get("ingresadas"),
+        "recolectadas": punto.get("recolectadas"),
+        "base": punto.get("ingresadas"),
+    }
+
+
+def serie_efectividad(
+    filas, min_base=0, rango=None, periodo_parcial=None, granularidad="mes",
+    umbral_pp=0.05,
+):
+    """Serie cronológica de efectividad a partir de filas {periodo, etiqueta?, total, recuperadas}.
+
+    Las filas pueden repetirse por combinaciones (p. ej. mes × taller): se
+    agregan por período antes de calcular la tasa. No calcula concentración.
+    """
+    agrupado = {}
+    for fila in filas or []:
+        if not isinstance(fila, dict):
+            continue
+        periodo = _periodo_texto(fila.get("periodo"))
+        if not periodo or not _periodo_en_rango(periodo, rango, granularidad):
+            continue
+        item = agrupado.setdefault(
+            periodo,
+            {
+                "periodo": periodo,
+                "etiqueta": fila.get("etiqueta") or periodo,
+                "total": 0,
+                "recuperadas": 0,
+            },
+        )
+        try:
+            item["total"] += float(fila.get("total") or 0)
+            item["recuperadas"] += float(fila.get("recuperadas") or 0)
+        except (TypeError, ValueError):
+            continue
+        if fila.get("etiqueta") and item.get("etiqueta") == periodo:
+            item["etiqueta"] = fila["etiqueta"]
+    parcial_txt = _periodo_texto(periodo_parcial)
+    parcial = _mes_normalizado(parcial_txt) or parcial_txt or None
+    puntos = []
+    previo = None
+    for periodo in sorted(agrupado):
+        base = agrupado[periodo]
+        total, rec = base["total"], base["recuperadas"]
+        pct = round(rec / total * 100, 1) if total else None
+        pp = puntos_pp(pct, previo.get("efectividad_pct")) if previo else None
+        var_ing, var_ing_pct = (
+            variacion(total, previo.get("ingresadas")) if previo else (None, None)
+        )
+        var_rec, var_rec_pct = (
+            variacion(rec, previo.get("recolectadas")) if previo else (None, None)
+        )
+        es_parcial = bool(parcial and (periodo == parcial or _mes_normalizado(periodo) == parcial))
+        base_suficiente = bool(total and total >= (min_base or 0) and not es_parcial)
+        punto = {
+            "periodo": periodo,
+            "etiqueta": base["etiqueta"],
+            "ingresadas": total,
+            "recolectadas": rec,
+            "no_recolectadas": max(total - rec, 0),
+            "efectividad_pct": pct,
+            "pct": pct,
+            "variacion_pp": pp,
+            "variacion_ingresadas": var_ing,
+            "variacion_ingresadas_pct": var_ing_pct,
+            "variacion_recolectadas": var_rec,
+            "variacion_recolectadas_pct": var_rec_pct,
+            "base_suficiente": base_suficiente,
+            "parcial": es_parcial,
+        }
+        puntos.append(punto)
+        previo = {"efectividad_pct": pct, "ingresadas": total, "recolectadas": rec}
+
+    elegibles = [
+        p for p in puntos
+        if p.get("base_suficiente") and p.get("efectividad_pct") is not None
+    ]
+    mejor = max(elegibles, key=lambda p: p["efectividad_pct"]) if elegibles else None
+    peor = min(elegibles, key=lambda p: p["efectividad_pct"]) if elegibles else None
+    cambio_pp = None
+    cambio_promedio_pp = None
+    pendiente_pp_periodo = None
+    relevante = None
+    direccion = ""
+    if len(elegibles) >= 2:
+        cambio_pp = round(
+            elegibles[-1]["efectividad_pct"] - elegibles[0]["efectividad_pct"], 1
+        )
+        pasos = len(elegibles) - 1
+        cambio_promedio_pp = round(cambio_pp / pasos, 1) if pasos else None
+        ys = [p["efectividad_pct"] for p in elegibles]
+        xs = list(range(len(ys)))
+        media_x = sum(xs) / len(xs)
+        media_y = sum(ys) / len(ys)
+        sxx = sum((x - media_x) ** 2 for x in xs)
+        sxy = sum((x - media_x) * (y - media_y) for x, y in zip(xs, ys))
+        pendiente_pp_periodo = round(sxy / sxx, 2) if sxx else None
+        direccion = _direccion_tendencia(cambio_pp)
+        try:
+            relevante = abs(cambio_pp) >= float(umbral_pp or 0)
+        except (TypeError, ValueError):
+            relevante = None
+    total_ing = sum(p["ingresadas"] for p in elegibles)
+    total_rec = sum(p["recolectadas"] for p in elegibles)
+    faltantes = _periodos_faltantes(
+        [p["periodo"] for p in puntos], rango, granularidad
+    )
+    parcial_activo = parcial if any(p["parcial"] for p in puntos) else None
+    es_mes = str(granularidad or "").lower() == "mes"
+    return {
+        "granularidad": granularidad or "mes",
+        "puntos": puntos,
+        "tendencia": {
+            "direccion": direccion,
+            "cambio_pp": cambio_pp,
+            "cambio_promedio_pp": cambio_promedio_pp,
+            "pendiente_pp_periodo": pendiente_pp_periodo,
+            "relevante": relevante,
+            "umbral_pp": umbral_pp,
+            "promedio_ponderado": porcentaje(total_rec, total_ing),
+            "periodos": len(elegibles),
+        },
+        "mejor": _resumen_extremo(mejor),
+        "peor": _resumen_extremo(peor),
+        "periodos_faltantes": faltantes,
+        "meses_sin_datos": faltantes if es_mes else [],
+        "periodo_parcial": parcial_activo,
+        "mes_parcial": parcial_activo if es_mes else None,
+    }
+
+
+def serie_medida(
+    filas, min_base=0, rango=None, periodo_parcial=None, granularidad="mes"
+):
+    """Serie cronológica de una medida (conteo, monto o promedio) por período."""
+    agrupado = {}
+    for fila in filas or []:
+        if not isinstance(fila, dict):
+            continue
+        periodo = _periodo_texto(fila.get("periodo"))
+        if not periodo or not _periodo_en_rango(periodo, rango, granularidad):
+            continue
+        try:
+            valor = float(fila.get("valor") or 0)
+        except (TypeError, ValueError):
+            continue
+        item = agrupado.setdefault(
+            periodo,
+            {
+                "periodo": periodo,
+                "etiqueta": fila.get("etiqueta") or periodo,
+                "valor": 0.0,
+            },
+        )
+        item["valor"] += valor
+        if fila.get("etiqueta") and item.get("etiqueta") == periodo:
+            item["etiqueta"] = fila["etiqueta"]
+    parcial_txt = _periodo_texto(periodo_parcial)
+    parcial = _mes_normalizado(parcial_txt) or parcial_txt or None
+    puntos = []
+    previo = None
+    for periodo in sorted(agrupado):
+        base = agrupado[periodo]
+        valor = base["valor"]
+        if float(valor).is_integer():
+            valor = int(valor)
+        var_abs, var_pct = variacion(valor, previo) if previo is not None else (None, None)
+        es_parcial = bool(parcial and (periodo == parcial or _mes_normalizado(periodo) == parcial))
+        base_suficiente = bool(not es_parcial and (min_base <= 0 or valor >= min_base))
+        puntos.append(
+            {
+                "periodo": periodo,
+                "etiqueta": base["etiqueta"],
+                "valor": valor,
+                "variacion": var_abs,
+                "variacion_pct": var_pct,
+                "base_suficiente": base_suficiente,
+                "parcial": es_parcial,
+            }
+        )
+        previo = valor
+    elegibles = [p for p in puntos if p.get("base_suficiente")]
+    mejor = max(elegibles, key=lambda p: p["valor"]) if elegibles else None
+    peor = min(elegibles, key=lambda p: p["valor"]) if elegibles else None
+    cambio = None
+    cambio_pct = None
+    direccion = ""
+    if len(elegibles) >= 2:
+        cambio, cambio_pct = variacion(
+            elegibles[-1]["valor"], elegibles[0]["valor"]
+        )
+        direccion = _direccion_tendencia(
+            (cambio_pct if cambio_pct is not None else cambio), umbral=0.05
+        )
+    faltantes = _periodos_faltantes(
+        [p["periodo"] for p in puntos], rango, granularidad
+    )
+    parcial_activo = parcial if any(p["parcial"] for p in puntos) else None
+    es_mes = str(granularidad or "").lower() == "mes"
+    return {
+        "granularidad": granularidad or "mes",
+        "puntos": puntos,
+        "tendencia": {
+            "direccion": direccion,
+            "cambio": cambio,
+            "cambio_pct": cambio_pct,
+            "periodos": len(elegibles),
+        },
+        "mejor": _resumen_extremo(mejor, campo="valor"),
+        "peor": _resumen_extremo(peor, campo="valor"),
+        "periodos_faltantes": faltantes,
+        "meses_sin_datos": faltantes if es_mes else [],
+        "periodo_parcial": parcial_activo,
+        "mes_parcial": parcial_activo if es_mes else None,
+    }
 
 
 def extremos(filas, min_base=0):

@@ -324,6 +324,54 @@ class TestTenant(FrappeTestCase):
 		self.assertIn("preciovale", campos)
 		self.assertEqual(campos["preciovale"]["pct"], 100.0)
 
+	def test_nulos_como_empty_tampoco_cuentan_como_cobertura(self):
+		"""pendientes usa `is empty` además de `is null`: no debe avisar 0 %."""
+		res = ejecutar(
+			{
+				"doctype": "Pieza",
+				"fields": [],
+				"filters": {"fecha_hora_carga": ["between", "2026-10-01 00:00:00", "2026-10-19 23:59:59"]},
+				"aggregations": [
+					{
+						"func": "count",
+						"field": "*",
+						"alias": "pendientes",
+						"filtros": {
+							"id_estatus": ["is", "empty"],
+							"fecha_hora_recoleccion": ["is", "empty"],
+							"recolectable": ["=", 1],
+						},
+					},
+				],
+				"group_by": [],
+				"limit": 1,
+			},
+			"Administrator",
+			alcance="1",
+		)
+		campos = res["cobertura"]["campos"]
+		self.assertNotIn("id_estatus", campos)
+		self.assertNotIn("fecha_hora_recoleccion", campos)
+		self.assertNotIn("recolectable", campos)
+
+	def test_filtro_global_empty_tampoco_cuenta_como_cobertura(self):
+		res = ejecutar(
+			{
+				"doctype": "Pieza",
+				"fields": [],
+				"filters": {
+					"fecha_hora_carga": ["between", "2026-10-01 00:00:00", "2026-10-19 23:59:59"],
+					"id_estatus": ["is", "empty"],
+				},
+				"aggregations": [{"func": "count", "field": "*", "alias": "piezas"}],
+				"group_by": [],
+				"limit": 1,
+			},
+			"Administrator",
+			alcance="1",
+		)
+		self.assertNotIn("id_estatus", res["cobertura"]["campos"])
+
 	def test_usuario_sin_aseguradora_no_ve_nada(self):
 		frappe.set_user(USUARIO_GNP)
 		self.addCleanup(frappe.set_user, "Administrator")

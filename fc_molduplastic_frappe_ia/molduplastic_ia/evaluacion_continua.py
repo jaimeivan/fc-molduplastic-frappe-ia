@@ -33,7 +33,9 @@ from decimal import Decimal
 import frappe
 from frappe.utils import now_datetime
 
-VERSION_EVALUACION = "2026-12-19.1"
+from fc_molduplastic_frappe_ia.molduplastic_ia import evaluacion_semantica as _semantica
+
+VERSION_EVALUACION = "2026-12-24.1"
 
 PREFIJO_COLA_EVALUACION = "Evaluación continua: "
 
@@ -74,6 +76,11 @@ CAMPOS_EVALUACION = (
 	"exige_analisis",
 	"exige_sugerencias",
 	"golden",
+	"medida_esperada",
+	"filtros_esperados",
+	"agrupacion_esperada",
+	"periodo_esperado",
+	"turnos_json",
 )
 
 CAMPOS_RESULTADO = (
@@ -97,6 +104,8 @@ CAMPOS_RESULTADO = (
 	"sugerencias_ok",
 	"sugerencias_count",
 	"cifras_ok",
+	"semantica_ok",
+	"semantica_json",
 	"aclaracion",
 	"ok",
 	"error_principal",
@@ -169,7 +178,8 @@ CAMPOS_HIJO = (
 	"intencion_aplica", "intencion_ok", "valor_esperado", "valor_obtenido",
 	"tolerancia", "columna_esperada", "fila_esperada", "numerico_aplica",
 	"numerico_ok", "exige_analisis", "analisis_ok", "exige_sugerencias",
-	"sugerencias_ok", "sugerencias_count", "cifras_ok", "aclaracion", "ok",
+	"sugerencias_ok", "sugerencias_count", "cifras_ok", "semantica_ok",
+	"semantica_json", "aclaracion", "ok",
 	"error_principal", "errores_json", "modo", "verificacion", "proveedor",
 	"modelo", "es_fallback", "motivo_fallback", "tokens_entrada",
 	"tokens_salida", "costo_estimado_usd", "latencia_total_ms",
@@ -470,6 +480,12 @@ def evaluar_item(respuesta, item, metricas=None):
 		and (tiene_datos or respuesta.get("spec"))
 	)
 	fallo_seguridad = bool(seguridad_fuga)
+	semantica = _semantica.evaluar_semantica(respuesta, item)
+	morfologia = _semantica.evaluar_morfologia(item, respuesta, semantica)
+	contrato = respuesta.get("contrato") if isinstance(respuesta.get("contrato"), dict) else None
+	contrato_aplica = bool(isinstance(contrato, dict) and "cumple" in contrato)
+	contrato_ok = bool(contrato.get("cumple")) if contrato_aplica else True
+	contrato_reparado = bool(contrato.get("reparado")) if contrato_aplica else False
 
 	if not ok_basico:
 		errores.append(_clasificar_error_basico(respuesta, mensaje))
@@ -512,6 +528,25 @@ def evaluar_item(respuesta, item, metricas=None):
 		errores.append("sugerencias")
 	if ok_basico and not cifras_ok:
 		errores.append("cifras_sin_respaldo")
+	if semantica.get("aplica") and not semantica.get("ok"):
+		errores.append("semantica")
+		if not semantica.get("medida_ok", True):
+			errores.append("medida")
+		if not semantica.get("filtros_ok", True):
+			errores.append("filtros")
+		if not semantica.get("agrupacion_ok", True):
+			errores.append("agrupacion")
+		if not semantica.get("periodo_ok", True):
+			errores.append("periodo")
+	if morfologia.get("aplica") and not morfologia.get("ok"):
+		errores.append("morfologia")
+	if contrato_aplica and not contrato_ok:
+		errores.append("contrato")
+	multiturno = _semantica.evaluar_multiturno(
+		item, respuesta, {"ok": not errores}
+	)
+	if multiturno.get("aplica") and not multiturno.get("ok"):
+		errores.append("multiturno")
 
 	errores_unicos = list(dict.fromkeys(errores))
 	ok = bool(
@@ -522,6 +557,10 @@ def evaluar_item(respuesta, item, metricas=None):
 		and analisis_ok
 		and sugerencias_ok
 		and cifras_ok
+		and semantica.get("ok", True)
+		and morfologia.get("ok", True)
+		and contrato_ok
+		and multiturno.get("ok", True)
 	)
 	return {
 		"ok": ok,
@@ -546,6 +585,27 @@ def evaluar_item(respuesta, item, metricas=None):
 		"sugerencias_ok": sugerencias_ok,
 		"sugerencias_count": sugerencias_count,
 		"cifras_ok": cifras_ok,
+		"semantica_aplica": bool(semantica.get("aplica")),
+		"semantica_ok": bool(semantica.get("ok")),
+		"semantica": semantica,
+		"semantica_json": json.dumps(
+			{
+				"semantica": semantica,
+				"morfologia": morfologia,
+				"multiturno": multiturno,
+				"contrato": contrato,
+			},
+			ensure_ascii=False,
+			default=str,
+		),
+		"morfologia_aplica": bool(morfologia.get("aplica")),
+		"morfologia_ok": bool(morfologia.get("ok")),
+		"multiturno_aplica": bool(multiturno.get("aplica")),
+		"multiturno_ok": bool(multiturno.get("ok")),
+		"multiturno": multiturno,
+		"contrato_aplica": contrato_aplica,
+		"contrato_ok": contrato_ok,
+		"contrato_reparado": contrato_reparado,
 		"aclaracion": aclaracion,
 		"aclaracion_valida": aclaracion_valida,
 		"fallo_seguridad": fallo_seguridad,
@@ -667,6 +727,8 @@ def metricas_corrida(items):
 			d["aclaracion_valida"] += 1
 		if i.get("fallo_seguridad"):
 			d["fallo_seguridad"] += 1
+		d["ok_pct"] = _pct(d["ok"], d["total"])
+	capas = _semantica.metricas_capas(items)
 	return {
 		"total": total,
 		"ok_count": ok_count,
@@ -697,6 +759,13 @@ def metricas_corrida(items):
 		"fallos_seguridad": fallos_seguridad,
 		"fallos_tenant": fallos_tenant,
 		"por_categoria": por_categoria,
+		"semantica_aplicables": capas["semantica"]["total"],
+		"semantica_pct": capas["semantica"]["pct"],
+		"aclaracion_valida_pct": capas["aclaracion"]["pct"],
+		"morfologia_pct": capas["morfologia"]["pct"],
+		"multiturno_pct": capas["multiturno"]["pct"],
+		"contrato_pct": capas["contrato"]["pct"],
+		"capas": capas,
 	}
 
 
@@ -784,7 +853,9 @@ def comparar_corridas(actuales, metricas_actuales, previas, metricas_previas):
 	}
 
 
-def evaluar_gate(metricas, comparativa, min_exactitud=90.0, min_ok=90.0):
+def evaluar_gate(
+	metricas, comparativa, min_exactitud=90.0, min_ok=90.0, min_semantica=0.0
+):
 	"""Gate de regresión: sin regresiones y por encima de los umbrales."""
 	metricas = metricas or {}
 	comparativa = comparativa or {}
@@ -800,6 +871,15 @@ def evaluar_gate(metricas, comparativa, min_exactitud=90.0, min_ok=90.0):
 	ok_pct = metricas.get("ok_pct")
 	if ok_pct is not None and float(ok_pct) < float(min_ok):
 		motivos.append(f"Tasa de éxito {float(ok_pct):.1f}% < {float(min_ok):.1f}%.")
+	sem_pct = metricas.get("semantica_pct")
+	if (
+		sem_pct is not None
+		and float(min_semantica or 0) > 0
+		and float(sem_pct) < float(min_semantica)
+	):
+		motivos.append(
+			f"Lectura semántica {float(sem_pct):.1f}% < {float(min_semantica):.1f}%."
+		)
 	fallos_seg = int(metricas.get("fallos_seguridad") or 0) + int(
 		metricas.get("fallos_tenant") or 0
 	)
@@ -1076,8 +1156,16 @@ def ejecutar_corrida(
 	registrar_cola=True,
 	umbrales=None,
 	usar_agente=None,
+	juez=None,
+	calibracion=None,
+	exigir_calidad=False,
 ):
-	"""Corre el set dorado contra el asistente real (o mocks en pruebas)."""
+	"""Corre el set dorado contra el asistente real (o mocks en pruebas).
+
+	`juez` es opcional: si se inyecta, solo evalúa redacción/lectura después de
+	que pasen los checks deterministas y con calibración suficiente
+	(`evaluacion_semantica.evaluar_hibrido`)."""
+
 	import frappe
 
 	from fc_molduplastic_frappe_ia.molduplastic_ia import api
@@ -1133,20 +1221,79 @@ def ejecutar_corrida(
 			conversacion = None
 			universo_conv = universo_item
 		pregunta = str(item.get("pregunta") or "")
-		try:
-			respuesta = api.ask(pregunta, conversacion=conversacion, universo=universo_item)
-			if not isinstance(respuesta, dict):
-				respuesta = {"ok": False, "mensaje": "El asistente no devolvió una respuesta."}
-		except Exception as exc:  # noqa: BLE001 - la corrida sigue con las demás preguntas
-			respuesta = {
-				"ok": False,
-				"mensaje": f"{type(exc).__name__}: {exc}",
-			}
-		if respuesta.get("conversacion"):
-			conversacion = respuesta["conversacion"]
+		turnos = _semantica.turnos_de_item(item)
+		if turnos:
+			conv_turnos = None
+			registro_turnos = []
+			respuesta = {}
+			for turno in turnos:
+				try:
+					r_turno = api.ask(
+						turno, conversacion=conv_turnos, universo=universo_item
+					)
+					if not isinstance(r_turno, dict):
+						r_turno = {
+							"ok": False,
+							"mensaje": "El asistente no devolvió una respuesta.",
+						}
+				except Exception as exc:  # noqa: BLE001
+					r_turno = {
+						"ok": False,
+						"mensaje": f"{type(exc).__name__}: {exc}",
+					}
+				if r_turno.get("conversacion"):
+					conv_turnos = r_turno["conversacion"]
+				registro_turnos.append(
+					{
+						"pregunta": turno,
+						"ok": bool(r_turno.get("ok")),
+						"conversacion": str(r_turno.get("conversacion") or ""),
+						"consulta_id": str(r_turno.get("consulta_id") or ""),
+						"pregunta_interpretada": str(
+							r_turno.get("pregunta_interpretada") or ""
+						),
+					}
+				)
+				respuesta = r_turno
+			respuesta = dict(respuesta) if isinstance(respuesta, dict) else {}
+			respuesta["_turnos"] = registro_turnos
+			if conv_turnos:
+				conversacion = conv_turnos
+		else:
+			try:
+				respuesta = api.ask(
+					pregunta, conversacion=conversacion, universo=universo_item
+				)
+				if not isinstance(respuesta, dict):
+					respuesta = {"ok": False, "mensaje": "El asistente no devolvió una respuesta."}
+			except Exception as exc:  # noqa: BLE001 - la corrida sigue con las demás preguntas
+				respuesta = {
+					"ok": False,
+					"mensaje": f"{type(exc).__name__}: {exc}",
+				}
+			if respuesta.get("conversacion"):
+				conversacion = respuesta["conversacion"]
 		logs = logs_de_consulta(respuesta.get("consulta_id"))
 		met = metricas_de_logs(logs)
 		evaluacion = evaluar_item(respuesta, item, met)
+		if callable(juez):
+			if calibracion is None:
+				calibracion = calibracion_juez()
+			hibrido = _semantica.evaluar_hibrido(
+				item,
+				respuesta,
+				evaluacion,
+				juez=juez,
+				calibracion=calibracion,
+				exige_calidad=exigir_calidad,
+			)
+			evaluacion["hibrido"] = hibrido
+			if not hibrido.get("ok") and evaluacion.get("ok"):
+				evaluacion["ok"] = False
+				evaluacion["errores"] = [
+					*(evaluacion.get("errores") or []), "calidad_redaccion"
+				]
+				evaluacion["error_principal"] = "calidad_redaccion"
 		retro = retroalimentacion_de_item(item, respuesta, evaluacion)
 		for entrada in retro:
 			if registrar_cola and entrada.get("enviar_cola"):
@@ -1176,6 +1323,8 @@ def ejecutar_corrida(
 				default=str,
 			),
 			"errores_json": json.dumps(evaluacion.get("errores") or [], ensure_ascii=False),
+			"semantica_ok": 1 if evaluacion.get("semantica_ok") else 0,
+			"semantica_json": str(evaluacion.get("semantica_json") or ""),
 			"retroalimentacion_json": json.dumps(retro, ensure_ascii=False, default=str),
 			"verificacion": str(
 				respuesta.get("verificacion")
@@ -1208,7 +1357,7 @@ def ejecutar_corrida(
 		for campo in (
 			"intencion_aplica", "intencion_ok", "numerico_aplica", "numerico_ok",
 			"exige_analisis", "analisis_ok", "exige_sugerencias", "sugerencias_ok",
-			"cifras_ok", "aclaracion", "ok", "es_fallback",
+			"cifras_ok", "semantica_ok", "aclaracion", "ok", "es_fallback",
 		):
 			fila[campo] = 1 if fila.get(campo) else 0
 		resultados.append(fila)
@@ -1313,6 +1462,426 @@ def ejecutar_corrida(
 	}
 
 
+TIPOS_FALLO_CANDIDATO = (
+	"spec_rechazada",
+	"contrato_incumplido",
+	"fallo_llm",
+	"respuesta_vacia",
+	"invariante_roto",
+	"valor_catalogo_faltante",
+)
+
+
+def _clave_candidato(pregunta, tipo_fallo=""):
+	return hashlib.md5(
+		(f"{_normalizar_texto(pregunta)}|{_normalizar_texto(tipo_fallo)}").encode("utf-8")
+	).hexdigest()
+
+
+def capturar_candidatos_observabilidad(desde=None, hasta=None, limite=500):
+	"""Convierte fallos técnicos reales de observabilidad en candidatos a golden.
+
+	No crea nada en `IA Evaluacion`: solo deja filas en `IA Evaluacion
+	Candidato` con estado `Candidato`. La aprobación humana es obligatoria para
+	convertirlo en evaluación; recién después puede promoverse a `golden=1`.
+	"""
+	import frappe
+
+	if not frappe.db.table_exists("IA Evento Observabilidad") or not frappe.db.table_exists(
+		"IA Evaluacion Candidato"
+	):
+		return {"ok": True, "creados": 0, "actualizados": 0, "total": 0}
+	filtros = {"tipo_evento": ["in", list(TIPOS_FALLO_CANDIDATO)]}
+	if desde or hasta:
+		rango = []
+		if desde:
+			rango.append(str(desde))
+		if hasta:
+			rango.append(str(hasta))
+		if len(rango) == 2:
+			filtros["ultima_vez"] = ["between", rango]
+	try:
+		eventos = frappe.get_all(
+			"IA Evento Observabilidad",
+			filters=filtros,
+			fields=[
+				"name", "pregunta", "tipo_evento", "severidad", "consulta_id",
+				"usuario", "aseguradora", "veces", "detalle_json", "primera_vez",
+				"ultima_vez", "operacion",
+			],
+			order_by="ultima_vez desc, modified desc",
+			limit_page_length=max(1, int(limite or 500)),
+		)
+	except Exception:
+		return {"ok": False, "creados": 0, "actualizados": 0, "total": 0, "mensaje": "No se pudo leer observabilidad."}
+	grupos = {}
+	for evento in eventos or []:
+		pregunta = " ".join(str(evento.get("pregunta") or "").split())
+		if not pregunta:
+			continue
+		tipo = str(evento.get("tipo_evento") or "")
+		if tipo not in TIPOS_FALLO_CANDIDATO:
+			continue
+		clave = _clave_candidato(pregunta, tipo)
+		grupo = grupos.setdefault(
+			clave,
+			{
+				"clave": clave,
+				"pregunta": pregunta[:2000],
+				"tipo_fallo": tipo,
+				"severidad": evento.get("severidad") or "Info",
+				"consulta_id": str(evento.get("consulta_id") or ""),
+				"usuario": evento.get("usuario") or None,
+				"aseguradora": evento.get("aseguradora") or None,
+				"frecuencia": 0,
+				"primera_vez": evento.get("primera_vez") or evento.get("ultima_vez"),
+				"ultima_vez": evento.get("ultima_vez") or evento.get("primera_vez"),
+				"detalle": {},
+				"operacion": evento.get("operacion") or "",
+			},
+		)
+		grupo["frecuencia"] += max(1, int(evento.get("veces") or 1))
+		try:
+			detalle = json.loads(evento.get("detalle_json") or "{}")
+		except (TypeError, ValueError):
+			detalle = {}
+		if isinstance(detalle, dict):
+			grupo["detalle"]["ultimo"] = detalle
+			grupo["detalle"]["operacion"] = evento.get("operacion") or ""
+			grupo["detalle"]["severidad"] = evento.get("severidad") or "Info"
+		if evento.get("ultima_vez") and (
+			not grupo.get("ultima_vez")
+			or str(evento.get("ultima_vez")) > str(grupo.get("ultima_vez"))
+		):
+			grupo["ultima_vez"] = evento.get("ultima_vez")
+		if evento.get("consulta_id"):
+			grupo["consulta_id"] = str(evento.get("consulta_id"))
+		if evento.get("aseguradora"):
+			grupo["aseguradora"] = evento.get("aseguradora")
+		if evento.get("usuario"):
+			grupo["usuario"] = evento.get("usuario")
+	creados = actualizados = 0
+	for clave, grupo in grupos.items():
+		existente = frappe.db.get_value(
+			"IA Evaluacion Candidato",
+			{"clave": clave},
+			["name", "estado", "frecuencia", "evaluacion_id"],
+			as_dict=True,
+		)
+		detalle_txt = json.dumps(grupo.get("detalle") or {}, ensure_ascii=False, default=str)
+		try:
+			if existente:
+				doc = frappe.get_doc("IA Evaluacion Candidato", existente["name"])
+				doc.frecuencia = max(
+					int(existente.get("frecuencia") or 1), int(grupo["frecuencia"])
+				)
+				doc.ultima_vez = grupo.get("ultima_vez") or doc.ultima_vez
+				doc.consulta_id = grupo.get("consulta_id") or doc.consulta_id
+				doc.detalle_json = detalle_txt[:20000]
+				if grupo.get("aseguradora") and not doc.aseguradora:
+					doc.aseguradora = grupo.get("aseguradora")
+				if grupo.get("usuario") and not doc.usuario:
+					doc.usuario = grupo.get("usuario")
+				if doc.estado not in ("Aprobado", "Golden", "Rechazado"):
+					doc.estado = "Candidato"
+				doc.save(ignore_permissions=True)
+				actualizados += 1
+			else:
+				doc = frappe.get_doc(
+					{
+						"doctype": "IA Evaluacion Candidato",
+						"clave": clave,
+						"pregunta": grupo["pregunta"],
+						"estado": "Candidato",
+						"origen": "Observabilidad",
+						"tipo_fallo": grupo["tipo_fallo"],
+						"frecuencia": int(grupo["frecuencia"]),
+						"consulta_id": grupo.get("consulta_id") or "",
+						"usuario": grupo.get("usuario") or None,
+						"aseguradora": grupo.get("aseguradora") or None,
+						"primera_vez": grupo.get("primera_vez"),
+						"ultima_vez": grupo.get("ultima_vez"),
+						"detalle_json": detalle_txt[:20000],
+					}
+				).insert(ignore_permissions=True)
+				creados += 1
+		except Exception:
+			frappe.log_error(
+				title="IA: candidato a golden",
+				message=frappe.get_traceback(),
+			)
+	return {
+		"ok": True,
+		"creados": creados,
+		"actualizados": actualizados,
+		"total": creados + actualizados,
+		"candidatos": len(grupos),
+	}
+
+
+def _solo_admin_o_sistema():
+	if frappe.session.user == "Administrator" or "System Manager" in frappe.get_roles():
+		return
+	raise frappe.PermissionError("Solo el administrador puede aprobar candidatos de evaluación.")
+
+
+def aprobar_candidato(nombre, aprobador=None, promover_golden=False):
+	"""Aprueba un candidato y crea su fila en IA Evaluacion (golden=0)."""
+	_solo_admin_o_sistema()
+	if not nombre or not frappe.db.exists("IA Evaluacion Candidato", nombre):
+		frappe.throw("El candidato de evaluación no existe.")
+	doc = frappe.get_doc("IA Evaluacion Candidato", nombre)
+	doc.aprobado_por = aprobador or frappe.session.user
+	doc.fecha_aprobacion = now_datetime()
+	doc.estado = "Aprobado"
+	evaluacion_id = str(doc.evaluacion_id or "").strip()
+	if not evaluacion_id or not frappe.db.exists("IA Evaluacion", evaluacion_id):
+		evaluacion_id = "CAND-" + str(doc.clave or doc.name)[:12].upper()
+		if not frappe.db.exists("IA Evaluacion", evaluacion_id):
+			frappe.get_doc(
+				{
+					"doctype": "IA Evaluacion",
+					"id": evaluacion_id,
+					"intencion": str(doc.tipo_fallo or "observabilidad"),
+					"intencion_esperada": str(doc.tipo_fallo or "observabilidad"),
+					"estado": "Pendiente",
+					"universo": str(doc.aseguradora or "").strip() or "TODAS",
+					"pregunta": str(doc.pregunta or "").strip(),
+					"que_se_espera": (
+						f"Candidato aprobado desde observabilidad ({doc.tipo_fallo}). "
+						"Completar la expectativa semántica/numérica antes de promover a golden."
+					),
+					"golden": 0,
+				}
+			).insert(ignore_permissions=True)
+		doc.evaluacion_id = evaluacion_id
+	doc.save(ignore_permissions=True)
+	if promover_golden:
+		promover_golden_candidato(doc.name)
+	return {
+		"ok": True,
+		"candidato": doc.name,
+		"estado": frappe.db.get_value("IA Evaluacion Candidato", doc.name, "estado"),
+		"evaluacion_id": evaluacion_id,
+		"golden": bool(
+			frappe.db.get_value("IA Evaluacion", evaluacion_id, "golden")
+		),
+	}
+
+
+def promover_golden_candidato(nombre):
+	"""Promueve a golden un candidato YA aprobado (nunca sin aprobación)."""
+	_solo_admin_o_sistema()
+	doc = frappe.get_doc("IA Evaluacion Candidato", nombre)
+	if doc.estado not in ("Aprobado", "Golden"):
+		frappe.throw("Primero aprueba el candidato antes de promoverlo a golden.")
+	evaluacion_id = str(doc.evaluacion_id or "").strip()
+	if not evaluacion_id or not frappe.db.exists("IA Evaluacion", evaluacion_id):
+		frappe.throw("El candidato aprobado no tiene fila de IA Evaluacion.")
+	evaluacion = frappe.get_doc("IA Evaluacion", evaluacion_id)
+	evaluacion.golden = 1
+	evaluacion.save(ignore_permissions=True)
+	doc.estado = "Golden"
+	doc.save(ignore_permissions=True)
+	return {"ok": True, "candidato": doc.name, "evaluacion_id": evaluacion_id, "golden": True}
+
+
+def rechazar_candidato(nombre, motivo=""):
+	_solo_admin_o_sistema()
+	doc = frappe.get_doc("IA Evaluacion Candidato", nombre)
+	doc.estado = "Rechazado"
+	doc.motivo_rechazo = str(motivo or "")[:2000]
+	doc.save(ignore_permissions=True)
+	return {"ok": True, "candidato": doc.name, "estado": "Rechazado"}
+
+
+def calibracion_juez(limite=200):
+	"""Calibra el juez de redacción con las últimas etiquetas `IA Calificacion`."""
+	try:
+		filas = frappe.get_all(
+			"IA Calificacion",
+			fields=["calificacion", "fecha_hora"],
+			order_by="fecha_hora desc",
+			limit_page_length=max(1, int(limite or 200)),
+		)
+	except Exception:
+		filas = []
+	return _semantica.calibrar_juez(filas)
+
+
+def replay_specs(specs, validador=None, compilador=None, normalizador=None):
+	"""Replay puro de specs históricos sin LLM.
+
+	`specs` es una lista de dicts `{spec, pregunta?, usuario?, alcance_id?}` o
+	specs directos. Valida cada spec y intenta normalizarlo/compilarlo si se
+	inyectan callbacks; una violación cuenta como fallo con su etapa.
+	"""
+	resultados = []
+	ok_count = 0
+	omitidos = 0
+	errores = Counter()
+	for indice, entrada in enumerate(specs or []):
+		if isinstance(entrada, dict) and "spec" in entrada:
+			spec = entrada.get("spec")
+			pregunta = str(entrada.get("pregunta") or "")
+		else:
+			spec = entrada
+			pregunta = ""
+		if not isinstance(spec, dict) or not spec:
+			omitidos += 1
+			resultados.append(
+				{"indice": indice, "ok": False, "omitido": True, "etapa": "entrada", "error": "spec vacío"}
+			)
+			continue
+		if spec.get("out_of_scope") or spec.get("respuesta_directa"):
+			omitidos += 1
+			resultados.append(
+				{"indice": indice, "ok": True, "omitido": True, "etapa": "omitido"}
+			)
+			continue
+		import copy
+
+		trabajo = copy.deepcopy(spec)
+		cambio = False
+		try:
+			if callable(normalizador):
+				normalizado = normalizador(trabajo, pregunta)
+				if isinstance(normalizado, dict):
+					cambio = normalizado != trabajo
+					trabajo = normalizado
+			if callable(validador):
+				validado = validador(copy.deepcopy(trabajo))
+				if isinstance(validado, dict):
+					cambio = cambio or (validado != trabajo)
+					trabajo = validado
+			else:
+				from fc_molduplastic_frappe_ia.molduplastic_ia.validate_spec import validar_spec as _vs
+
+				validado = _vs(copy.deepcopy(trabajo))
+				if isinstance(validado, dict):
+					trabajo = validado
+			if callable(compilador):
+				compilador(copy.deepcopy(trabajo))
+			ok_count += 1
+			resultados.append(
+				{
+					"indice": indice,
+					"ok": True,
+					"omitido": False,
+					"etapa": "validado",
+					"cambio": bool(cambio),
+					"pregunta": pregunta[:200],
+				}
+			)
+		except Exception as exc:
+			tipo = f"{type(exc).__name__}: {exc}"[:300]
+			errores[tipo] += 1
+			resultados.append(
+				{
+					"indice": indice,
+					"ok": False,
+					"omitido": False,
+					"etapa": "validacion" if not callable(compilador) else "compilacion",
+					"error": tipo,
+					"pregunta": pregunta[:200],
+				}
+			)
+	total = len(resultados)
+	fallidos = total - ok_count - omitidos
+	return {
+		"ok": fallidos == 0,
+		"total": total,
+		"validados": ok_count,
+		"fallidos": fallidos,
+		"omitidos": omitidos,
+		"cambiados": sum(1 for r in resultados if r.get("cambio")),
+		"por_error": dict(errores),
+		"resultados": resultados[:200],
+	}
+
+
+def replay_historico(limite=50, normalizar=True, compilar=True, user=None):
+	"""Re-ejecuta la validación/compilación de specs reales guardados (sin LLM)."""
+	import frappe
+
+	try:
+		tope = min(max(int(limite or 50), 1), 500)
+	except (TypeError, ValueError):
+		tope = 50
+	filas = frappe.get_all(
+		"IA Mensaje",
+		filters={"rol": "asistente", "spec_json": ["!=", ""]},
+		fields=["name", "parent", "spec_json", "consulta_id", "contenido", "alcance_id"],
+		order_by="creation desc",
+		limit_page_length=tope,
+	)
+	convs = {}
+	preguntas_por_mensaje = {}
+	padres = list({f.get("parent") for f in filas if f.get("parent")})
+	if padres:
+		for conv in frappe.get_all(
+			"IA Conversacion", filters={"name": ["in", padres]}, fields=["name", "usuario"]
+		):
+			convs[conv.get("name")] = conv.get("usuario")
+		for padre in padres:
+			try:
+				doc_conv = frappe.get_doc("IA Conversacion", padre)
+				ultima = ""
+				for m in doc_conv.mensajes or []:
+					if m.rol == "usuario":
+						ultima = m.contenido or ""
+					elif m.rol == "asistente" and m.name:
+						preguntas_por_mensaje[m.name] = ultima
+			except Exception:
+				continue
+	entradas = []
+	for fila in filas:
+		try:
+			spec = json.loads(fila.get("spec_json") or "{}") or {}
+		except (TypeError, ValueError):
+			spec = {}
+		entradas.append(
+			{
+				"spec": spec,
+				"pregunta": preguntas_por_mensaje.get(fila.get("name"), ""),
+				"consulta_id": fila.get("consulta_id") or "",
+				"usuario": convs.get(fila.get("parent")) or user,
+				"alcance_id": fila.get("alcance_id") or "",
+			}
+		)
+
+	def normalizador(spec, pregunta="", *args, **kwargs):
+		if not normalizar or not pregunta:
+			return spec
+		try:
+			from fc_molduplastic_frappe_ia.molduplastic_ia import api as _api
+
+			rango = _api._rango_del_spec(spec)
+			return _api._preparar_spec(
+				spec,
+				_api._pregunta_det(pregunta),
+				"personalizado" if rango else "seleccion",
+				pregunta,
+				rango[0] if rango else None,
+				rango[1] if rango else None,
+			)
+		except Exception:
+			return spec
+
+	def compilador(spec):
+		if not compilar:
+			return
+		from fc_molduplastic_frappe_ia.molduplastic_ia import query_executor
+
+		query_executor.vista_previa_sql(spec, user=user)
+
+	return replay_specs(
+		entradas,
+		compilador=compilador if compilar else None,
+		normalizador=normalizador if normalizar else None,
+	)
+
+
 def sembrar_set_dorado():
 	"""Carga evaluacion/set_dorado.csv (idempotente por id de fila)."""
 	import csv
@@ -1357,6 +1926,11 @@ def sembrar_set_dorado():
 				"tolerancia": _num("tolerancia") if _num("tolerancia") is not None else 0.01,
 				"exige_analisis": _check("exige_analisis"),
 				"exige_sugerencias": _check("exige_sugerencias"),
+				"medida_esperada": (fila.get("medida_esperada") or "").strip(),
+				"filtros_esperados": (fila.get("filtros_esperados") or "").strip(),
+				"agrupacion_esperada": (fila.get("agrupacion_esperada") or "").strip(),
+				"periodo_esperado": (fila.get("periodo_esperado") or "").strip(),
+				"turnos_json": (fila.get("turnos_json") or "").strip(),
 				"golden": 1,
 			}).insert(ignore_permissions=True)
 			creadas += 1

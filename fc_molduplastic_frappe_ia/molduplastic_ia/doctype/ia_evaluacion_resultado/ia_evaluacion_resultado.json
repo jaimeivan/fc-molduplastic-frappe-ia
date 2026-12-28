@@ -26,6 +26,8 @@
   "cifras_ok",
   "aclaracion",
   "ok",
+  "semantica_json",
+  "semantica_ok",
   "error_principal",
   "errores_json",
   "modo",
@@ -291,12 +293,24 @@
    "fieldname": "retroalimentacion_json",
    "fieldtype": "Long Text",
    "label": "Retroalimentación JSON"
+  },
+  {
+   "default": "0",
+   "fieldname": "semantica_ok",
+   "fieldtype": "Check",
+   "in_list_view": 1,
+   "label": "Semántica OK"
+  },
+  {
+   "fieldname": "semantica_json",
+   "fieldtype": "Long Text",
+   "label": "Evaluación semántica (JSON)"
   }
  ],
  "index_web_pages_for_search": 0,
  "istable": 1,
  "links": [],
- "modified": "2026-12-19 23:00:00.000000",
+ "modified": "2026-12-24 23:30:00.000000",
  "modified_by": "Administrator",
  "module": "Molduplastic IA",
  "name": "IA Evaluacion Resultado",

@@ -26,6 +26,13 @@ import unicodedata
 
 from fc_molduplastic_frappe_ia.molduplastic_ia import medidas as _medidas
 from fc_molduplastic_frappe_ia.molduplastic_ia import reglas as _reglas
+from fc_molduplastic_frappe_ia.molduplastic_ia import estatus_semantico as _estatus
+from fc_molduplastic_frappe_ia.molduplastic_ia.modelo_semantico import (
+	ALIAS_MEDIDA,
+	CAMPO_DE_MEDIDA,
+	MEDIDAS_LISTADO,
+	MEDIDAS_RESUMEN,
+)
 
 # Única fuente de verdad de conceptos y campos por DocType (reglas.py).
 CONCEPTO_A_CAMPO = _reglas.CONCEPTO_A_CAMPO
@@ -46,38 +53,6 @@ CAMPOS_DE_FECHA = (
 	"fechaentrega",
 )
 
-MEDIDAS_RESUMEN = ("ingresadas", "recolectadas", "no_recolectadas", "pendientes")
-
-# Medidas que se calculan sobre el mismo campo que una dimensión del catálogo.
-# Si la pregunta pide la medida (p. ej. “siniestros” = COUNT DISTINCT siniestro)
-# no se exige agrupar además por ese campo: hacerlo parte cada grupo en uno y
-# repite el valor de la dimensión principal (bug de 534 filas por estado).
-CAMPO_DE_MEDIDA = {
-	"siniestros": "siniestro",
-}
-
-# Alternativas de alias que satisfacen cada medida en el resultado del SQL.
-ALIAS_MEDIDA = {
-	"piezas": (("piezas", "ingresadas", "total"),),
-	"ingresadas": (("piezas", "ingresadas", "total"),),
-	"recolectadas": (("recolectadas", "recuperadas"),),
-	"no_recolectadas": (("no_recolectadas", "no_recuperadas"),),
-	"pendientes": (("pendientes",),),
-	"no_localizadas": (("no_localizadas",),),
-	"siniestros": (("siniestros",),),
-	"efectividad": (("total",), ("recolectadas", "recuperadas")),
-	"precio_total": (("precios", "valor", "valor_pendientes"),),
-	"precio_promedio": (("precio_promedio", "promedio"),),
-}
-
-MEDIDAS_LISTADO = {
-	"piezas",
-	"ingresadas",
-	"recolectadas",
-	"no_recolectadas",
-	"pendientes",
-	"no_localizadas",
-}
 
 _CAMPOS_ALIAS_PARTE = ("parte_pieza", "piezades")
 _CAMPOS_ALIAS_PRODUCTO = ("marca", "tipo", "taller_asignado")
@@ -185,6 +160,17 @@ def construir_marco(
 	proyeccion_explicita = proyeccion_des or proyeccion_interp
 	proyeccion = list(proyeccion_explicita)
 	proyeccion_canonica = False
+	medidas_solicitadas = _medidas.canonizar_lista(
+		des.get("medidas_solicitadas") or []
+	)
+	if (
+		len(medidas_solicitadas) >= 2
+		and not proyeccion_explicita
+		and presentacion not in ("resumen", "resumen_agrupado")
+	):
+		# Una enumeración de medidas es una tabla de medidas; nunca un listado
+		# de piezas ni una cifra suelta, aunque el verbo sea «dame».
+		presentacion = "tabla"
 	texto_marco = _sin_acentos(des.get("texto") or "")
 	es_detalle = "detall" in texto_marco or "todas las categorias" in texto_marco
 	if (
@@ -209,6 +195,8 @@ def construir_marco(
 		# La proyección canónica no vuelve "explícitas" las medidas: las
 		# obligaciones del resumen siguen siendo las de MEDIDAS_RESUMEN.
 		medidas_explicitas = []
+	elif len(medidas_solicitadas) >= 2:
+		medidas_explicitas = list(medidas_solicitadas)
 	elif medida_des not in (None, "", "otra") and "medida" not in abiertos:
 		medidas_explicitas.append(medida_des)
 	else:
@@ -286,6 +274,7 @@ def construir_marco(
 		"proyeccion_expandida": _medidas.expandir_proyeccion(proyeccion),
 		"supuestos_proyeccion": _medidas.supuestos_de_proyeccion(proyeccion),
 		"medidas": medidas,
+		"medidas_solicitadas": medidas_solicitadas,
 		"medidas_explicitas": medidas_explicitas,
 		"medidas_resumen": medidas_resumen,
 		"dimensiones": dimensiones_marco,
@@ -491,6 +480,11 @@ def _filtro_en_interpretacion(filtros, obligacion):
 		if concepto == "estado":
 			if _valor_estado_canonico(filtro.get("valor")) == _valor_estado_canonico(valor):
 				return True
+		if concepto == "estatus":
+			tipo_f, clave_f = _estatus.normalizar_valor_estatus(filtro.get("valor"))
+			tipo_o, clave_o = _estatus.normalizar_valor_estatus(valor)
+			if tipo_f and tipo_f == tipo_o and clave_f == clave_o:
+				return True
 		if _norm_valor(filtro.get("valor")) == _norm_valor(valor):
 			return True
 	return False
@@ -618,6 +612,34 @@ def _condicion_contiene_valor(cond, valor):
 	return _norm_valor(cond[1]) == objetivo
 
 
+def _valor_parte_normalizado(texto):
+	"""FAROS/FARO/MOTORES/MOTOR: misma categoría aunque cambie el plural."""
+	valor = _norm_valor(texto).strip("%")
+	for sufijo in ("es", "s"):
+		if valor.endswith(sufijo) and len(valor) - len(sufijo) >= 3:
+			return valor[: -len(sufijo)]
+	return valor
+
+
+def _condicion_contiene_valor_parte(cond, valor):
+	objetivo = _valor_parte_normalizado(valor)
+	if not isinstance(cond, list):
+		return _valor_parte_normalizado(cond) == objetivo
+	if cond and isinstance(cond[0], list):
+		return any(_condicion_contiene_valor_parte(c, valor) for c in cond)
+	if len(cond) < 2:
+		return False
+	op = cond[0]
+	if op in ("in", "not_in", "in_like") and isinstance(cond[1], list):
+		return any(_valor_parte_normalizado(v) == objetivo for v in cond[1])
+	if op in ("like", "not_like"):
+		patron = _valor_parte_normalizado(cond[1])
+		return patron == objetivo or objetivo.startswith(patron)
+	if isinstance(cond[1], dict):
+		return False
+	return _valor_parte_normalizado(cond[1]) == objetivo
+
+
 def _campo_obligacion(concepto, doctype):
 	campo = campo_de_concepto(concepto, doctype)
 	if campo:
@@ -627,25 +649,90 @@ def _campo_obligacion(concepto, doctype):
 	return concepto
 
 
+def _condicion_es_vacia(cond):
+	if isinstance(cond, list) and len(cond) >= 2:
+		if isinstance(cond[0], list):
+			return any(_condicion_es_vacia(c) for c in cond)
+		return (
+			str(cond[0]).lower() == "is"
+			and str(cond[1]).lower() in ("empty", "null")
+		)
+	return False
+
+
+def _campo_satisface_condicion(filtros, campo, requerida):
+	if not isinstance(filtros, dict) or campo not in filtros:
+		return False
+	actual = filtros.get(campo)
+	if _condicion_es_vacia(requerida):
+		return _condicion_es_vacia(actual)
+	return any(
+		_condicion_contiene_valor(actual, valor)
+		for valor in _valores_de_condicion(requerida)
+	)
+
+
+def _filtro_estatus_en_spec(spec, obligacion):
+	"""Equivalencia semántica de estatus: catálogo, alias o pseudovalor."""
+	valor = obligacion.get("valor")
+	tipo, clave = _estatus.normalizar_valor_estatus(valor)
+	if not tipo:
+		return None
+	conjuntos = [spec.get("filters") or {}]
+	for agg in spec.get("aggregations") or []:
+		if isinstance(agg, dict) and isinstance(agg.get("filtros"), dict):
+			conjuntos.append(agg.get("filtros"))
+	if tipo == "pseudovalor":
+		requeridos = _estatus.filtros_de_valor(clave) or {}
+		for filtros in conjuntos:
+			if requeridos and all(
+				_campo_satisface_condicion(filtros, campo, cond)
+				for campo, cond in requeridos.items()
+			):
+				return True
+		return False
+	etiqueta = _estatus.etiqueta_valor(clave)
+	for filtros in conjuntos:
+		cond = filtros.get("id_estatus") if isinstance(filtros, dict) else None
+		if cond is None:
+			continue
+		if _condicion_contiene_valor(cond, clave) or _condicion_contiene_valor(cond, etiqueta):
+			return True
+	return False
+
+
 def _filtro_en_spec(spec, obligacion):
 	concepto = obligacion.get("concepto")
 	valor = obligacion.get("valor")
 	doctype = spec.get("doctype") or "Pieza"
+	if concepto == "estatus":
+		resultado = _filtro_estatus_en_spec(spec, obligacion)
+		if resultado is not None:
+			return resultado
 	campos = [_campo_obligacion(concepto, doctype)]
 	if concepto == "parte" and doctype == "Pieza":
 		campos = list(_CAMPOS_ALIAS_PARTE)
-	filtros = spec.get("filters") or {}
-	for campo in campos:
-		if campo not in filtros:
-			continue
-		cond = filtros[campo]
-		if concepto == "estado":
-			objetivo = _valor_estado_canonico(valor)
-			valores = _valores_de_condicion(cond)
-			if any(_valor_estado_canonico(v) == objetivo for v in valores):
+	# El filtro puede estar en el WHERE global o en los filtros de cada
+	# agregación (las medidas canónicas de Pieza viven en `aggregations[]`).
+	conjuntos = [spec.get("filters") or {}]
+	for agg in spec.get("aggregations") or []:
+		if isinstance(agg, dict) and isinstance(agg.get("filtros"), dict):
+			conjuntos.append(agg.get("filtros"))
+	for filtros in conjuntos:
+		for campo in campos:
+			if campo not in filtros:
+				continue
+			cond = filtros[campo]
+			if concepto == "estado":
+				objetivo = _valor_estado_canonico(valor)
+				valores = _valores_de_condicion(cond)
+				if any(_valor_estado_canonico(v) == objetivo for v in valores):
+					return True
+			if concepto == "parte" and doctype == "Pieza":
+				if _condicion_contiene_valor_parte(cond, valor):
+					return True
+			elif _condicion_contiene_valor(cond, valor):
 				return True
-		if _condicion_contiene_valor(cond, valor):
-			return True
 	return False
 
 

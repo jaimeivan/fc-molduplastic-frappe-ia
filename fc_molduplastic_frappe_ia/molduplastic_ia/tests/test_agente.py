@@ -800,15 +800,28 @@ class TestAskModoAgente(FrappeTestCase):
 			"canal": "datos",
 			"spec": _spec(),
 			"interpretacion": interpretacion.normalizar(
-				_interp(supuestos=["Asumí el mes en curso"])
+				_interp(
+					supuestos=[
+						"Asumí el mes en curso",
+						"Interpreté 'entrega' como recolección",
+					]
+				)
 			),
 		}
 		res, _, _, _, ejecutar, _ = self._ask(datos)
 		self.assertTrue(res.get("ok"), res)
-		self.assertEqual(res.get("supuestos"), ["Asumí el mes en curso"])
+		# El período lo fija el selector, no un supuesto del modelo.
+		self.assertEqual(
+			res.get("supuestos"), ["Interpreté 'entrega' como recolección"]
+		)
 		self.assertIn("**Supuestos**", res["respuesta"])
-		self.assertIn("- Asumí el mes en curso", res["respuesta"])
-		self.assertIn("Asumí el mes en curso", res["metodologia"]["supuestos"])
+		self.assertNotIn("Asumí el mes en curso", res["respuesta"])
+		self.assertIn(
+			"Interpreté 'entrega' como recolección", res["metodologia"]["supuestos"]
+		)
+		self.assertNotIn(
+			"Asumí el mes en curso", res["metodologia"]["supuestos"]
+		)
 		ejecutar.assert_called_once()
 
 	def test_alternativas_se_exponen_y_se_ofrecen_como_sugerencias(self):
@@ -880,7 +893,7 @@ class TestAskModoAgente(FrappeTestCase):
 					pregunta_interpretada="piezas por estado en septiembre",
 					intencion="conteo_agrupado",
 					agrupacion=["estado"],
-					supuestos=["Asumí el mes en curso"],
+					supuestos=["Interpreté 'entrega' como recolección"],
 				)
 			),
 		}
@@ -927,7 +940,9 @@ class TestAskModoAgente(FrappeTestCase):
 		self.assertIn("2 bloques", res["respuesta"])
 		self.assertEqual(res["metodologia"]["consulta"]["tipo"], "compuesto")
 		self.assertEqual(len(res["metodologia"]["consulta"]["bloques"]), 2)
-		self.assertIn("Asumí el mes en curso", res["supuestos"])
+		self.assertIn(
+			"Interpreté 'entrega' como recolección", res["supuestos"]
+		)
 		self.assertEqual(ejecutar.call_count, 2)
 		generar.assert_not_called()
 		deterministico.assert_not_called()

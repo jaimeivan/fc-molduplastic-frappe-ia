@@ -462,10 +462,11 @@ class TestCalidadEnFrappe(FrappeTestCase):
 			conf = api._confianza_de_respuesta(
 				spec, resultado, {}, None, "TODAS", {}
 			)
-		self.assertTrue(
+		# La efectividad es una razón observada: no se le impone el piso de base.
+		self.assertFalse(
 			any(a.get("codigo") == "base_insuficiente" for a in conf["advertencias"])
 		)
-		self.assertEqual(conf["nivel"], "Baja")
+		self.assertEqual(conf["nivel"], "Alta")
 
 		spec_grupo = {
 			**spec,
@@ -488,10 +489,10 @@ class TestCalidadEnFrappe(FrappeTestCase):
 			conf_grupo = api._confianza_de_respuesta(
 				spec_grupo, resultado_grupo, {}, None, "TODAS", {}
 			)
-		self.assertTrue(
+		self.assertFalse(
 			any(a.get("codigo") == "grupos_bajo_minimo" for a in conf_grupo["advertencias"])
 		)
-		self.assertIn("1 grupo(s)", conf_grupo["advertencias"][0]["mensaje"])
+		self.assertEqual(conf_grupo["nivel"], "Alta")
 
 	def test_corte_seguimiento_no_marca_restatement(self):
 		periodo = PREFIJO_CORTE + "seguimiento"

@@ -643,6 +643,33 @@ class TestCausasDocType(FrappeTestCase):
 		op.assert_not_called()
 		rz.assert_not_called()
 
+	def test_evaluacion_individual_no_adjunta_evidencia_global(self):
+		spec = {
+			"doctype": "Pieza",
+			"filters": {
+				"fecha_hora_carga": ["between", "2026-09-01", "2026-09-30"],
+				"taller_asignado": ["=", "ULTRA FAST BODY SHOP"],
+			},
+			"group_by": [],
+			"aggregations": [
+				{"func": "count", "field": "*", "alias": "pendientes"}
+			],
+		}
+		analisis = {"tipo": "conteo", "total": {"valor": 238}}
+		with patch.object(
+			api, "_catalogo_causas_para", return_value=causas.CAUSAS_DEFECTO
+		), patch.object(
+			causas_operativas, "evidencias"
+		) as op, patch.object(
+			api._causas_rezago, "evidencias"
+		) as rz:
+			res = api._evaluar_causas_del_analisis(
+				analisis, spec, "Afirme", user="Administrator", alcance="1"
+			)
+		op.assert_not_called()
+		rz.assert_not_called()
+		self.assertEqual(res, [])
+
 	def test_evaluacion_integra_evidencia_operativa_en_causas(self):
 		analisis = {"tipo": "conteo", "total": {"valor": 100}}
 		catalogo = [

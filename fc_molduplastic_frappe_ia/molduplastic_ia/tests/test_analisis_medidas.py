@@ -138,17 +138,67 @@ class TestMedidaAnalizable(FrappeTestCase):
 		# Solo no recolectadas en periodo; las otras dos no suman.
 		self.assertEqual(api._valor_de_medida(resultado, medida), 2)
 
-	def test_no_analiza_listados_series_ni_sumas_raras(self):
+	def test_multi_agregado_analiza_la_medida_principal(self):
+		spec = _spec(
+			[
+				{"func": "count", "field": "*", "alias": "rezagadas"},
+				{"func": "count", "field": "*", "alias": "rezagadas_recolectadas"},
+				{"func": "count", "field": "*", "alias": "rezagadas_no_recolectadas"},
+			],
+			["id_plaza"],
+		)
+		medida = api._medida_analizable(spec)
+		self.assertEqual(medida["tipo"], "conteo")
+		self.assertEqual(medida["aliases"], ["rezagadas"])
+		self.assertEqual(medida["func"], "count")
+		resultado = _resultado(
+			["id_plaza", "rezagadas", "rezagadas_recolectadas", "rezagadas_no_recolectadas"],
+			[["MTY", 30, 20, 10]],
+		)
+		self.assertEqual(api._valor_de_medida(resultado, medida), 30)
+		self.assertEqual(api._pares_de_medida(spec, resultado, medida), [("MTY", 30)])
+
+	def test_proyeccion_con_etiquetas_no_se_confunde_con_vacio(self):
+		spec = _spec(
+			[
+				{"func": "count", "field": "*", "alias": "rezagadas_recolectadas"},
+				{"func": "count", "field": "*", "alias": "rezagadas_no_recolectadas"},
+			],
+			["id_plaza"],
+		)
+		columnas = ["id_plaza", "Rezagadas recolectadas", "Rezagadas no recolectadas"]
+		con_datos = _resultado(columnas, [["MTY", 1323, 71]])
+		medida = api._medida_analizable(spec)
+		self.assertEqual(medida["aliases"], ["rezagadas_recolectadas"])
+		self.assertFalse(api._resultado_vacio(spec, con_datos))
+		self.assertEqual(api._valor_de_medida(con_datos, medida), 1323)
+		self.assertEqual(api._pares_de_medida(spec, con_datos, medida), [("MTY", 1323)])
+		en_cero = _resultado(columnas, [["MTY", 0, 0]])
+		self.assertTrue(api._resultado_vacio(spec, en_cero))
+
+	def test_multi_agregado_sin_alias_conocido_toma_el_primero_valido(self):
+		spec = _spec(
+			[
+				{"func": "count", "field": "*", "alias": "columna_a"},
+				{"func": "count", "field": "*", "alias": "columna_b"},
+			],
+			["marca"],
+		)
+		medida = api._medida_analizable(spec)
+		self.assertEqual(medida["aliases"], ["columna_a"])
+
+	def test_no_analiza_listados_ni_sumas_raras_pero_si_series_temporales(self):
 		self.assertIsNone(
 			api._medida_analizable(
 				_spec([{"func": "count", "field": "*", "alias": "piezas"}], fields=["siniestro"])
 			)
 		)
-		self.assertIsNone(
-			api._medida_analizable(
-				_spec([{"func": "count", "field": "*", "alias": "piezas"}], ["mes"])
-			)
+		# Una dimensión temporal se analiza como serie, no como desglose de grupos.
+		serie = api._medida_analizable(
+			_spec([{"func": "count", "field": "*", "alias": "piezas"}], ["mes"])
 		)
+		self.assertIsNotNone(serie)
+		self.assertEqual(serie["tipo"], "conteo")
 		self.assertIsNone(
 			api._medida_analizable(
 				_spec([{"func": "sum", "field": "cantidad", "alias": "total"}], ["marca"])
@@ -254,7 +304,8 @@ class TestCalcularMedida(FrappeTestCase):
 		self.assertEqual(res["comparativos"]["periodo_anterior"]["variacion"], 30)
 		self.assertEqual(res["comparativos"]["periodo_anterior"]["variacion_pct"], 25.0)
 		self.assertEqual(res["comparativos"]["mismo_periodo_ano_anterior"]["valor"], 100)
-		self.assertEqual(res["concentracion"]["participacion_pct"], 100.0)
+		# Con 3 grupos, el top 3 siempre suma 100 %: no se reporta concentración.
+		self.assertIsNone(res["concentracion"])
 		self.assertEqual(res["extremos"]["mejor"]["grupo"], "A")
 		self.assertEqual(res["extremos"]["peor"]["valor"], 0)
 		self.assertEqual(res["variaciones"][0]["variacion_pct"], 25.0)
@@ -331,16 +382,15 @@ class TestDispatchDelAnalisis(FrappeTestCase):
 		self.assertEqual(res["tipo"], "conteo")
 		calcular.assert_called_once()
 
-	def test_listados_series_y_otras_tablas_no_se_analizan(self):
+	def test_listados_y_otras_tablas_no_se_analizan(self):
 		listado = _spec(
 			[{"func": "count", "field": "*", "alias": "piezas"}], fields=["siniestro"]
 		)
-		serie = _spec([{"func": "count", "field": "*", "alias": "piezas"}], ["mes"])
 		recoleccion = dict(
 			_spec([{"func": "count", "field": "*", "alias": "pendientes"}]),
 			doctype="Recoleccion",
 		)
-		for spec in (listado, serie, recoleccion):
+		for spec in (listado, recoleccion):
 			self.assertIsNone(
 				api._calcular_analisis(
 					spec, {"columnas": ["piezas"], "filas": [[1]]}, None, USUARIO_GNP, None, None

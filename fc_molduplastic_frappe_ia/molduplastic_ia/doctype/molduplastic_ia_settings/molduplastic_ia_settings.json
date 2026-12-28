@@ -80,7 +80,17 @@
   "evaluacion_universo",
   "column_break_evaluacion1",
   "evaluacion_min_exactitud",
-  "evaluacion_min_ok"
+  "evaluacion_min_ok",
+  "observabilidad_section",
+  "observabilidad_activa",
+  "column_break_observabilidad1",
+  "observabilidad_enviar_correo",
+  "observabilidad_destinatarios",
+  "column_break_observabilidad2",
+  "observabilidad_umbral_spec_rechazada",
+  "observabilidad_umbral_fallos",
+  "observabilidad_umbral_fallback_pct",
+  "observabilidad_retencion_dias"
  ],
  "fields": [
   {
@@ -569,6 +579,62 @@
    "fieldname": "evaluacion_min_ok",
    "fieldtype": "Float",
    "label": "Tasa de \u00e9xito m\u00ednima (%)"
+  },
+  {
+   "fieldname": "observabilidad_section",
+   "fieldtype": "Section Break",
+   "label": "Observabilidad t\u00e9cnica (eventos y fallos)"
+  },
+  {
+   "default": "1",
+   "description": "Registra eventos t\u00e9cnicos de interpretaci\u00f3n, contrato, fallos de LLM y respuestas vac\u00edas.",
+   "fieldname": "observabilidad_activa",
+   "fieldtype": "Check",
+   "label": "Registrar observabilidad t\u00e9cnica"
+  },
+  {
+   "fieldname": "column_break_observabilidad1",
+   "fieldtype": "Column Break"
+  },
+  {
+   "default": "0",
+   "description": "Env\u00eda el resumen t\u00e9cnico por correo solo cuando hay alertas t\u00e9cnicas; separado del digest de alertas de negocio.",
+   "fieldname": "observabilidad_enviar_correo",
+   "fieldtype": "Check",
+   "label": "Enviar observabilidad por correo"
+  },
+  {
+   "fieldname": "observabilidad_destinatarios",
+   "fieldtype": "Small Text",
+   "label": "Destinatarios de observabilidad"
+  },
+  {
+   "fieldname": "column_break_observabilidad2",
+   "fieldtype": "Column Break"
+  },
+  {
+   "default": "1",
+   "fieldname": "observabilidad_umbral_spec_rechazada",
+   "fieldtype": "Int",
+   "label": "Umbral Spec rechazada por per\u00edodo"
+  },
+  {
+   "default": "3",
+   "fieldname": "observabilidad_umbral_fallos",
+   "fieldtype": "Int",
+   "label": "Umbral de fallos por per\u00edodo"
+  },
+  {
+   "default": "5",
+   "fieldname": "observabilidad_umbral_fallback_pct",
+   "fieldtype": "Float",
+   "label": "Umbral de fallback (%)"
+  },
+  {
+   "default": "90",
+   "fieldname": "observabilidad_retencion_dias",
+   "fieldtype": "Int",
+   "label": "D\u00edas de retenci\u00f3n de eventos"
   }
  ],
  "issingle": 1,

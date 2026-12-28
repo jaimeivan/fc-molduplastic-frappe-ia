@@ -97,8 +97,10 @@ class TestCategoriasMultiples(FrappeTestCase):
 		self.assertIn("estadolocalidad", spec["filters"])
 		self.assertNotIn("id_plaza", spec["filters"])
 		alias = {a["alias"] for a in spec["aggregations"]}
-		for esperado in ("total", "recolectadas", "no_recolectadas", "pendientes"):
+		for esperado in ("recolectadas", "no_recolectadas", "pendientes"):
 			self.assertIn(esperado, alias)
+		# La pregunta no pidió ingresadas/total: no se agrega una medida extra.
+		self.assertNotIn("total", alias)
 		self.assertEqual(spec["group_by"], [])
 
 	def test_la_tabla_suma_cada_categoria(self):
@@ -169,6 +171,76 @@ class TestCategoriasMultiples(FrappeTestCase):
 		spec_ejecutado = ejecutar.call_args.args[0]
 		self.assertEqual(
 			spec_ejecutado["filters"]["estadolocalidad"][0], "in"
+		)
+
+	def test_ask_categorias_por_plaza(self):
+		frappe.set_user(USUARIO_GNP)
+		self.addCleanup(frappe.set_user, "Administrator")
+		resultado = {
+			"columnas": ["id_plaza"] + COLS_RESUMEN,
+			"filas": [
+				["CDMX", 597, 34, 0, 43, 17, 546, 0, 0, 43, 0],
+				["MTY", 400, 20, 0, 10, 5, 375, 0, 0, 0, 0],
+			],
+			"cobertura": {},
+		}
+		with patch.object(api, "generate_spec") as generar, \
+			patch.object(api, "explain") as explicar, \
+			patch.object(api, "ejecutar", return_value=resultado) as ejecutar, \
+			patch.object(api, "_analisis_completo", return_value=None):
+			res = api.ask(
+				"Muéstrame la cantidad de piezas no recolectadas y recolectadas por plaza",
+				periodo="personalizado", desde="2026-11-01", hasta="2026-11-30",
+			)
+		self.assertTrue(res["ok"], res)
+		generar.assert_not_called()
+		explicar.assert_not_called()
+		ejecutar.assert_called()
+		self.assertEqual(res["columnas"], ["Plaza", "Recolectadas", "No recolectadas"])
+		self.assertEqual(
+			res["filas"], [["CDMX", "34", "17"], ["MTY", "20", "5"]]
+		)
+		self.assertIn("por Plaza", res["respuesta"])
+		self.assertIn("Ordenado por Recolectadas de mayor a menor.", res["respuesta"])
+		self.assertNotIn("Ordenado por Total", res["respuesta"])
+		self.assertEqual(ejecutar.call_args.args[0]["group_by"], ["id_plaza"])
+
+	def test_categorias_por_plaza_conservan_la_dimension(self):
+		pregunta = "Muéstrame la cantidad de piezas no recolectadas y recolectadas por plaza"
+		base = {
+			"doctype": "Pieza", "fields": [], "filters": {},
+			"aggregations": [], "group_by": [], "order_by": [], "limit": 1,
+		}
+		spec = api._preparar_spec(
+			base, pregunta, "personalizado", pregunta,
+			"2026-11-01", "2026-11-30",
+		)
+		self.assertEqual(spec["group_by"], ["id_plaza"])
+		# Ordena por una categoría que la tabla sí muestra (no por el alias
+		# interno `total`, que no es columna de la tabla de categorías).
+		self.assertEqual(spec["order_by"], [{"field": "recolectadas", "dir": "desc"}])
+		self.assertEqual(spec["limit"], 50)
+		self.assertIn("recolectadas", {a["alias"] for a in spec["aggregations"]})
+		self.assertIn("no_recolectadas", {a["alias"] for a in spec["aggregations"]})
+
+	def test_tabla_agrupada_pinta_una_columna_por_categoria(self):
+		resultado = {
+			"columnas": ["id_plaza"] + COLS_RESUMEN,
+			"filas": [
+				["CDMX", 597, 34, 2, 43, 17, 546, 0, 0, 43, 0],
+				["MTY", 400, 20, 0, 10, 5, 375, 0, 0, 0, 0],
+			],
+		}
+		columnas, filas = api._tabla_categorias_multiples_agrupada(
+			resultado, ["recolectadas", "no_recolectadas"], ["id_plaza"]
+		)
+		self.assertEqual(columnas, ["Plaza", "Recolectadas", "No recolectadas"])
+		self.assertEqual(
+			filas,
+			[
+				["CDMX", 36, 17],
+				["MTY", 20, 5],
+			],
 		)
 
 	def test_la_pregunta_se_arma_en_codigo(self):

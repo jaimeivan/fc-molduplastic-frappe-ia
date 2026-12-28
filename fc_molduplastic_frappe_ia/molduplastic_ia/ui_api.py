@@ -14,23 +14,9 @@ from decimal import Decimal
 
 import frappe
 
+from fc_molduplastic_frappe_ia.molduplastic_ia import api as _api
 from fc_molduplastic_frappe_ia.molduplastic_ia.api import (
-	FUERA_DE_ALCANCE,
-	PREGUNTA_UNIVERSO,
-	_get_conversacion,
-	_guardar_mensajes,
-	_historial_para_llm,
 	_json_seguro,
-	_log_llamada,
-	_nombre_aseguradora,
-	_rate_limit_ok,
-)
-from fc_molduplastic_frappe_ia.molduplastic_ia.llm_factory import (
-	MENSAJE_FUERA_DE_ALCANCE,
-	LLMConfigError,
-	LLMProviderError,
-	explain,
-	generate_spec,
 )
 from fc_molduplastic_frappe_ia.molduplastic_ia.permissions import (
 	_alcance_efectivo,
@@ -232,144 +218,51 @@ def ui_bootstrap():
 	}
 
 
-@frappe.whitelist()
-def ui_ask(pregunta, conversacion=None, universo=None):
-	"""Mismo flujo que `api.ask`, más la presentación ya calculada.
+def _presentacion_para_ui(resultado):
+	"""Presentación estructurada que consume la web a partir de `api.ask`.
 
-	La presentación (`presentacion`) es el dict que `explain` le pasó al modelo:
-	filas ordenadas y recortadas, columnas, porcentajes, objetivo y avisos de
-	cobertura. La web no debe reordenar ni recalcular nada de ahí.
+	`api.ask` ya devuelve la tabla de presentación (columnas y filas ya
+	formateadas por el servidor: para una ficha, «Concepto» y «Valor»). Aquí
+	solo se empaqueta en `presentacion` para los consumidores de `ui_ask`, sin
+	recalcular ni reordenar nada.
 	"""
-	user = _exigir_sesion()
-	if not pregunta or not pregunta.strip():
-		return {"ok": False, "mensaje": "Escribe una pregunta primero."}
-	if not _rate_limit_ok(user):
-		return {"ok": False, "mensaje": "Límite de preguntas por minuto alcanzado. Intenta en un momento."}
-
-	propias = get_user_aseguradoras(user)
-	if propias is None:
-		# Administrador: el universo se elige por conversación (o por llamada).
-		if not universo and conversacion and frappe.db.exists("IA Conversacion", conversacion):
-			try:
-				universo = frappe.get_doc("IA Conversacion", conversacion).universo or ""
-			except frappe.PermissionError:
-				frappe.throw("No tienes acceso a esta conversación.", frappe.PermissionError)
-		if not universo:
-			return {
-				"ok": True,
-				"pregunta_universo": True,
-				"mensaje": PREGUNTA_UNIVERSO,
-				"aseguradoras": lista_aseguradoras(),
-				"pregunta_pendiente": pregunta.strip(),
-				"conversacion": conversacion,
-			}
-		try:
-			_alcance_efectivo(user, universo)
-		except frappe.PermissionError as e:
-			return {"ok": False, "mensaje": str(e)}
-		alcance = universo
-		aseguradora_log = universo if universo != "TODAS" else ""
-	else:
-		if not propias:
-			return {
-				"ok": False,
-				"mensaje": "Tu usuario no tiene una aseguradora asignada. Contacta al administrador.",
-			}
-		alcance = None  # sus propias aseguradoras (se ignora `universo`)
-		universo = propias[0]
-		aseguradora_log = propias[0]
-
-	consulta_id = frappe.generate_hash(length=10)
-	historial = _historial_para_llm(conversacion, user)
-
-	try:
-		spec, info = generate_spec(pregunta.strip(), historial=historial)
-	except (LLMConfigError, LLMProviderError) as e:
-		_log_llamada(
-			{}, "generate_spec", "Fallo", consulta_id, user, aseguradora_log, str(e), historial=historial
-		)
-		return {"ok": False, "mensaje": f"El servicio de IA no está disponible: {e}"}
-	_log_llamada(info, "generate_spec", "Éxito", consulta_id, user, aseguradora_log, historial=historial)
-
-	if spec.get("out_of_scope"):
-		_log_llamada(
-			info, "generate_spec", FUERA_DE_ALCANCE, consulta_id, user, aseguradora_log,
-			historial=historial,
-		)
-		doc, _ = _get_conversacion(conversacion, user, aseguradora_log, universo)
-		_guardar_mensajes(
-			doc, pregunta, MENSAJE_FUERA_DE_ALCANCE, None, None, None, primera=not conversacion
-		)
-		return {
-			"ok": True,
-			"fuera_de_alcance": True,
-			"mensaje": MENSAJE_FUERA_DE_ALCANCE,
-			"conversacion": doc.name,
-			"universo": universo,
-			"universo_nombre": _nombre_aseguradora(universo),
-		}
-
-	if spec.get("respuesta_directa"):
-		texto = spec["respuesta_directa"]
-		if texto.strip().upper() in ("REGIONES", "TABLA_REGIONES"):
-			# La tabla la arma el servidor desde regiones.ESTADOS, no el modelo.
-			from fc_molduplastic_frappe_ia.molduplastic_ia.regiones import tabla_regiones
-
-			texto = tabla_regiones()
-		_log_llamada(
-			info, "generate_spec", "Respuesta directa", consulta_id, user, aseguradora_log,
-			historial=historial,
-		)
-		doc, _ = _get_conversacion(conversacion, user, aseguradora_log, universo)
-		_guardar_mensajes(doc, pregunta, texto, spec, None, None, primera=not conversacion)
-		return {
-			"ok": True,
-			"conversacion": doc.name,
-			"universo": universo,
-			"universo_nombre": _nombre_aseguradora(universo),
-			"respuesta": texto,
-			"sin_consulta": True,
-			"presentacion": None,
-		}
-
-	try:
-		resultado = ejecutar(spec, user, alcance=alcance)
-	except SpecInvalida as e:
-		_log_llamada(
-			info, "generate_spec", "Spec rechazada", consulta_id, user, aseguradora_log, str(e),
-			historial=historial,
-		)
-		return {"ok": False, "mensaje": f"No pude construir una consulta válida: {e}"}
-	except frappe.PermissionError as e:
-		return {"ok": False, "mensaje": str(e)}
-
-	presentacion = None
-	try:
-		explicacion, info_exp = explain(pregunta, spec, resultado, historial=historial)
-		_log_llamada(info_exp, "explain", "Éxito", consulta_id, user, aseguradora_log, historial=historial)
-		presentacion = info_exp.get("datos")
-	except (LLMConfigError, LLMProviderError) as e:
-		_log_llamada({}, "explain", "Fallo", consulta_id, user, aseguradora_log, str(e), historial=historial)
-		explicacion = "Obtuve los datos, pero no pude generar la explicación en este momento."
-
-	doc, _ = _get_conversacion(conversacion, user, aseguradora_log, universo)
-	_guardar_mensajes(
-		doc, pregunta, explicacion, spec, resultado, resultado["cobertura"], primera=not conversacion
-	)
+	if not isinstance(resultado, dict):
+		return None
+	if isinstance(resultado.get("presentacion"), dict):
+		return resultado["presentacion"]
+	if not resultado.get("ok") or resultado.get("sin_consulta") or resultado.get("pregunta_universo"):
+		return None
+	columnas = resultado.get("columnas")
+	if not columnas:
+		return None
+	filas = list(resultado.get("filas") or [])
 	return {
-		"ok": True,
-		"conversacion": doc.name,
-		"universo": universo,
-		"universo_nombre": _nombre_aseguradora(universo),
-		"respuesta": explicacion,
-		"presentacion": presentacion,
-		"cobertura": resultado["cobertura"],
-		# Red de seguridad si `explain` falló: la tabla cruda sigue disponible.
-		"columnas": resultado["columnas"],
-		"filas": resultado["filas"],
-		"spec": spec,
-		"render_chart": spec.get("render_chart"),
+		"columnas": list(columnas),
+		"filas": filas,
+		"fila_total": resultado.get("fila_total"),
+		"total_filas": len(filas),
+		"mostradas": len(filas),
+		"cobertura": resultado.get("cobertura"),
+		"spec": resultado.get("spec"),
 	}
+
+
+@frappe.whitelist()
+def ui_ask(pregunta, conversacion=None, universo=None, **kwargs):
+	"""Mismo flujo exacto que `api.ask`, más `presentacion` ya calculada.
+
+	No rearma ni reinterpreta la consulta: delega en `api.ask` para compartir
+	las familias deterministas, los completers, el contrato, el período, la
+	persistencia y la tabla de presentación. Así una ficha de taller (u otra
+	familia) tiene las mismas columnas y filas en la web y en la API.
+	"""
+	resultado = _api.ask(
+		pregunta, conversacion=conversacion, universo=universo, **kwargs
+	)
+	if isinstance(resultado, dict):
+		resultado = dict(resultado)
+		resultado["presentacion"] = _presentacion_para_ui(resultado)
+	return resultado
 
 
 @frappe.whitelist()

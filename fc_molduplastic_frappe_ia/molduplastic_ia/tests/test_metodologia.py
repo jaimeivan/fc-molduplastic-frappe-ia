@@ -178,3 +178,51 @@ class TestMetodologiaRespuesta(FrappeTestCase):
 		self.assertIn("SELECT", preview[0]["sql"].upper())
 		self.assertIn("LIMIT", preview[0]["sql"].upper())
 		self.assertTrue(isinstance(preview[0]["parametros"], list))
+
+	def test_orden_efectivo_de_la_tabla_manda_sobre_el_order_by_del_sql(self):
+		# La pregunta pide mejor efectividad, pero el spec del modelo puede
+		# traer order_by recolectadas: explain reordena por porcentaje y la
+		# metodología debe anunciar Efectividad, no Recolectadas.
+		spec = {
+			"doctype": "Pieza",
+			"fields": [],
+			"filters": {},
+			"aggregations": api._aggs_efectividad(
+				"2026-11-01 00:00:00", "2026-11-30 23:59:59"
+			),
+			"group_by": ["taller_asignado"],
+			"order_by": [{"field": "recolectadas", "dir": "desc"}],
+			"limit": 10,
+		}
+		resultado = {
+			"columnas": [
+				"taller_asignado", "total", "recolectadas",
+				"recolectadas_inconsistentes", "recolectadas_periodo",
+			],
+			"filas": [["TALLER A", 93, 49, 0, 0], ["TALLER B", 392, 154, 0, 0]],
+			"cobertura": {},
+		}
+		mostrar = {
+			"columnas": ["Taller", "Ingresadas", "Recolectadas", "Efectividad", "Objetivo"],
+			"filas": [
+				["TALLER A", "93", "49", "52.7%", "En alerta"],
+				["TALLER B", "392", "154", "39.3%", "Por debajo"],
+			],
+		}
+		met = api._metodologia_respuesta(
+			"mejores talleres por efectividad de entrega",
+			"mejores talleres por efectividad de entrega",
+			spec, resultado, mostrar, {}, None, None, None, "efectividad",
+			"Analítico", "TODAS", ("2026-11-01 00:00:00", "2026-11-30 23:59:59"),
+			{"datos": {"orden": "efectividad de mayor a menor", "total_filas": 2}},
+			False, "consulta-prueba", {}, "TODAS",
+		)
+		self.assertEqual(met["orden"]["texto"], "Efectividad de mayor a menor")
+		self.assertNotIn("Recolectadas", met["orden"]["texto"])
+
+	def test_orden_items_desde_criterio_de_medida_unica(self):
+		items = api._orden_items_desde_criterio(
+			"la medida de mayor a menor", ["Plaza", "Piezas"]
+		)
+		self.assertEqual(items[0]["etiqueta"], "Piezas")
+		self.assertEqual(items[0]["texto"], "Piezas de mayor a menor")

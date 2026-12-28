@@ -21,6 +21,12 @@ import unicodedata
 from fc_molduplastic_frappe_ia.molduplastic_ia import vocabulario as _vocabulario
 from fc_molduplastic_frappe_ia.molduplastic_ia import medidas as _medidas
 from fc_molduplastic_frappe_ia.molduplastic_ia import reglas as _reglas
+from fc_molduplastic_frappe_ia.molduplastic_ia import morfologia as _morfologia
+from fc_molduplastic_frappe_ia.molduplastic_ia import periodo as _periodo_temporal
+from fc_molduplastic_frappe_ia.molduplastic_ia import estatus_semantico as _estatus_semantico
+from fc_molduplastic_frappe_ia.molduplastic_ia.modelo_semantico import (
+	DIMENSIONES_POR_CONTEXTO,
+)
 
 # (frases que se pueden escribir, concepto semántico): fuente única en reglas.
 DIMENSIONES_TEXTO = _reglas.DIMENSIONES_TEXTO
@@ -29,6 +35,13 @@ _DIMENSIONES_ORDENADAS = tuple(
 	texto
 	for texto, _ in sorted(
 		DIMENSIONES_TEXTO, key=lambda par: len(par[0]), reverse=True
+	)
+)
+_NOMBRES_AGRUPACION = tuple(
+	sorted(
+		set(_DIMENSIONES_ORDENADAS) | set(DIMENSIONES_POR_CONTEXTO),
+		key=len,
+		reverse=True,
 	)
 )
 _RE_DIMENSION = _reglas._RE_DIMENSION
@@ -96,7 +109,7 @@ def _cada_a_por(texto):
 		return original
 	patron = re.compile(
 		r"\b(?:por\s+)?cada\s+(los\s+|las\s+|el\s+|la\s+)?("
-		+ "|".join(re.escape(t) for t in _DIMENSIONES_ORDENADAS)
+		+ "|".join(re.escape(t) for t in _NOMBRES_AGRUPACION)
 		+ r")\b"
 	)
 	trozos, ultimo = [], 0
@@ -127,6 +140,8 @@ def _dimensiones_en(texto_plano):
 _RE_MEDIDA_NO_DIM = re.compile(
 	r"^(?:efectividad|rendimiento|eficiencia|recolect\w*|recuper\w*|entreg\w*"
 	r"|pendientes?|total|ingresad\w*|ingresos?|volumen|piezas?|"
+	r"numero|numeros|cantidad|cantidades|conteo|promedio|porcentaje|tasa"
+	r"|nivel|indice|monto|montos|suma|valor|precio|costo|"
 	r"agrega|agregar|agregale|anade|anadir|incluye|incluir|sumale|no"
 	r"|todas?|todos?|cada|cualquier|cualesquiera|ambos?|ambas?)$"
 )
@@ -143,6 +158,60 @@ def _por_de_orden(plano, inicio):
 	))
 
 
+# «... y al menos 500 piezas» no es «por pieza»: la pieza es la unidad de un
+# umbral, no una dimensión de agrupación.
+_RE_PIEZA_EN_UMBRAL = re.compile(
+	r"(?:\d[\d.,]*\s*(?:o\s+(?:mas|menos)\s*)?|"
+	r"\b(?:al|por\s+lo)\s+menos\s+|\b(?:mas|menos)\s+de\s+|\bminimo\s+|\bmaximo\s+)$"
+)
+
+
+def _spans_dimensiones_agrupadas(plano):
+	"""Tramos de la pregunta que nombran una dimensión tras «por …».
+
+	Devuelve `(inicio, fin, concepto)` para que tanto `_agrupacion` como
+	`_medida` usen la misma lectura de roles: una mención en la cláusula de
+	agrupación es dimensión («por pieza», «por siniestro»), no medida.
+	"""
+	spans = []
+	menciones = list(re.finditer(r"\bpor\b", plano or ""))
+	for indice, mencion in enumerate(menciones):
+		if _por_de_orden(plano, mencion.start()):
+			continue
+		fin = menciones[indice + 1].start() if indice + 1 < len(menciones) else len(plano)
+		clausula = plano[mencion.end():fin]
+		corte = re.split(
+			r"\b(?:en|con|que|para|entre|durante)\b|\bde\s+(?:la|el)\s+|\bdel\s+",
+			clausula,
+		)[0]
+		base = mencion.end()
+		saltar_hasta = -1
+		for token in re.finditer(r"[a-z0-9]+", corte):
+			if token.start() < saltar_hasta:
+				continue
+			dimension = _RE_DIMENSION.match(corte, token.start())
+			if dimension:
+				concepto = _DIMENSIONES_POR_TEXTO.get(dimension.group(1))
+				if concepto:
+					spans.append(
+						(base + dimension.start(), base + dimension.end(), concepto)
+					)
+				saltar_hasta = dimension.end()
+				continue
+			concepto_contexto = DIMENSIONES_POR_CONTEXTO.get(token.group(0))
+			if concepto_contexto:
+				if _RE_PIEZA_EN_UMBRAL.search(corte[: token.start()]):
+					break
+				spans.append(
+					(base + token.start(), base + token.end(), concepto_contexto)
+				)
+				saltar_hasta = token.end()
+				continue
+			if _RE_MEDIDA_NO_DIM.match(token.group(0)):
+				break
+	return spans
+
+
 def _agrupacion(plano, dimensiones):
 	"""Dimensiones después de “por …”, con o sin “por” repetido.
 
@@ -155,32 +224,16 @@ def _agrupacion(plano, dimensiones):
 	para cualquier dimensión.
 	"""
 	agrupacion = []
-	menciones = list(re.finditer(r"\bpor\b", plano))
-	for indice, mencion in enumerate(menciones):
-		if _por_de_orden(plano, mencion.start()):
-			continue
-		fin = menciones[indice + 1].start() if indice + 1 < len(menciones) else len(plano)
-		clausula = plano[mencion.end():fin]
-		corte = re.split(
-			r"\b(?:en|con|que|para|entre|durante)\b|\bde\s+(?:la|el)\s+|\bdel\s+",
-			clausula,
-		)[0]
-		saltar_hasta = -1
-		for token in re.finditer(r"[a-z0-9]+", corte):
-			if token.start() < saltar_hasta:
-				continue
-			dimension = _RE_DIMENSION.match(corte, token.start())
-			if dimension:
-				concepto = _DIMENSIONES_POR_TEXTO.get(dimension.group(1))
-				if concepto and concepto not in agrupacion:
-					agrupacion.append(concepto)
-				saltar_hasta = dimension.end()
-				continue
-			if _RE_MEDIDA_NO_DIM.match(token.group(0)):
-				break
+	for _, _, concepto in _spans_dimensiones_agrupadas(plano):
+		if concepto not in agrupacion:
+			agrupacion.append(concepto)
 	# “de todas las plazas”, “todos los talleres”: solo fijan la dimensión
 	# cuando no hay un “por …” explícito y no es un “resumen de …” global.
-	if not agrupacion and not re.search(r"\bresumen\b", plano or ""):
+	if (
+		not agrupacion
+		and not re.search(r"\bresumen\b", plano or "")
+		and not _reglas.es_consulta_total(plano)
+	):
 		for cuantificador in _reglas.RE_CUANTIFICADOR_DIMENSION.finditer(plano or ""):
 			dimension = _RE_DIMENSION.match(plano, cuantificador.end())
 			if not dimension:
@@ -193,37 +246,67 @@ def _agrupacion(plano, dimensiones):
 	return agrupacion[:3]
 
 
+def _sin_dimensiones_agrupadas(plano):
+	"""Borra las menciones que la sintaxis ya asignó como dimensión de grupo."""
+	spans = _spans_dimensiones_agrupadas(plano)
+	if not spans:
+		return plano
+	caracteres = list(plano)
+	for inicio, fin, _ in spans:
+		for indice in range(max(0, inicio), min(len(caracteres), fin)):
+			caracteres[indice] = " "
+	return "".join(caracteres)
+
+
+_RE_UMBRAL_PIEZAS = re.compile(
+	r"\b\d[\d.,]*\s*\+?\s*(?:piezas?|ingresadas?)"
+	r"(?:\s+o\s+(?:mas|menos))?\b"
+	r"|\b\d[\d.,]*\s+o\s+(?:mas|menos)\s+(?:piezas?|ingresadas?)\b"
+)
+
+
+def _sin_umbrales_de_piezas(plano):
+	"""Un umbral («al menos 500 piezas») no convierte la medida en piezas."""
+	return _RE_UMBRAL_PIEZAS.sub(" ", plano or "")
+
+
 def _medida(plano):
 	"""Medida principal de la pregunta (canónica de `interpretacion`)."""
-	if re.search(r"\b(?:precio|precios|costo|costos|valor|valores|monto)\b", plano) and re.search(
-		r"\b(?:promedio|media)\b", plano
-	):
+	# «con estatus <valor>» es un filtro de estatus, no una medida de negocio:
+	# el mismo término («pendientes», «recolectado», etc.) no debe convertir la
+	# pregunta en la medida canónica homónima.
+	plano_medida = _estatus_semantico.enmascarar_mencion_estatus(plano)
+	# Las dimensiones de la cláusula «por …» y los umbrales numéricos no son
+	# medidas: «siniestros por pieza» mide siniestros aunque diga «pieza», y
+	# «cuántas piezas por siniestro» mide piezas aunque diga «siniestro».
+	plano_medida = _sin_umbrales_de_piezas(
+		_sin_dimensiones_agrupadas(plano_medida)
+	)
+	if _morfologia.contiene(plano_medida, "precio_promedio"):
 		return "precio_promedio"
-	if re.search(r"\bno\s+(?:recolectad|recuperad|entregad)", plano):
-		return "no_recolectadas"
-	if re.search(r"\bno\s+localizad", plano):
-		return "no_localizadas"
-	if re.search(r"\bpendientes?\b|\bpor\s+recolectar\b|\bsin\s+recolectar\b", plano):
-		return "pendientes"
-	if re.search(
-		r"\b(?:efectividad|rendimiento|eficiencia|tasa\s+de\s+recoleccion"
-		r"|nivel\s+de\s+recoleccion|porcentaje\s+de\s+recoleccion"
-		r"|porcentaje\s+recolectado|porcentaje\s+de\s+piezas\s+recolectadas"
-		r"|cumplimiento\s+de\s+recoleccion|cumplimiento\s+del\s+objetivo"
-		r"|cumplimiento\s+de\s+la\s+meta|avance\s+de\s+(?:la\s+)?recoleccion"
-		r"|contra\s+la\s+meta|meta\s+de\s+recoleccion|objetivo)\b",
-		plano,
+	# El dinero manda sobre el conteo de piezas: “suma total en pesos de piezas
+	# ingresadas” es un monto, no un número de piezas.
+	if _morfologia.contiene(plano_medida, "precio_total") and not (
+		_RE_LISTAR.search(plano_medida) and re.search(r"\bpiezas?\b", plano_medida)
 	):
+		return "precio_total"
+	if _morfologia.contiene(plano_medida, "no_recolectadas"):
+		return "no_recolectadas"
+	if _morfologia.contiene(plano_medida, "no_localizadas"):
+		return "no_localizadas"
+	if _morfologia.contiene(plano_medida, "pendientes"):
+		return "pendientes"
+	if _morfologia.contiene(plano_medida, "efectividad"):
 		return "efectividad"
-	if re.search(r"\b(?:entrega|entregas)\b", plano):
+	if re.search(r"\b(?:entrega|entregas)\b", plano_medida):
 		# "entrega" a secas es ambigua (efectividad vs conteo de recolectadas):
 		# la descomposición la deja como "otra" y la lista en `ambiguedades`.
 		return "otra"
-	if re.search(r"\b(?:promedio|media)\b", plano):
+	if re.search(r"\b(?:promedio|media)\b", plano_medida):
 		m = re.search(
 			r"\b(?:promedio|media)\s+de\s+(piezas?|refacciones?|autopartes?|motores?"
 			r"|recolectadas?|recolectados?|siniestros?|pendientes?)\b",
-			plano,
+			plano_medida,
 		)
 		if m:
 			sustantivo = m.group(1)
@@ -235,30 +318,23 @@ def _medida(plano):
 				return "siniestros"
 			if sustantivo.startswith("pendiente"):
 				return "pendientes"
-	if re.search(
-		r"\b(?:recolectad[oa]s?|recolectaron|recolecto|recolectan|recolectar"
-		r"|recolectando|recuperad[oa]s?|recaudad[oa]s?|entregad[oa]s?)\b",
-		plano,
-	):
+	if _morfologia.contiene(plano_medida, "recolectadas"):
 		return "recolectadas"
-	if re.search(
-		r"\b(?:ingresad[oa]s?|ingresaron|ingresan|ingresar|ingresando|ingresos?|entraron|entrad[oa]s?)\b",
-		plano,
-	):
+	if _morfologia.contiene(plano_medida, "ingresadas"):
 		return "ingresadas"
-	if re.search(r"\b(?:siniestros?|siniestralidad|accidentes?|reclamos?|reclamaciones?)\b", plano):
-		if not re.search(r"\bpiezas?\b", plano):
-			return "siniestros"
-	if re.search(r"\b(?:precios?|preciovale|costos?|costo|valen|valor|valores|monto)\b", plano):
-		if not (
-			_RE_LISTAR.search(plano)
-			and re.search(r"\bpiezas?\b", plano)
-		):
-			return "precio_total"
-	if re.search(
-		r"\b(?:piezas?|volumen|refacciones?|autopartes?|partes?|motores?|facias?|faros?)\b",
-		plano,
-	):
+	m_siniestros = re.search(
+		_morfologia.patron("siniestros"), plano_medida, re.IGNORECASE
+	)
+	m_piezas = re.search(
+		_morfologia.patron("piezas"), plano_medida, re.IGNORECASE
+	)
+	if m_siniestros and m_piezas:
+		# Sin cláusula de agrupación que desambigüe, la medida es la que se
+		# enuncia primero («siniestros de las piezas» → siniestros).
+		return "siniestros" if m_siniestros.start() <= m_piezas.start() else "piezas"
+	if m_siniestros:
+		return "siniestros"
+	if m_piezas:
 		return "piezas"
 	return "otra"
 
@@ -306,6 +382,20 @@ def _periodo(plano):
 	"""Tipo y texto del período mencionado (o seleccion)."""
 	def _texto(m):
 		return " ".join(m.group(0).split())
+
+	rango_meses = _reglas.rango_entre_meses(plano)
+	if rango_meses:
+		return {
+			"tipo": "rango",
+			"texto": " ".join(_reglas.texto_rango_entre_meses(plano).split()),
+		}
+	# El parser temporal canónico cubre meses, años, bloques, rangos y
+	# relativos. La semana numerada ("semana 3 de septiembre") sigue en las
+	# reglas históricas para no confundirla con el mes.
+	if not re.search(r"\bsemana\s+\d+\b", plano):
+		analizado = _periodo_temporal.parsear(plano)
+		if analizado:
+			return _periodo_temporal.para_descomposicion(analizado)
 
 	for patron, tipo in (
 		(r"\b(?:esta|la\s+actual)\s+semana\b|\bsemana\s+(?:actual|en\s+curso|pasada|anterior)\b"
@@ -825,11 +915,49 @@ def _evidencia(
 	return evidencia
 
 
-def _intencion(plano, medida, agrupacion, comparacion):
+def _medidas_solicitadas(texto, proyeccion, medida):
+	"""Medidas canónicas enumeradas en la pregunta, en el orden pedido."""
+	if proyeccion:
+		cli = [
+			p.get("expresion")
+			for p in _medidas.expandir_proyeccion(proyeccion)
+			if isinstance(p, dict)
+		]
+		canonicas = _medidas.canonizar_lista(cli)
+		if canonicas:
+			return canonicas
+	claves = _reglas.medidas_mezcla(texto)
+	canonicas = _medidas.canonizar_lista(claves)
+	if len(canonicas) >= 2:
+		plano = _sin_acentos(texto)
+		coordinadas = (
+			"," in plano
+			or ";" in plano
+			or "/" in plano
+			or ":" in plano
+			or bool(re.search(r"\b(?:y|e)\b", plano))
+			or bool(re.search(_reglas.RE_VERBO_MEDIDA, plano))
+		)
+		if not coordinadas:
+			canonicas = []
+	if canonicas:
+		return canonicas
+	if medida and medida not in ("otra", "resumen"):
+		return _medidas.canonizar_lista([medida])
+	return []
+
+
+def _intencion(plano, medida, agrupacion, comparacion, medidas_solicitadas=None):
 	if comparacion:
 		return "comparacion"
 	if re.search(r"\b(?:resumen|informe|panorama|estado\s+de\s+la\s+recoleccion)\b", plano):
 		return "resumen"
+	if re.search(
+		r"\b(?:cuantos?|cuantas?|numero|cantidad|conteo)\b.*"
+		r"\b(?:talleres?|plazas?|cdrs?|centros?\s+de\s+reparacion)\b",
+		plano,
+	):
+		return "conteo_agrupado" if re.search(r"\bpor\s+", plano) else "conteo"
 	if re.search(r"\b(?:existe|existen|esta\s+ubicad[oa]|donde\s+esta|ubicacion\s+de)\b", plano):
 		return "catalogo"
 	texto_ranking = _texto_sin_umbral(plano)
@@ -837,6 +965,10 @@ def _intencion(plano, medida, agrupacion, comparacion):
 		agrupacion or re.search(r"\b(?:top|primeros?|las\s+\d+|los\s+\d+)\b", texto_ranking)
 	):
 		return "ranking"
+	if len(medidas_solicitadas or []) >= 2:
+		# Varias medidas enumeradas son una tabla de medidas, no un listado de
+		# piezas ni la última medida suelta. Sin dimensión también es tabla.
+		return "conteo_agrupado" if agrupacion else "conteo"
 	if medida == "efectividad":
 		return "efectividad"
 	if agrupacion:
@@ -866,29 +998,44 @@ def descomponer(pregunta, normalizar=True, reglas=None):
 	proyeccion = _medidas.extraer_proyeccion(texto)
 	dimensiones = _dimensiones_en(plano)
 	agrupacion = _agrupacion(plano, dimensiones)
+	if not agrupacion and _reglas.es_consulta_total(plano):
+		# “de todas las marcas/talleres…” acota el universo, no agrupa.
+		cuantificadas = {
+			_DIMENSIONES_POR_TEXTO.get(m.group(1))
+			for m in _reglas.RE_DIMENSION_CUANTIFICADA.finditer(plano)
+		}
+		dimensiones = [d for d in dimensiones if d not in cuantificadas]
 	if "siniestro" in dimensiones and "siniestro" not in agrupacion:
 		# “siniestros” casi siempre es la medida (siniestros únicos), no una
 		# dimensión de agrupación. Solo se conserva como dimensión cuando la
 		# cláusula de agrupación lo pidió explícitamente.
 		dimensiones = [d for d in dimensiones if d != "siniestro"]
+	for concepto in agrupacion:
+		if concepto not in dimensiones:
+			dimensiones.append(concepto)
 	medida = _medida(plano)
 	if proyeccion:
 		# Una lista explícita de medidas (o un paraguas detectado) sustituye a
 		# la medida única; los paraguas se descomponen en submedidas.
 		medida = "otra"
+	medidas_solicitadas = _medidas_solicitadas(texto, proyeccion, medida)
 	comparacion = _comparacion(plano)
 	periodo = _periodo(plano)
 	orden = _orden(plano)
 	limite = _limite(plano)
 	min_ingresadas = _min_ingresadas(plano)
 	seguimiento = bool(_RE_SEGUIMIENTO.search(plano))
-	intencion = _intencion(plano, medida, agrupacion, comparacion)
+	intencion = _intencion(
+		plano, medida, agrupacion, comparacion,
+		medidas_solicitadas=medidas_solicitadas,
+	)
 	if proyeccion and intencion in (None, "", "otra"):
 		intencion = "listado"
 	return {
 		"texto": texto,
 		"intencion": intencion,
 		"medida": medida,
+		"medidas_solicitadas": medidas_solicitadas,
 		"proyeccion": proyeccion,
 		"submedidas": _medidas.expandir_proyeccion(proyeccion),
 		"dimensiones": dimensiones[:3],
@@ -912,6 +1059,7 @@ def _vacia(texto):
 		"texto": texto,
 		"intencion": "otra",
 		"medida": "otra",
+		"medidas_solicitadas": [],
 		"proyeccion": [],
 		"submedidas": [],
 		"dimensiones": [],
