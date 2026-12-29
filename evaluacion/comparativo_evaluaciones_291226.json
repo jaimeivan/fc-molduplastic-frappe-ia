@@ -1,0 +1,442 @@
+{
+  "1": {
+    "calificacion": "Correcta",
+    "tipificacion": "Mejoró",
+    "observacion": "La tabla incluye Recolectadas, No recolectadas y Pendientes (1, 0 y 659; total 660) para CDMX; corrige la omisión original."
+  },
+  "2": {
+    "calificacion": "Parcial",
+    "tipificacion": "Mejoró",
+    "observacion": "Ya construye la tabla por estado con efectividad, no recolectadas, recolectadas, pendientes, total y siniestros (42 filas); persiste que Estado usa nombres de plazas/oficinas remotas."
+  },
+  "3": {
+    "calificacion": "Correcta",
+    "tipificacion": "Mejoró",
+    "observacion": "Mismo resultado que la fila 1: tabla completa con Recolectadas, No recolectadas y Pendientes (total 660)."
+  },
+  "4": {
+    "calificacion": "Incorrecta",
+    "tipificacion": "Empeoró",
+    "observacion": "Regresión: responde que no sabe cómo aplicar «agrega» a la consulta y pide reescribir; no muestra la tabla de efectividad por región ni los siniestros que antes sí aparecían parcialmente."
+  },
+  "5": {
+    "calificacion": "Correcta",
+    "tipificacion": "Mejoró",
+    "observacion": "Muestra efectividad por plaza con Ingresadas, Recolectadas, Efectividad y Objetivo (17 plazas; total 2,830; texto global 3,184/2); corrige la inconsistencia de solo 2 piezas ingresadas."
+  },
+  "6": {
+    "calificacion": "Correcta",
+    "tipificacion": "Mejoró",
+    "observacion": "Entrega tabla por Marca con Ingresadas, Recolectadas, No recolectadas y Pendientes (38 marcas; total 3,184/2/0/3,182); resuelve el desglose por estatus solicitado."
+  },
+  "7": {
+    "calificacion": "Correcta",
+    "tipificacion": "Mejoró",
+    "observacion": "La tabla incluye Plaza, Recolectadas y No recolectadas (31 plazas; total 10 y 1); corrige la omisión de recolectadas y el desglose por plaza."
+  },
+  "8": {
+    "calificacion": "Parcial",
+    "tipificacion": "Mejoró",
+    "observacion": "Corrige el error HTTP y reconoce Monterrey→MTY, pero responde con aviso de catálogo y no muestra los centros de reparación solicitados."
+  },
+  "9": {
+    "calificacion": "Parcial",
+    "tipificacion": "Mejoró",
+    "observacion": "Ya no devuelve códigos numéricos; explica que no sabe aplicar «autorizadas/cambio» y pide reescribir. No entrega la tabla por origen."
+  },
+  "10": {
+    "calificacion": "Parcial",
+    "tipificacion": "Mejoró",
+    "observacion": "Elimina el error de sistema y pide aclaración sobre cómo relacionar siniestros y efectividad; no entrega datos."
+  },
+  "11": {
+    "calificacion": "No evaluable",
+    "tipificacion": "No comparable",
+    "observacion": "Fila de evidencia de Power BI; no contiene pregunta ni ejecución del asistente para repetir."
+  },
+  "12": {
+    "calificacion": "Incorrecta",
+    "tipificacion": "Empeoró",
+    "observacion": "Devuelve 30 nombres de taller sin columnas de pendientes/plaza y sin el ranking que mostraba la respuesta original; no permite comparar contra BI."
+  },
+  "13": {
+    "calificacion": "Parcial",
+    "tipificacion": "Sin cambio",
+    "observacion": "El primer turno responde 245 motores recolectados en 2026; el seguimiento «por marca» no hereda el año y devuelve 0 marcas en diciembre."
+  },
+  "14": {
+    "calificacion": "Parcial",
+    "tipificacion": "Sin cambio",
+    "observacion": "Duplicado de la 13: 245 motores en 2026 y tabla por marca vacía porque el seguimiento usa diciembre en vez de heredar 2026."
+  },
+  "15": {
+    "calificacion": "Correcta",
+    "tipificacion": "Mejoró",
+    "observacion": "El primer turno ya responde «No recolectadas: 0 piezas» para Yucatán y los dos siguientes 0 recolectadas; corrige la detección de «no recolectados»."
+  },
+  "16": {
+    "calificacion": "Incorrecta",
+    "tipificacion": "Sin cambio",
+    "observacion": "Responde «Piezas no recolectadas de la plaza CDMX (Top 50): No hay piezas no recolectadas en el período» y no muestra tabla ni nombres; la respuesta original tampoco daba el detalle."
+  },
+  "17": {
+    "calificacion": "Correcta",
+    "tipificacion": "Mejoró",
+    "observacion": "Ya muestra la tabla de 34 plazas con Centros de reparación (CDMX 341, MTY 107, GDL 95...); corrige el listado sin conteo original."
+  },
+  "18": {
+    "calificacion": "Correcta",
+    "tipificacion": "Mejoró",
+    "observacion": "Ya muestra la tabla de 34 plazas con Centros de reparación (mismo conteo de CDR); corrige el listado sin conteo original."
+  },
+  "19": {
+    "calificacion": "No evaluable",
+    "tipificacion": "No comparable",
+    "observacion": "Fila de evidencia de Power BI; no contiene pregunta ni ejecución del asistente para repetir."
+  },
+  "20": {
+    "calificacion": "Correcta",
+    "tipificacion": "Mejoró",
+    "observacion": "Ya construye la tabla de 32 plazas con Pendientes (CDMX 659; total 3,182) y lectura comparativa; responde la pregunta."
+  },
+  "21": {
+    "calificacion": "Incorrecta",
+    "tipificacion": "Sin cambio",
+    "observacion": "Persiste la dimensión Estado con nombres de plazas/oficinas remotas (CD MX REMOTO, QUERETARO REMOTO, MERIDA REMOTO); tabla de 44 filas."
+  },
+  "22": {
+    "calificacion": "Incorrecta",
+    "tipificacion": "Sin cambio",
+    "observacion": "Sigue mostrando nombres de plazas/oficinas remotas en la dimensión Estado (18 filas) en lugar de entidades federativas."
+  },
+  "23": {
+    "calificacion": "Incorrecta",
+    "tipificacion": "Empeoró",
+    "observacion": "Los dos turnos responden que no hay turno anterior suficiente; antes al menos devolvía resumen y tabla de estatus sin cantidades."
+  },
+  "24": {
+    "calificacion": "Incorrecta",
+    "tipificacion": "Sin cambio",
+    "observacion": "Persiste el grupo «Sin región» (835 piezas) en la tabla de 8 regiones; no se resuelve la identificación de todas las regiones."
+  },
+  "25": {
+    "calificacion": "Incorrecta",
+    "tipificacion": "Sin cambio",
+    "observacion": "Sigue mostrando únicamente el tipo Taller (790 siniestros) en la tabla Siniestros por Tipo CDR; faltan Agencia, Equipo Pesado y otros tipos."
+  },
+  "26": {
+    "calificacion": "Incorrecta",
+    "tipificacion": "Empeoró",
+    "observacion": "Con un solo mes (dic 2026) responde que no se puede concluir tendencia y no amplía el período; la respuesta original mostraba una serie mensual."
+  },
+  "27": {
+    "calificacion": "Parcial",
+    "tipificacion": "Mejoró",
+    "observacion": "Pide aclaración sobre «entrega»; antes no mostraba resultado y no explicaba la ambigüedad. Aún no da el top 10."
+  },
+  "28": {
+    "calificacion": "Incorrecta",
+    "tipificacion": "Empeoró",
+    "observacion": "Regresión: responde que no sabe cómo aplicar «zona» a la consulta y pide reescribir; antes daba 4,897 pendientes del Bajío."
+  },
+  "29": {
+    "calificacion": "Parcial",
+    "tipificacion": "Mejoró",
+    "observacion": "Ya identifica la dimensión Plaza y explica que no hay no recolectadas en diciembre (2,222 en noviembre), sin confundirla con submarca Todas%; no muestra tabla por ser cero."
+  },
+  "30": {
+    "calificacion": "Incorrecta",
+    "tipificacion": "Empeoró",
+    "observacion": "Pide aclaración por combinar piezas y recolectadas y no entrega tabla; la respuesta original al menos reportaba 2 piezas recolectadas."
+  },
+  "31": {
+    "calificacion": "Incorrecta",
+    "tipificacion": "Sin cambio",
+    "observacion": "Responde igual: niega la plaza Toluca y sugiere TOL/CDMX, pero no muestra los centros de reparación solicitados."
+  },
+  "32": {
+    "calificacion": "Incorrecta",
+    "tipificacion": "Sin cambio",
+    "observacion": "Responde igual: busca «Guadalajara» como taller y no muestra el centro de reparación con mejor efectividad de la plaza GDL."
+  },
+  "33": {
+    "calificacion": "Incorrecta",
+    "tipificacion": "Empeoró",
+    "observacion": "Devuelve «Piezas no recolectadas (Top 50)» con una pieza Toyota RAV4 RADIADOR y estatus Pieza no localizada, sin total ni estadística de la marca MG; antes al menos daba 1,224 de MG."
+  },
+  "34": {
+    "calificacion": "Parcial",
+    "tipificacion": "Sin cambio",
+    "observacion": "Responde que no hay piezas no recolectadas de MG por tipo en diciembre y no muestra tabla; antes daba el desglose por tipo de pieza."
+  },
+  "35": {
+    "calificacion": "Incorrecta",
+    "tipificacion": "Empeoró",
+    "observacion": "Regresión: falla con «El Query Spec no cumple los invariantes semánticos: valores_catalogo:tipo:sportage%»; antes acertaba 192 faros de Kia Sportage."
+  },
+  "36": {
+    "calificacion": "Incorrecta",
+    "tipificacion": "Sin cambio",
+    "observacion": "Sigue mostrando solo nombres de 27 estados en una columna, sin totales de piezas recolectadas por estado."
+  },
+  "37": {
+    "calificacion": "Incorrecta",
+    "tipificacion": "Sin cambio",
+    "observacion": "Pide aclaración sobre «entrega» y no muestra el detalle/ranking de agencias de Kia con menor efectividad."
+  },
+  "38": {
+    "calificacion": "Incorrecta",
+    "tipificacion": "Sin cambio",
+    "observacion": "Responde igual el aviso de catálogo «Monterrey → MTY»; no genera la gráfica de tendencia mensual de siniestros."
+  },
+  "39": {
+    "calificacion": "Incorrecta",
+    "tipificacion": "Empeoró",
+    "observacion": "Devuelve una tabla de 50 piezas ordenadas por precio (Kia/Seltos/Faro...) en lugar de la comparativa de piezas recolectadas KIA vs MG; antes al menos mostraba KIA 6,870/12,358 (55.6%)."
+  },
+  "40": {
+    "calificacion": "Parcial",
+    "tipificacion": "Mejoró",
+    "observacion": "Evita el error de buscar «origen chino» como marca y pide aclarar la medida; no entrega la lista de marcas chinas."
+  },
+  "41": {
+    "calificacion": "Parcial",
+    "tipificacion": "Empeoró",
+    "observacion": "Pide aclaración sobre «entrega» con varias lecturas; no entrega el Top 5 que la versión original sí mostraba."
+  },
+  "42": {
+    "calificacion": "Incorrecta",
+    "tipificacion": "Empeoró",
+    "observacion": "Solo muestra el título «Siniestros» sin tabla ni cantidades; antes al menos listaba 10 submarcas, aunque sin cifras."
+  },
+  "43": {
+    "calificacion": "Incorrecta",
+    "tipificacion": "Empeoró",
+    "observacion": "Responde «No hay información en el período» y no muestra tabla de plazas; antes al menos devolvía GDL con Siniestros 1 y Total 2."
+  },
+  "44": {
+    "calificacion": "Parcial",
+    "tipificacion": "Mejoró",
+    "observacion": "Responde en 31.7 s en lugar de tardar minutos procesando y pide reescribir por no entender «tapa/cajuela/reemplazada»; aún no determina la pieza más reemplazada."
+  },
+  "45": {
+    "calificacion": "Parcial",
+    "tipificacion": "Mejoró",
+    "observacion": "Ya no se queda en «Construyendo la respuesta…»: responde en 34 s explicando que no entiende «segmento»; no identifica el componente más caro."
+  },
+  "46": {
+    "calificacion": "Incorrecta",
+    "tipificacion": "Empeoró",
+    "observacion": "Regresión: antes identificaba CABINA BOTE International por $853,861; ahora responde que no entiende «segmento» y no da el dato."
+  },
+  "47": {
+    "calificacion": "Incorrecta",
+    "tipificacion": "Empeoró",
+    "observacion": "Regresión: pide reescribir por «caro/registrado» y no muestra ni los 385 faros ni el precio; antes al menos daba la cantidad."
+  },
+  "48": {
+    "calificacion": "Incorrecta",
+    "tipificacion": "Empeoró",
+    "observacion": "Regresión: pide aclarar si total y Piezas recolectadas van juntos o separados y no responde; antes identificaba DIRECCIONAL con 65.1%."
+  },
+  "49": {
+    "calificacion": "Correcta",
+    "tipificacion": "Mejoró",
+    "observacion": "Ahora sí detecta «no recolectadas» y responde 15 piezas para faros en Jalisco de julio a octubre, con seguimiento; corrige el fallo original."
+  },
+  "50": {
+    "calificacion": "Parcial",
+    "tipificacion": "Sin cambio",
+    "observacion": "Devuelve tabla de 50 piezas no recolectadas de Jalisco en julio con siniestro, marca, modelo, pieza y precio; no muestra el total resumen de 52 no recolectadas de la respuesta original."
+  },
+  "51": {
+    "calificacion": "Incorrecta",
+    "tipificacion": "Empeoró",
+    "observacion": "Regresión: responde que no entiende «entiendes/cremallera/concepto» y pide reescribir; antes daba un ejemplo de pieza CREMALLERA."
+  },
+  "52": {
+    "calificacion": "Incorrecta",
+    "tipificacion": "Sin cambio",
+    "observacion": "Los dos turnos responden que no saben aplicar «chinas/registradas» y «asiatico/china/base»; sigue sin reconocer el origen de las marcas."
+  },
+  "53": {
+    "calificacion": "Parcial",
+    "tipificacion": "Sin cambio",
+    "observacion": "Responde FORD con 1 pieza en diciembre parcial (solo 2 marcas con mínimo); antes VOLKSWAGEN 15,127 en el año. Coherente con el período actual pero cambia el resultado."
+  },
+  "54": {
+    "calificacion": "Incorrecta",
+    "tipificacion": "Sin cambio",
+    "observacion": "Pide reescribir por no entender «sustituyeron»; antes tampoco entendía la pregunta («BYD se sustituyeron»)."
+  },
+  "55": {
+    "calificacion": "Incorrecta",
+    "tipificacion": "Sin cambio",
+    "observacion": "Sigue respondiendo únicamente «En Guadalajara la plaza es GDL.» sin listar los talleres solicitados."
+  },
+  "56": {
+    "calificacion": "Incorrecta",
+    "tipificacion": "Empeoró",
+    "observacion": "Regresión: pide reescribir por no entender «reemplazadas»; no entrega la lista de piezas más reemplazadas de Jeep que antes sí mostraba."
+  },
+  "57": {
+    "calificacion": "Incorrecta",
+    "tipificacion": "Empeoró",
+    "observacion": "Sigue fallando al construir el spec («orden:desc, presentacion:listado») y no da información; antes al menos mostraba el precio promedio general."
+  },
+  "58": {
+    "calificacion": "Incorrecta",
+    "tipificacion": "Empeoró",
+    "observacion": "Pide aclarar qué contar (piezas ingresadas/recolectadas/pendientes) y no responde; antes al menos mostraba Taller 1,039 aunque faltaran Agencias y Equipo Pesado."
+  },
+  "59": {
+    "calificacion": "Incorrecta",
+    "tipificacion": "Sin cambio",
+    "observacion": "Responde que no sabe aplicar «Falta» y pide reescribir; sigue sin mostrar información de Agencias y Equipo Pesado."
+  },
+  "60": {
+    "calificacion": "Incorrecta",
+    "tipificacion": "Sin cambio",
+    "observacion": "Persiste la dimensión Estado con nombres de plazas/oficinas remotas (CD MX REMOTO, GUADALAJARA REMOTO...) en 38 filas."
+  },
+  "61": {
+    "calificacion": "Incorrecta",
+    "tipificacion": "Empeoró",
+    "observacion": "Responde que no hay turno anterior suficiente y pide reescribir; antes al menos reconocía las 2 piezas de puertas BYD en CDMX y explicaba que no tenía siniestros."
+  },
+  "62": {
+    "calificacion": "Incorrecta",
+    "tipificacion": "Sin cambio",
+    "observacion": "Responde que no sabe aplicar «realices/simple» y no muestra tabla; la respuesta original tampoco mostraba datos de plazas."
+  },
+  "63": {
+    "calificacion": "Incorrecta",
+    "tipificacion": "Empeoró",
+    "observacion": "Regresión: pide aclaración sobre «entrega» y no identifica a INTERLOMAS MOTORS (100%, 170/170) que sí daba la respuesta original."
+  },
+  "64": {
+    "calificacion": "Incorrecta",
+    "tipificacion": "Empeoró",
+    "observacion": "Regresión: responde que no hay turno anterior suficiente; antes identificaba AUTOLUX SUC. TABASCO con 9.1% (5/55)."
+  },
+  "65": {
+    "calificacion": "Incorrecta",
+    "tipificacion": "Empeoró",
+    "observacion": "Responde que no sabe aplicar «nacional»; antes al menos mostraba una tabla de piezas (equivocada en el criterio, pero con datos)."
+  },
+  "66": {
+    "calificacion": "Incorrecta",
+    "tipificacion": "Empeoró",
+    "observacion": "Regresión: responde que no sabe aplicar «nacional» y no da los 395 faros de Audi por plaza que antes mostraba."
+  },
+  "67": {
+    "calificacion": "Incorrecta",
+    "tipificacion": "Empeoró",
+    "observacion": "Regresión: responde que no sabe aplicar «nacional» y no da el precio promedio de $38,911.38 de la respuesta original."
+  },
+  "68": {
+    "calificacion": "Incorrecta",
+    "tipificacion": "Sin cambio",
+    "observacion": "Sigue sin detectar Geely: «No encontré la marca “Geely tenemos” en el catálogo»."
+  },
+  "69": {
+    "calificacion": "Incorrecta",
+    "tipificacion": "Sin cambio",
+    "observacion": "Responde que no sabe aplicar «nombre» y pide reescribir; sigue sin reconocer la marca Geely tras la pregunta recuperada."
+  },
+  "70": {
+    "calificacion": "Incorrecta",
+    "tipificacion": "Sin cambio",
+    "observacion": "Mide 0 piezas de Jetour en diciembre y aclara que solo aplica filtro de marca; no confirma si está en catálogo ni detecta JETOUR plenamente."
+  },
+  "71": {
+    "calificacion": "Incorrecta",
+    "tipificacion": "Empeoró",
+    "observacion": "Regresión: devuelve una tabla de Plazas (37) en lugar de agencias Chevrolet en CDMX; antes contaba 28 agencias."
+  },
+  "72": {
+    "calificacion": "Incorrecta",
+    "tipificacion": "Empeoró",
+    "observacion": "Devuelve la tabla de Plazas (37) en lugar de agencias Chrysler en CDMX; no responde el conteo solicitado."
+  },
+  "73": {
+    "calificacion": "Incorrecta",
+    "tipificacion": "Empeoró",
+    "observacion": "Responde sobre el turno anterior de Jetour («La respuesta guardada no incluye comparativos...») y no explica la estadística de Chrysler."
+  },
+  "74": {
+    "calificacion": "Incorrecta",
+    "tipificacion": "Sin cambio",
+    "observacion": "Con la pregunta recuperada «cuantas agencias JETOUR tienen en la base de GNP» responde que no sabe aplicar «base»; sigue sin contar agencias."
+  },
+  "75": {
+    "calificacion": "Incorrecta",
+    "tipificacion": "Sin cambio",
+    "observacion": "Responde igual «Sí, la marca CHANGAN existe», sin contabilizar agencias."
+  },
+  "76": {
+    "calificacion": "Incorrecta",
+    "tipificacion": "Sin cambio",
+    "observacion": "Responde igual «No encontré el país esta marca», sin identificar la marca del turno anterior."
+  },
+  "77": {
+    "calificacion": "Incorrecta",
+    "tipificacion": "Sin cambio",
+    "observacion": "Pide aclarar qué contar (piezas ingresadas/recolectadas/pendientes) y no cuenta agencias; la respuesta original también daba piezas en vez de agencias."
+  },
+  "78": {
+    "calificacion": "Incorrecta",
+    "tipificacion": "Empeoró",
+    "observacion": "Regresión: responde que no sabe aplicar «cara/cambiado»; antes entregaba la pieza más cara de BYD (BATERIA ALTO VOLTAJE, $168,579)."
+  },
+  "79": {
+    "calificacion": "Incorrecta",
+    "tipificacion": "Sin cambio",
+    "observacion": "Los tres turnos siguen sin contabilizar agencias HYUNDAI: devuelve Plazas 37 en los dos primeros y «No encontré el país esta marca» en el tercero."
+  },
+  "80": {
+    "calificacion": "Incorrecta",
+    "tipificacion": "Sin cambio",
+    "observacion": "Pide aclaración sobre «entrega» y no identifica el centro de reparación con menor efectividad de Monterrey."
+  },
+  "81": {
+    "calificacion": "Incorrecta",
+    "tipificacion": "Sin cambio",
+    "observacion": "Pide aclaración sobre «entrega» con dos lecturas; no identifica el centro con más piezas pendientes de VW."
+  },
+  "82": {
+    "calificacion": "Incorrecta",
+    "tipificacion": "Sin cambio",
+    "observacion": "Responde igual el aviso de catálogo «Cancún → CAN»; no muestra la tendencia de siniestros solicitada."
+  },
+  "83": {
+    "calificacion": "Correcta",
+    "tipificacion": "Mejoró",
+    "observacion": "Ya entrega el Top 10 de talleres con siniestros de vehículos MG (MG LINDA VISTA 2; total mostrado 11) con supuestos; antes solo pedía aclaración."
+  },
+  "84": {
+    "calificacion": "Parcial",
+    "tipificacion": "Mejoró",
+    "observacion": "Ya identifica Guadalajara con el estado Jalisco («Marcas con más siniestros del estado Jalisco»); sin embargo no hay tabla y responde total 0 sin identificar la marca."
+  },
+  "85": {
+    "calificacion": "Incorrecta",
+    "tipificacion": "Empeoró",
+    "observacion": "Responde que no hay turno anterior suficiente y no muestra tabla; antes al menos mostraba una tabla de 50 piezas no recolectadas de GDL."
+  },
+  "86": {
+    "calificacion": "Incorrecta",
+    "tipificacion": "Empeoró",
+    "observacion": "Regresión: responde que no hay turno anterior suficiente y no muestra la tabla por taller; antes mostraba la tabla (solo faltaba Pendientes)."
+  },
+  "87": {
+    "calificacion": "Correcta",
+    "tipificacion": "Mejoró",
+    "observacion": "Ya construye la tabla por Taller (y Tipo de pieza) con Siniestros, Recolectadas, No recolectadas y Pendientes (50 filas, total mostrado 309); corrige el resumen por categoría original."
+  },
+  "88": {
+    "calificacion": "Incorrecta",
+    "tipificacion": "Sin cambio",
+    "observacion": "El seguimiento devuelve 386 nombres de taller en una sola columna, sin las columnas de datos del turno anterior; persiste la pérdida de contexto."
+  }
+}

@@ -2,6 +2,15 @@
 
 ## Resultados de las corridas
 
+### 29Dic26 (`MolduIA-comparativo-pruebas-manuales-291226.html`)
+
+- **88 filas** conservadas; **86 ejecutadas** en real contra staging y **2 no evaluables** (evidencia Power BI: 11 y 19).
+- Calificación nueva: **12 Correctas, 16 Parciales, 58 Incorrectas, 2 No evaluables**.
+- Tipificación comparativa: **22 Mejoró, 33 Sin cambio, 31 Empeoró, 2 No comparable**.
+- Errores de spec persistentes en 35 y 57. Commit de la corrida: `57a729f`.
+- Tiempos: duración de corrida **8 min 43 s**; suma de respuestas **27 min 19 s** para 94 turnos; promedio **17.4 s**; p95 **1 min 07 s**; máximo **1 min 21 s**.
+- Aseguradora: 55 HDI, 33 GNP; 4 con HDI predeterminada (8, 10, 11, 19), 1 inferida de captura (58) y 83 del histórico del servidor.
+
 ### 28Dic26 (`MolduIA-comparativo-pruebas-manuales-281226.html`)
 
 - **88 filas** conservadas; **86 ejecutadas** en real contra staging y **2 no evaluables** (evidencia Power BI: 11 y 19).
