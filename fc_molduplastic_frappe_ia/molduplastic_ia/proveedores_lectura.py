@@ -19,11 +19,11 @@ from fc_molduplastic_frappe_ia.molduplastic_ia import periodo as _periodo
 VERSION_PROVEEDORES = "2026-12-25.1"
 
 
-def proveedor_conteo_entidad(pregunta, contexto_previo=None):
+def proveedor_conteo_entidad(pregunta, contexto_previo=None, filtros=None):
 	info = _nucleo.detectar_consulta_entidad(pregunta)
 	if not info:
 		return None
-	lectura = _nucleo.construir_lectura(pregunta)
+	lectura = _nucleo.construir_lectura(pregunta, filtros=filtros)
 	lectura["proveedor"] = "conteo_entidad"
 	lectura["operacion"] = info.get("operacion") or lectura.get("operacion") or "conteo"
 	lectura["medida"] = info.get("medida") or lectura.get("medida") or ""
@@ -39,11 +39,13 @@ def proveedor_conteo_entidad(pregunta, contexto_previo=None):
 	}
 
 
-def proveedor_periodo(pregunta, contexto_previo=None):
+def proveedor_periodo(pregunta, contexto_previo=None, filtros=None):
 	res = _periodo.parsear(pregunta)
 	if not res:
 		return None
-	lectura = _nucleo.construir_lectura(pregunta, periodo_resuelto=res)
+	lectura = _nucleo.construir_lectura(
+		pregunta, periodo_resuelto=res, filtros=filtros
+	)
 	lectura["proveedor"] = "periodo"
 	sin_contenido = not (
 		lectura.get("medida")
@@ -61,8 +63,8 @@ def proveedor_periodo(pregunta, contexto_previo=None):
 	}
 
 
-def proveedor_pieza(pregunta, contexto_previo=None):
-	lectura = _nucleo.construir_lectura(pregunta)
+def proveedor_pieza(pregunta, contexto_previo=None, filtros=None):
+	lectura = _nucleo.construir_lectura(pregunta, filtros=filtros)
 	lectura["proveedor"] = "pieza"
 	medida = str(lectura.get("medida") or "").strip().lower()
 	tiene_medida = bool(medida and medida != "otra")
@@ -84,7 +86,9 @@ def proveedor_pieza(pregunta, contexto_previo=None):
 	}
 
 
-def proveedor_desde_resolver_catalogo(pregunta, contexto_previo=None, resolver=None):
+def proveedor_desde_resolver_catalogo(
+	pregunta, contexto_previo=None, resolver=None, filtros=None,
+):
 	"""Proveedor de catálogo a partir de un callback de la API (`_pide_catalogo`)."""
 	if not callable(resolver):
 		return None
@@ -127,6 +131,7 @@ def proveedor_desde_resolver_catalogo(pregunta, contexto_previo=None, resolver=N
 
 def generar_candidatos(
 	pregunta, contexto_previo=None, catalog_resolver=None, proveedores_extra=None,
+	filtros=None,
 ):
 	"""Ejecuta todos los proveedores y devuelve `(candidatos, seleccion)`."""
 	candidatos = []
@@ -135,13 +140,18 @@ def generar_candidatos(
 	if not es_entidad:
 		proveedores.append(
 			lambda p, ctx=None: proveedor_desde_resolver_catalogo(
-				p, ctx, resolver=catalog_resolver
+				p, ctx, resolver=catalog_resolver, filtros=filtros
 			)
 		)
 	proveedores.extend([proveedor_periodo, proveedor_pieza])
 	for proveedor in proveedores:
 		try:
-			cand = proveedor(pregunta, contexto_previo)
+			cand = proveedor(pregunta, contexto_previo, filtros=filtros)
+		except TypeError:
+			try:
+				cand = proveedor(pregunta, contexto_previo)
+			except Exception:
+				cand = None
 		except Exception:
 			cand = None
 		if isinstance(cand, dict) and isinstance(cand.get("lectura"), dict):

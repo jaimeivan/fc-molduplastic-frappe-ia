@@ -109,15 +109,17 @@ class TestMarcoSemanticoUnico(FrappeTestCase):
 		self.assertEqual(spec["aggregations"][0]["alias"], "siniestros")
 		self.assertEqual(spec["order_by"], [{"field": "siniestros", "dir": "desc"}])
 		self.assertGreaterEqual(spec["limit"], 50)
-		# Con filtros de valor o conflicto no se usa el atajo canónico.
+		# Con filtros de valor el atajo canónico los consume con la misma vía
+		# universal, sin perderlos; con conflicto de grano no aplica.
 		con_filtro = api._pregunta_det(
 			"piezas de la marca Nissan por taller en septiembre"
 		)
-		self.assertIsNone(
-			api._spec_canonico_desde_marco(
-				marco_semantico.construir(con_filtro), con_filtro
-			)
+		spec_filtrado = api._spec_canonico_desde_marco(
+			marco_semantico.construir(con_filtro), con_filtro
 		)
+		self.assertIsNotNone(spec_filtrado)
+		self.assertEqual(spec_filtrado["filters"].get("marca"), ["=", "NISSAN"])
+		self.assertEqual(spec_filtrado["group_by"], ["taller_asignado"])
 		conflicto = api._pregunta_det("siniestros por estatus de recolección")
 		self.assertIsNone(
 			api._spec_canonico_desde_marco(

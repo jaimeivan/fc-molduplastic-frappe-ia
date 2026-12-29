@@ -820,8 +820,9 @@ class TestEsquemaHibrido(FrappeTestCase):
 		self.assertIn("total", alias)
 		self.assertIn("recolectadas", alias)
 		self.assertEqual(spec["group_by"], ["taller_asignado"])
-		# Sin número explícito en la pregunta no hay piso automático.
-		self.assertNotIn("min_ingresadas", spec)
+		# Sin número explícito en la pregunta aplica el piso configurado para
+		# el ranking de efectividad.
+		self.assertEqual(spec["min_ingresadas"], api._minimo_piezas_porcentaje())
 
 	def test_suma_total_en_pesos_de_todas_las_marcas_ejecuta_escalar(self):
 		pregunta = (

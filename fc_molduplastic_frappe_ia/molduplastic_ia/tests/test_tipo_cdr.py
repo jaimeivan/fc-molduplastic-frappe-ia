@@ -275,6 +275,40 @@ class TestTipoCdrCentroReparacion(FrappeTestCase):
 			)
 			self.assertEqual(spec["limit"], limite, pregunta)
 
+	def test_centros_de_reparacion_no_filtra_tipo_carga_taller(self):
+		pregunta = (
+			"cuales son los centros de reparacion con mejor efectividad de entrega "
+			"en la plaza de MTY"
+		)
+		spec = self._preparar(pregunta)
+		self.assertNotIn("tipo_carga", spec["filters"])
+		self.assertEqual(spec["filters"].get("id_plaza"), ["=", "MTY"])
+		self.assertEqual(spec["group_by"], ["taller_asignado"])
+		self.assertEqual(
+			spec["order_by"], [{"field": "efectividad", "dir": "desc"}]
+		)
+		self.assertEqual(spec["limit"], 10)
+		self.assertEqual(spec["min_ingresadas"], api._minimo_piezas_porcentaje())
+		det = api._pregunta_det(pregunta)
+		filtros = api._filtros_para_descomposicion(det, texto_original=pregunta)
+		self.assertEqual(
+			filtros,
+			[{"concepto": "plaza", "valor": "MTY", "operador": "incluir"}],
+		)
+
+	def test_centros_de_reparacion_con_tipo_explicito_si_filtra(self):
+		spec = self._preparar(
+			"centros de reparacion de tipo Taller con mejor efectividad en la plaza de MTY"
+		)
+		self.assertEqual(spec["filters"].get("tipo_carga"), ["=", "10"])
+		self.assertEqual(spec["group_by"], ["taller_asignado"])
+		spec = self._preparar(
+			"cuales son los centros de reparacion con tipo CDR Agencia y mejor "
+			"efectividad en la plaza de MTY"
+		)
+		self.assertEqual(spec["filters"].get("tipo_carga"), ["=", "11"])
+		self.assertEqual(spec["group_by"], ["taller_asignado"])
+
 	def test_ranking_agencias_respeta_estado_explicito_y_marca(self):
 		spec = self._preparar(
 			"cuales son las 10 agencias con mejor efectividad en el estado de Jalisco"

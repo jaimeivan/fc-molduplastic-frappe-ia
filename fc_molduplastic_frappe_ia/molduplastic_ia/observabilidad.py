@@ -85,6 +85,7 @@ TIPOS_EVENTO = (
 	"plan_calculo_ejecutado",
 	"plan_calculo_rechazado",
 	"lexico_asistido",
+	"filtro_semantico_no_aplicado",
 )
 
 SEVERIDADES = {"Info": 1, "Advertencia": 2, "Critica": 3}

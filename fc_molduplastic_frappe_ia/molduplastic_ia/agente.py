@@ -36,6 +36,7 @@ from fc_molduplastic_frappe_ia.molduplastic_ia import contrato as _contrato
 from fc_molduplastic_frappe_ia.molduplastic_ia import interpretacion as _interpretacion
 from fc_molduplastic_frappe_ia.molduplastic_ia import llm_factory as _llm
 from fc_molduplastic_frappe_ia.molduplastic_ia import medidas as _medidas
+from fc_molduplastic_frappe_ia.molduplastic_ia import modelo_semantico as _modelo
 from fc_molduplastic_frappe_ia.molduplastic_ia import validate_spec as _validate
 from fc_molduplastic_frappe_ia.molduplastic_ia import whitelist as _whitelist
 from fc_molduplastic_frappe_ia.molduplastic_ia.hallazgos import es_pendiente
@@ -645,9 +646,54 @@ def herramienta_definir_termino(argumentos):
 					"fuente": "medida",
 					"termino": etiqueta,
 					"medida": clave,
-					"definicion": str(definicion.get("definicion") or "").strip(),
+					"definicion": str(definicion.get("definicion_usuario") or "").strip(),
 				}
 			)
+
+	for campo in _modelo.DIMENSIONES_PIEZA:
+		etiqueta = _modelo.etiqueta_dimension(campo)
+		etiqueta_plano = _plano(etiqueta)
+		if not (
+			norm == etiqueta_plano
+			or etiqueta_plano in norm
+			or norm in etiqueta_plano
+		):
+			continue
+		firma = ("dimension", campo)
+		if firma in vistos:
+			continue
+		vistos.add(firma)
+		coincidencias.append(
+			{
+				"fuente": "dimension",
+				"campo": campo,
+				"termino": etiqueta,
+				"definicion": _modelo.definicion_usuario_dimension(campo),
+			}
+		)
+
+	for clave in _modelo.CONCEPTOS_NEGOCIO:
+		etiqueta = _modelo.etiqueta_concepto(clave)
+		etiqueta_plano = _plano(etiqueta)
+		if not (
+			norm == _plano(clave)
+			or norm == etiqueta_plano
+			or norm in etiqueta_plano
+			or etiqueta_plano in norm
+		):
+			continue
+		firma = ("concepto", clave)
+		if firma in vistos:
+			continue
+		vistos.add(firma)
+		coincidencias.append(
+			{
+				"fuente": "concepto",
+				"clave": clave,
+				"termino": etiqueta,
+				"definicion": _modelo.definicion_usuario_concepto(clave),
+			}
+		)
 
 	try:
 		settings = _ajustes()

@@ -154,7 +154,7 @@ def construir_lectura(
 	datos = descomposicion if isinstance(descomposicion, dict) else None
 	if datos is None:
 		try:
-			datos = _descomposicion.descomponer(texto)
+			datos = _descomposicion.descomponer(texto, filtros=filtros)
 		except Exception:
 			datos = {}
 	filtros_lectura = list(

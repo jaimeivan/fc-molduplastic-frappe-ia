@@ -561,17 +561,17 @@ class TestPresentacionEscalarEfectividad(FrappeTestCase):
 		self.assertEqual(tabla["columnas"][1], "Ingresadas")
 
 
-class TestSinPisoAutomaticoEfectividad(FrappeTestCase):
-	def test_sin_numero_no_aplica_y_limpia_el_del_modelo(self):
+class TestPisoConfiguradoEfectividad(FrappeTestCase):
+	def test_sin_numero_usa_el_piso_configurado(self):
 		spec = {
 			"doctype": "Pieza", "fields": [], "filters": {},
 			"aggregations": [{"func": "count", "field": "*", "alias": "total"}],
-			"group_by": ["taller_asignado"], "min_ingresadas": 50,
+			"group_by": ["taller_asignado"],
 		}
 		out = api._completar_efectividad(
 			spec, "efectividad por taller en septiembre"
 		)
-		self.assertNotIn("min_ingresadas", out)
+		self.assertEqual(out["min_ingresadas"], api._minimo_piezas_porcentaje())
 
 	def test_numero_explicito_si_aplica(self):
 		spec = {

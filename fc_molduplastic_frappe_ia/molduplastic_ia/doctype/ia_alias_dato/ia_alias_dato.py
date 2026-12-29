@@ -53,8 +53,17 @@ class IAAliasDato(Document):
 		if not self.origen:
 			self.origen = "Manual"
 
-	def on_update(self):
+	def _invalidar(self):
 		alias_valores.limpiar_cache()
+		try:
+			from fc_molduplastic_frappe_ia.molduplastic_ia import agregados as _agregados
+
+			_agregados.invalidar_cache("alias_dato")
+		except Exception:
+			pass
+
+	def on_update(self):
+		self._invalidar()
 
 	def on_trash(self):
-		alias_valores.limpiar_cache()
+		self._invalidar()

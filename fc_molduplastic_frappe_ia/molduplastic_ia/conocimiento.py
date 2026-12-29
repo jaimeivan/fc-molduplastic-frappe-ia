@@ -33,6 +33,7 @@ from fc_molduplastic_frappe_ia.molduplastic_ia import ayuda as _ayuda
 from fc_molduplastic_frappe_ia.molduplastic_ia import contrato as _contrato
 from fc_molduplastic_frappe_ia.molduplastic_ia import llm_factory as _llm
 from fc_molduplastic_frappe_ia.molduplastic_ia import medidas as _medidas
+from fc_molduplastic_frappe_ia.molduplastic_ia import modelo_semantico as _modelo
 from fc_molduplastic_frappe_ia.molduplastic_ia.hallazgos import es_pendiente
 
 MAX_FUENTES_CHARS = 9000
@@ -137,19 +138,59 @@ def _entradas_medidas():
 	salidas = []
 	for clave, definicion in _medidas.MEDIDAS.items():
 		etiqueta = str(definicion.get("etiqueta") or clave)
+		tecnica = str(definicion.get("definicion") or "").strip()
+		usuario = _medidas.definicion_usuario(clave) or tecnica
 		texto = " ".join(
 			[
 				etiqueta,
 				" ".join(str(a) for a in definicion.get("alias") or ()),
-				str(definicion.get("definicion") or ""),
+				usuario,
+				tecnica,
 			]
 		)
 		salidas.append(
 			{
 				"medida": clave,
 				"etiqueta": etiqueta,
-				"definicion": str(definicion.get("definicion") or "").strip(),
+				"definicion": usuario,
 				"_texto": texto,
+			}
+		)
+	return salidas
+
+
+def _entradas_dimensiones_conceptos():
+	salidas = []
+	for campo in _modelo.DIMENSIONES_PIEZA:
+		etiqueta = _modelo.etiqueta_dimension(campo)
+		tecnica = _modelo.definicion_tecnica_dimension(campo)
+		usuario = _modelo.definicion_usuario_dimension(campo) or tecnica
+		texto = " ".join(
+			[
+				etiqueta,
+				" ".join(_modelo.frases_dimension(campo)),
+				usuario,
+				tecnica,
+			]
+		)
+		salidas.append(
+			{
+				"dimension": campo,
+				"etiqueta": etiqueta,
+				"definicion": usuario,
+				"_texto": texto,
+			}
+		)
+	for clave, datos in _modelo.CONCEPTOS_NEGOCIO.items():
+		etiqueta = _modelo.etiqueta_concepto(clave)
+		tecnica = _modelo.definicion_tecnica_concepto(clave)
+		usuario = _modelo.definicion_usuario_concepto(clave) or tecnica
+		salidas.append(
+			{
+				"concepto": clave,
+				"etiqueta": etiqueta,
+				"definicion": usuario,
+				"_texto": f"{clave} {etiqueta} {usuario} {tecnica}",
 			}
 		)
 	return salidas
@@ -215,6 +256,13 @@ def construir_fuentes(pregunta=None, user=None, universo_nombre="", alcance=""):
 		lineas = ["**Medidas y definiciones del catálogo (contrato semántico)**"]
 		for e in medidas:
 			lineas.append(f"- {e['etiqueta']} ({e['medida']}): {e['definicion']}")
+		secciones.append("\n".join(lineas))
+
+	dimensiones = _seleccionar(_entradas_dimensiones_conceptos(), palabras, 10)
+	if dimensiones:
+		lineas = ["**Dimensiones y conceptos (lenguaje claro)**"]
+		for e in dimensiones:
+			lineas.append(f"- {e['etiqueta']}: {e['definicion']}")
 		secciones.append("\n".join(lineas))
 
 	try:

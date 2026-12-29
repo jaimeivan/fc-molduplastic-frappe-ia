@@ -24,15 +24,50 @@ CAMPOS = (
 	"siniestro",
 )
 
+# Abreviaturas y variantes observadas en `tabPieza.estadolocalidad` que no
+# salen del catálogo de ciudades/estados pero sí tienen un estado inequívoco.
+ALIAS_LOCALIDAD_ADICIONALES = {
+	"CD. JUAREZ": "Chihuahua",
+	"CD. OBREGON": "Sonora",
+	"CD. CUAUHTEMOC": "Chihuahua",
+	"CD. DELICIAS": "Chihuahua",
+	"CD. DEL CARMEN": "Campeche",
+	"PTO VALLARTA": "Jalisco",
+	"BAJA CALIF NTE": "Baja California",
+	"BAJA CALIF SUR": "Baja California Sur",
+	"SAN LUIS POTOS": "San Luis Potosí",
+	"NVO CASAS GRANDES": "Chihuahua",
+	"NUEVO CASAS GR": "Chihuahua",
+	"MONTERREY NL": "Nuevo León",
+	"PUEBLA PRESENCIAL 3": "Puebla",
+	"PARRAL": "Chihuahua",
+	"NOGALES": "Sonora",
+	"IGUALA": "Guerrero",
+	"LAZARO CARDENA": "Michoacán",
+	"AZCAPOTZALCO": "Ciudad de México",
+	"SAN MIGUEL ALLENDE": "Guanajuato",
+}
+
 CLAVE_CACHE = "molduplastic_ia:alias_datos"
+CLAVE_EXPR_CANONICA = "molduplastic_ia:alias:estado:sql"
 SEGUNDOS_CACHE = 600
+SEGUNDOS_EXPR = 24 * 60 * 60
 
 
 def normalizar_alias(texto):
 	"""Forma de comparación: sin acentos, minúsculas y espacios simples."""
+	original = str(texto or "")
+	texto_base = original
+	try:
+		# La base arrastra mojibake histórico ("MÃ©xico", "Nuevo LeÃ³n").
+		reparado = original.encode("latin-1").decode("utf-8")
+		if reparado != original:
+			texto_base = reparado
+	except (UnicodeEncodeError, UnicodeDecodeError):
+		pass
 	plano = "".join(
 		c
-		for c in unicodedata.normalize("NFD", str(texto or ""))
+		for c in unicodedata.normalize("NFD", texto_base)
 		if unicodedata.category(c) != "Mn"
 	)
 	return " ".join(plano.split()).lower()
@@ -109,13 +144,40 @@ def alias_conocidos():
 			}
 		)
 
-	for alias, estado in regiones.ALIAS_ESTADO.items():
+	for alias, estado in sorted(
+		regiones.ALIAS_ESTADO.items(),
+		key=lambda par: (par[0].isascii(), par[0]),
+	):
 		agregar("estadolocalidad", alias, estado)
+
 	# Variantes de CDMX que usa Pieza además de las abreviaturas de estado.
 	from fc_molduplastic_frappe_ia.molduplastic_ia import api
 
 	for alias in getattr(api, "VARIANTES_CDMX_PIEZA", ()):
 		agregar("estadolocalidad", alias, "Ciudad de México")
+
+	# Sufijos que la fuente de datos agrega a la localidad ("MONTERREY REMOTO",
+	# "CANCUN AUTOPRONTO"). Todo valor remoto/autopronto pertenece al estado de
+	# la ciudad o estado base; no es un estado distinto.
+	sufijos = tuple(getattr(regiones, "SUFIJOS", ("", " REMOTO", " AUTOPRONTO")))
+
+	def agregar_localidad(base, canonico):
+		for sufijo in sufijos:
+			agregar("estadolocalidad", f"{base}{sufijo}", canonico)
+
+	for alias, estado in regiones.ALIAS_ESTADO.items():
+		agregar_localidad(alias, estado)
+	# La fuente también escribe "CD MX REMOTO" (con espacio entre CD y MX).
+	agregar_localidad("CD MX", "Ciudad de México")
+	for estado in regiones.ESTADOS:
+		for sufijo in sufijos:
+			if sufijo:
+				agregar("estadolocalidad", f"{estado}{sufijo}", estado)
+	for ciudad, estado in regiones.CIUDADES.items():
+		agregar_localidad(ciudad, estado)
+	for alias, estado in ALIAS_LOCALIDAD_ADICIONALES.items():
+		agregar_localidad(alias, estado)
+
 	for alias, region in getattr(api, "REGIONES_ALIAS", {}).items():
 		agregar("region_pais", alias, region)
 	for alias, pais in getattr(api, "ALIAS_PAIS", {}).items():
@@ -125,10 +187,100 @@ def alias_conocidos():
 
 def limpiar_cache():
 	"""Invalida los alias cacheados (lo llama el DocType al guardar/borrar)."""
+	for clave in (CLAVE_CACHE, CLAVE_EXPR_CANONICA):
+		try:
+			frappe.cache().delete_value(clave)
+		except Exception:
+			pass
+
+
+def _variantes_literal(texto):
+	"""Formas con las que puede venir escrito un valor en `estadolocalidad`.
+
+	Incluye mayúsculas, versión sin acentos y la mojibake histórica; así el
+	CASE de SQL unifica las variantes reales de la base.
+	"""
+	base = " ".join(str(texto or "").strip().split())
+	if not base:
+		return []
+	arriba = base.upper()
+	sin_acentos = "".join(
+		c for c in unicodedata.normalize("NFD", arriba)
+		if unicodedata.category(c) != "Mn"
+	)
+	formas = {arriba, sin_acentos}
+	# El mojibake se genera desde la forma original (antes de UPPER) porque
+	# "México" → "MÃ©xico" y "MÃ‰XICO" no son la misma cadena.
+	for origen in (base, base.lower(), arriba, sin_acentos):
+		try:
+			mojibake = origen.encode("utf-8").decode("latin-1").upper()
+		except UnicodeError:
+			mojibake = origen.upper()
+		formas.add(mojibake)
+	return sorted(formas)
+
+
+def _mapa_canonico_estado():
+	"""canonico -> literales que lo representan, desde `IA Alias Dato` global."""
+	mapa = {}
+	for fila in _filas_vigentes():
+		if fila.get("campo") != "estadolocalidad":
+			continue
+		if str(fila.get("universo") or "").strip():
+			# El SQL agregado no conoce el tenant: los alias por universo se
+			# aplican solo al filtrar. El alias global es el que agrupa.
+			continue
+		canonico = str(fila.get("valor_canonico") or "").strip()
+		if not canonico:
+			continue
+		destino = mapa.setdefault(canonico, set())
+		for texto in (canonico, fila.get("alias")):
+			for literal in _variantes_literal(texto):
+				destino.add(literal)
+	return mapa
+
+
+def expresion_canonica_estado(col="`tabPieza`.`estadolocalidad`"):
+	"""CASE SQL que unifica las variantes de `estadolocalidad` en su canónico.
+
+	Se arma desde los alias validados de `IA Alias Dato` (globales), se cachea
+	en Redis y se invalida al guardar/borrar un alias o limpiar la caché.
+	"""
 	try:
-		frappe.cache().delete_value(CLAVE_CACHE)
+		cache = frappe.cache()
+		guardada = cache.get_value(CLAVE_EXPR_CANONICA)
 	except Exception:
-		pass
+		cache = None
+		guardada = None
+	if guardada:
+		return guardada
+	mapa = _mapa_canonico_estado()
+	if not mapa:
+		return col
+	partes = ["CASE"]
+	for canonico in sorted(mapa):
+		lits = sorted(mapa[canonico])
+		if not lits:
+			continue
+		valores = ", ".join(frappe.db.escape(v) for v in lits)
+		partes.append(
+			f" WHEN UPPER(TRIM({col})) IN ({valores}) "
+			f"THEN {frappe.db.escape(canonico)}"
+		)
+	partes.append(f" ELSE {col} END")
+	expresion = "".join(partes)
+	if cache is not None:
+		try:
+			cache.set_value(CLAVE_EXPR_CANONICA, expresion, expires_in_sec=SEGUNDOS_EXPR)
+		except Exception:
+			pass
+	return expresion
+
+
+def sufijo_variante(valor):
+	"""True si el valor ya trae un sufijo de localidad remota/autopronto."""
+	texto = normalizar_alias(valor)
+	return any(texto.endswith(normalizar_alias(s)) for s in (" REMOTO", " AUTOPRONTO"))
 
 
 def _filas_vigentes():

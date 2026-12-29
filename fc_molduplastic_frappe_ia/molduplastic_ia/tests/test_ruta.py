@@ -132,7 +132,7 @@ class TestReintentoConProfundo(FrappeTestCase):
 		frappe.set_user(USUARIO_GNP)
 		self.addCleanup(frappe.set_user, "Administrator")
 
-	def _ask(self, pregunta="cuantas piezas hay"):
+	def _ask(self, pregunta="piezas por mes"):
 		with patch.object(api, "generate_spec") as generar, \
 			patch.object(api, "ejecutar") as ejecutar, \
 			patch.object(api, "explain", return_value=("Listo.", INFO)), \
@@ -162,7 +162,7 @@ class TestReintentoConProfundo(FrappeTestCase):
 			patch.object(api, "ejecutar", side_effect=SpecInvalida("no valida")), \
 			patch.object(api, "explain", return_value=("Listo.", INFO)), \
 			patch.object(api, "_analisis_completo", return_value=None):
-			res = api.ask("cuantas piezas hay")
+			res = api.ask("piezas por mes")
 		self.assertFalse(res.get("ok"))
 		self.assertEqual(generar.call_count, 1)
 
@@ -172,7 +172,7 @@ class TestReintentoConProfundo(FrappeTestCase):
 			patch.object(api, "ejecutar", side_effect=SpecInvalida("no valida")), \
 			patch.object(api, "explain", return_value=("Listo.", INFO)), \
 			patch.object(api, "_analisis_completo", return_value=None):
-			res = api.ask("cuantas piezas hay")
+			res = api.ask("piezas por mes")
 		self.assertFalse(res.get("ok"))
 		self.assertIn("No pude construir una consulta válida", res.get("mensaje", ""))
 		generar.assert_not_called()

@@ -46,10 +46,72 @@ class TestAliasDatos(FrappeTestCase):
 		self.assertEqual(filas[("estadolocalidad", "cdmx")], "Ciudad de México")
 		self.assertEqual(filas[("estadolocalidad", "distrito federal")], "Ciudad de México")
 		self.assertEqual(filas[("estadolocalidad", "cd de mexico")], "Ciudad de México")
+		# Variantes remotas/autopronto y ciudades se agrupan en su estado canónico.
+		self.assertEqual(
+			filas[("estadolocalidad", "cd mx remoto")], "Ciudad de México"
+		)
+		self.assertEqual(
+			filas[("estadolocalidad", "guadalajara remoto")], "Jalisco"
+		)
+		self.assertEqual(
+			filas[("estadolocalidad", "leon remoto")], "Guanajuato"
+		)
 		self.assertEqual(
 			filas[("region_pais", "edomex")], "CDMX y Área Metropolitana"
 		)
 		self.assertEqual(filas[("pais_origen", "eeuu")], "ESTADOS UNIDOS")
+
+	def test_expresion_canonica_estado_unifica_variantes(self):
+		from fc_molduplastic_frappe_ia.molduplastic_ia import query_executor
+
+		expr = alias_valores.expresion_canonica_estado("`t`.`estadolocalidad`")
+		rows = frappe.db.sql(
+			f"""
+			SELECT `t`.`estadolocalidad`, {expr}
+			FROM (
+				SELECT 'CDMX' AS estadolocalidad
+				UNION ALL SELECT 'CD MX REMOTO'
+				UNION ALL SELECT 'Distrito Federal'
+				UNION ALL SELECT 'GUADALAJARA REMOTO'
+				UNION ALL SELECT 'Nuevo León'
+			) t
+			""",
+			as_dict=False,
+		)
+		mapa = {raw: canon for raw, canon in rows}
+		self.assertEqual(mapa["CDMX"], "Ciudad de México")
+		self.assertEqual(mapa["CD MX REMOTO"], "Ciudad de México")
+		self.assertEqual(mapa["Distrito Federal"], "Ciudad de México")
+		self.assertEqual(mapa["GUADALAJARA REMOTO"], "Jalisco")
+		self.assertEqual(mapa["Nuevo León"], "Nuevo León")
+		# El filtro de estado usa el mismo canónico y la columna también.
+		self.assertEqual(
+			query_executor._expandir_equivalencias(
+				"estadolocalidad", ["=", "CDMX"]
+			),
+			["=", "Ciudad de México"],
+		)
+		self.assertIn("CASE", query_executor._col("tabPieza", "estadolocalidad"))
+		self.assertTrue(query_executor._es_virtual("tabPieza", "estadolocalidad"))
+		# Un filtro escalar también se lleva al canónico.
+		self.assertEqual(
+			query_executor._expandir_equivalencias("estadolocalidad", "CDMX"),
+			["=", "Ciudad de México"],
+		)
+
+	def test_alias_nuevo_invalida_la_expresion_cacheada(self):
+		antes = alias_valores.expresion_canonica_estado("`t`.`estadolocalidad`")
+		self.assertNotIn("PUEBLO DE PRUEBA", antes)
+		doc = self._crear(alias="Pueblo de Prueba", valor_canonico="Jalisco")
+		despues = alias_valores.expresion_canonica_estado("`t`.`estadolocalidad`")
+		self.assertIn("PUEBLO DE PRUEBA", despues.upper())
+		frappe.delete_doc("IA Alias Dato", doc.name, force=True, ignore_permissions=True)
+		self._limpios.remove(doc.name)
+		alias_valores.limpiar_cache()
+		self.assertNotIn(
+			"PUEBLO DE PRUEBA",
+			alias_valores.expresion_canonica_estado("`t`.`estadolocalidad`").upper(),
+		)
 
 	def test_la_semilla_ya_esta_en_la_tabla(self):
 		self.assertTrue(
@@ -108,15 +170,27 @@ class TestAliasDatos(FrappeTestCase):
 		alias_valores.limpiar_cache()
 		self.assertEqual(alias_valores.resolver_valor("estadolocalidad", "JAL2"), "JAL2")
 
-	def test_condicion_de_estado_mexico_expande_alias_de_los_tenants(self):
+	def test_condicion_de_estado_usa_canonico_y_las_variantes_son_de_sql(self):
 		condicion = api._condicion_de_estado("Estado de México")
-		self.assertEqual(condicion[0], "in")
-		variantes = {api._texto_normalizado(valor) for valor in condicion[1]}
-		self.assertIn("estado de mexico", variantes)
-		self.assertIn("mexico", variantes)
-		self.assertIn("edo mex", variantes)
+		self.assertEqual(condicion, ["=", "Estado de México"])
+		variantes = alias_valores.variantes_de_valor(
+			"estadolocalidad", "Estado de México"
+		)
+		normalizadas = {api._texto_normalizado(valor) for valor in variantes}
+		self.assertIn("estado de mexico", normalizadas)
+		self.assertIn("mexico", normalizadas)
+		self.assertIn("edo mex", normalizadas)
 		claves = api._claves_del_estado("Estado de México")
-		self.assertIn("mexico", claves)
+		self.assertIn("estado de mexico", claves)
+		# El filtro SQL también unifica las variantes al canónico.
+		from fc_molduplastic_frappe_ia.molduplastic_ia import query_executor
+
+		self.assertEqual(
+			query_executor._expandir_equivalencias(
+				"estadolocalidad", ["=", "mexico"]
+			),
+			["=", "Estado de México"],
+		)
 
 	def test_listado_filtra_estado_mexico_con_variantes_de_pieza(self):
 		spec = {
@@ -129,9 +203,15 @@ class TestAliasDatos(FrappeTestCase):
 		out = api._completar_valor_especifico(
 			spec, "lista los talleres del estado de mexico"
 		)
-		condicion = out["filters"]["estadolocalidad"]
-		self.assertEqual(condicion[0], "in")
-		variantes = {api._texto_normalizado(valor) for valor in condicion[1]}
+		self.assertEqual(
+			out["filters"]["estadolocalidad"], ["=", "Estado de México"]
+		)
+		variantes = {
+			api._texto_normalizado(valor)
+			for valor in alias_valores.variantes_de_valor(
+				"estadolocalidad", "estado de mexico"
+			)
+		}
 		self.assertIn("mexico", variantes)
 		self.assertIn("edo mex", variantes)
 

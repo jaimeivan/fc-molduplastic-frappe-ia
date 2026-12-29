@@ -17,6 +17,8 @@ import unicodedata
 from fc_molduplastic_frappe_ia.molduplastic_ia.modelo_semantico import (
 	MEDIDAS,
 	VERSION_METODOLOGIA,
+	definicion_tecnica as _definicion_tecnica,
+	definicion_usuario as _definicion_usuario,
 )
 
 
@@ -79,6 +81,23 @@ def canonizar_lista(expresiones):
 def definicion(expresion):
 	"""Definición del catálogo o None."""
 	return MEDIDAS.get(expresion)
+
+
+def _clave_medida(expresion):
+	clave = str(expresion or "").strip().lower()
+	if clave in MEDIDAS:
+		return clave
+	return resolver_expresion(expresion) or clave
+
+
+def definicion_tecnica(expresion):
+	"""Definición técnica de la medida (contrato, metodología, auditoría)."""
+	return _definicion_tecnica(_clave_medida(expresion))
+
+
+def definicion_usuario(expresion):
+	"""Definición en lenguaje llano de la medida para respuestas al usuario."""
+	return _definicion_usuario(_clave_medida(expresion))
 
 
 def _limpiar_item(item):

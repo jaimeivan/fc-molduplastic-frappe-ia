@@ -16,6 +16,8 @@ import unicodedata
 
 import frappe
 
+from fc_molduplastic_frappe_ia.molduplastic_ia import intencion_no_datos as _intencion_no_datos
+from fc_molduplastic_frappe_ia.molduplastic_ia import modelo_semantico as _modelo_semantico
 from fc_molduplastic_frappe_ia.molduplastic_ia import reglas as _reglas
 
 
@@ -154,91 +156,91 @@ AYUDA_DEFECTO = [
 	{
 		"clave": "definicion_efectividad",
 		"titulo": "Efectividad",
-		"contenido": "Porcentaje de piezas recolectadas sobre piezas ingresadas en el período: (recolectadas en periodo + inconsistentes recolectadas) / ingresadas × 100. Se compara contra el objetivo configurado.",
+		"contenido": "Porcentaje de piezas recolectadas respecto de las piezas ingresadas. Se compara contra el objetivo configurado.",
 		"orden": 11,
 	},
 	{
 		"clave": "definicion_recolectadas",
 		"titulo": "Recolectadas",
-		"contenido": "Piezas ingresadas en el período con estatus 100 y recolección dentro del período no anterior a la carga (recolectadas en periodo) más las inconsistentes recolectadas. Las rezagadas se miden aparte y no se suman.",
+		"contenido": "Piezas que el taller ya recogió en el período.",
 		"orden": 12,
 	},
 	{
 		"clave": "definicion_no_recolectadas",
 		"titulo": "No recolectadas",
-		"contenido": "Piezas cargadas en el período con estatus 200 a 206 y fecha de recolección no anterior a la carga. Las inconsistentes no recolectadas y las rezagadas no recolectadas se muestran aparte y no suman al total.",
+		"contenido": "Piezas que ingresaron en el período y el taller todavía no ha recogido.",
 		"orden": 13,
 	},
 	{
 		"clave": "definicion_pendientes",
 		"titulo": "Pendientes (Pieza)",
-		"contenido": "Piezas recolectables sin estatus asignado y sin fecha de recolección.",
+		"contenido": "Piezas que aún no tienen estado ni fecha de recolección.",
 		"orden": 14,
 	},
 	{
 		"clave": "definicion_pendientes_recoleccion",
 		"titulo": "Recolecciones pendientes",
-		"contenido": "Recolecciones con estatus 301 (Iniciada), fecha de inicio dentro del período y sin fecha de finalización.",
+		"contenido": "Recolecciones que el taller inició en el período y todavía no termina.",
 		"orden": 15,
 	},
 	{
 		"clave": "definicion_rezagadas",
 		"titulo": "Rezagadas",
-		"contenido": "Piezas con estatus 100 (Recolectado) cuya fecha de recolección cae en el período pero que se cargaron antes del inicio del período.",
+		"contenido": "Piezas cargadas antes de que iniciara el período y que se recogieron o gestionaron durante él.",
 		"orden": 16,
 	},
 	{
 		"clave": "definicion_inconsistentes",
 		"titulo": "Inconsistentes",
-		"contenido": "Piezas con estatus 100 (Recolectado) cuya fecha de recolección es anterior a su fecha de carga.",
+		"contenido": "Piezas cuyos datos de carga y recolección no son coherentes.",
 		"orden": 17,
 	},
 	{
 		"clave": "definicion_no_localizadas",
 		"titulo": "Piezas no localizadas",
-		"contenido": "Piezas con estatus 206 (Pieza no localizada).",
+		"contenido": "Piezas que el taller no pudo encontrar.",
 		"orden": 18,
 	},
 	{
 		"clave": "definicion_ingresadas",
 		"titulo": "Ingresadas",
-		"contenido": "Piezas que ingresaron en el período, con la base publicada del tablero: piezas recolectables con una ruta válida. El período se mide por la fecha de carga.",
+		"contenido": "Piezas que entraron en el período.",
 		"orden": 19,
 	},
 	{
 		"clave": "definicion_siniestro",
 		"titulo": "Siniestro",
-		"contenido": "Conteo de siniestros distintos en el período.",
+		"contenido": "Número de siniestros distintos atendidos en el período.",
 		"orden": 20,
 	},
 	{
 		"clave": "definicion_cdr",
 		"titulo": "CDR",
-		"contenido": "CDR es el Centro de Reparación (taller). En el catálogo de tipo de carga, 10 corresponde a Taller; 11 Agencia, 12 Audavales y 13 Equipo Pesado.",
+		"contenido": "Centro de Reparación: el taller donde se atienden las piezas, sea taller, agencia, audaval o equipo pesado.",
 		"orden": 21,
 	},
 	{
 		"clave": "definicion_plaza",
 		"titulo": "Plaza",
-		"contenido": "Código de plaza desde donde opera un taller (por ejemplo MTY, GDL o CDMX).",
+		"contenido": "Zona o ciudad desde donde opera un taller, por ejemplo MTY, GDL o CDMX.",
 		"orden": 22,
 	},
 	{
 		"clave": "definicion_region",
 		"titulo": "Región",
-		"contenido": "Agrupación geográfica de plazas o estados (por ejemplo Norte, Bajío, Occidente, CDMX y Área Metropolitana).",
+		"contenido": "Agrupación geográfica de plazas o estados, por ejemplo Norte u Occidente.",
 		"orden": 23,
 	},
 	{
 		"clave": "definicion_tipo_pieza",
 		"titulo": "Tipo de pieza",
-		"contenido": "Categoría de la refacción (FACIA, FARO, PARRILLA, entre otras). La descripción con posición está en el nombre de la pieza.",
+		"contenido": "Categoría de la pieza, por ejemplo facia, faro, parrilla o motor.",
 		"orden": 24,
 	},
 	{
 		"clave": "definicion_recoleccion",
 		"titulo": "Recolección",
-		"contenido": "Documento que agrupa piezas recolectadas por un taller. Sus estatus son 300 Pendiente, 301 Iniciada y 302 Finalizada.",
+		"contenido": "Proceso por el que un taller recoge las piezas; puede estar pendiente, iniciada o finalizada.",
 		"orden": 25,
 	},
 	{
@@ -412,6 +414,7 @@ AVISO = {
 	"agradecimiento": SUGERENCIAS_AYUDA,
 	"despedida": SUGERENCIAS_AYUDA,
 	"capacidades": SUGERENCIAS_AYUDA,
+	"sugerencia": SUGERENCIAS_AYUDA,
 	"alcance": SUGERENCIAS_AYUDA,
 	"ayuda_app": SUGERENCIAS_AYUDA,
 	"metodologia": SUGERENCIAS_AYUDA,
@@ -486,6 +489,27 @@ _TERMINOS_RE = [(clave, re.compile(patron)) for clave, patron in TERMINOS]
 _CLAVE_DEF = {
 	"tipo_pieza": "definicion_tipo_pieza",
 	"pendientes_recoleccion": "definicion_pendientes_recoleccion",
+}
+# Términos de `TERMINOS` que corresponden a una medida del modelo semántico.
+_MEDIDA_POR_TERMINO = {
+	"efectividad": "efectividad",
+	"recolectadas": "recolectadas",
+	"no_recolectadas": "no_recolectadas",
+	"pendientes": "pendientes",
+	"no_localizadas": "no_localizadas",
+	"rezagadas": "rezagadas",
+	"inconsistentes": "inconsistentes",
+	"ingresadas": "ingresadas",
+	"siniestro": "siniestros",
+}
+# Términos de `TERMINOS` que son conceptos/dimensiones del modelo semántico.
+_CONCEPTO_POR_TERMINO = {
+	"cdr": "cdr",
+	"plaza": "plaza",
+	"region": "region",
+	"tipo_pieza": "tipo_pieza",
+	"recoleccion": "recoleccion",
+	"pendientes_recoleccion": "pendientes_recoleccion",
 }
 
 _RE_SALUDO = re.compile(
@@ -785,16 +809,81 @@ def _texto_arquitectura(catalogo, claves):
 	return "\n\n".join(partes), claves[0]
 
 
+def medidas_disponibles_lista():
+	"""Solo el listado de medidas consultables, desde `modelo_semantico.MEDIDAS`.
+
+	Usa la definición en lenguaje llano (`definicion_usuario`), no la
+	definición técnica que se reserva para metodología y contrato.
+	"""
+	excluir = {
+		"recuperadas_posteriores", "faltante_inicial", "faltante_restante",
+		"rezago_neto", "efectividad_madura",
+	}
+	lineas = []
+	for clave, base in _modelo_semantico.MEDIDAS.items():
+		if not isinstance(base, dict) or clave.startswith("cohorte_") or clave in excluir:
+			continue
+		etiqueta = base.get("etiqueta") or clave.replace("_", " ").capitalize()
+		definicion = _modelo_semantico.definicion_usuario(clave)
+		lineas.append(f"- **{etiqueta}**" + (f": {definicion}" if definicion else ""))
+	return "\n".join(lineas)
+
+
+def dimensiones_disponibles_lista():
+	"""Dimensiones consultables de Pieza con su definición en lenguaje llano."""
+	vistas = []
+	lineas = []
+	for campo in _modelo_semantico.DIMENSIONES_PIEZA:
+		etiqueta = _modelo_semantico.etiqueta_dimension(campo)
+		if not etiqueta or etiqueta in vistas:
+			continue
+		vistas.append(etiqueta)
+		definicion = _modelo_semantico.definicion_usuario_dimension(campo)
+		lineas.append(f"- **{etiqueta}**" + (f": {definicion}" if definicion else ""))
+	return "\n".join(lineas)
+
+
+def medidas_disponibles_texto():
+	"""Sección de medidas para la respuesta completa de capacidades."""
+	lista = medidas_disponibles_lista()
+	if not lista:
+		return ""
+	return "**Medidas disponibles**\n" + lista
+
+
 def capacidades_contenido():
 	"""Capacidades del asistente compuestas en código, sin leer `IA Ayuda`."""
 	partes = [CAPACIDADES_INTRO]
 	for titulo, items in CAPACIDADES_SECCIONES:
 		partes.append(f"**{titulo}**\n" + "\n".join(f"- {item}" for item in items))
+	medidas = medidas_disponibles_texto()
+	if medidas:
+		partes.append(medidas)
 	partes.append(
 		"También puedo indicarle las definiciones oficiales del negocio y ayudarle a "
 		"corregir una consulta sin empezar de nuevo."
 	)
 	return "\n\n".join(partes)
+
+
+def responder_sugerencia(user=None, universo_nombre="", alcance=""):
+	"""Respuesta de sugerencias de consulta, armada en código."""
+	texto = (
+		"**Sugerencias para consultar**\n\n"
+		"Puede empezar por alguna de estas ideas:\n\n"
+		"- ¿Cuántas piezas ingresaron, cuántas se recolectaron y cuántas están pendientes en el período?\n"
+		"- ¿Cuál es la efectividad por plaza o por taller y cómo se compara contra el objetivo?\n"
+		"- ¿Qué marcas o tipos de pieza concentran más piezas no recolectadas?\n"
+		"- ¿Cómo va el presupuesto o la meta del período?\n\n"
+		"Puede combinar una medida con un período, una dimensión (plaza, taller, región, marca, tipo de pieza…) y un filtro."
+	)
+	return {
+		"tipo": "sugerencia",
+		"clave": "sugerencia",
+		"texto": texto,
+		"sugerencias": [],
+		"origen": "codigo",
+	}
 
 
 def sugerencias_capacidades():
@@ -807,8 +896,28 @@ def sugerencias_inicio():
 	return list(SUGERENCIAS_INICIO)
 
 
-def responder_capacidades(user=None, universo_nombre="", alcance=""):
-	"""Respuesta dinámica de capacidades, armada en código y sin `IA Ayuda`."""
+def responder_capacidades(user=None, universo_nombre="", alcance="", objeto=""):
+	"""Respuesta dinámica de capacidades, armada en código y sin `IA Ayuda`.
+
+	Si la persona pidió un catálogo concreto (`objeto="medidas"` o
+	`"dimensiones"`), se responde solo ese listado, sin el texto general de
+	ayuda ni el alcance contextual.
+	"""
+	objeto = str(objeto or "").strip().lower()
+	if objeto == "medidas":
+		texto = medidas_disponibles_lista()
+	elif objeto == "dimensiones":
+		texto = dimensiones_disponibles_lista()
+	else:
+		texto = ""
+	if objeto in ("medidas", "dimensiones") and texto:
+		return {
+			"tipo": "capacidades",
+			"clave": f"capacidades_{objeto}",
+			"texto": texto,
+			"sugerencias": sugerencias_capacidades(),
+			"origen": "codigo",
+		}
 	texto = capacidades_contenido()
 	alcance_txt = _alcance_texto(user, universo_nombre, alcance)
 	if alcance_txt:
@@ -883,6 +992,9 @@ def detectar_tipo(pregunta):
 				return None
 		if any(patron.search(texto) for _, patron in _TERMINOS_RE):
 			return "definicion"
+	tipo_no_datos = _intencion_no_datos.tipo(pregunta)
+	if tipo_no_datos:
+		return tipo_no_datos
 	return None
 
 
@@ -919,8 +1031,10 @@ def responder(pregunta, user=None, universo_nombre="", alcance=""):
 		return responder_arquitectura(pregunta)
 	if tipo == "capacidades":
 		# Capacidades dinámicas en código: no se consulta `IA Ayuda` ni la base.
+		info = _intencion_no_datos.analizar(pregunta) or {}
 		return responder_capacidades(
 			user=user, universo_nombre=universo_nombre, alcance=alcance,
+			objeto=info.get("objeto") or "",
 		)
 	clave = ""
 	partes = []
@@ -961,6 +1075,11 @@ def responder(pregunta, user=None, universo_nombre="", alcance=""):
 			"origen": "codigo",
 		}
 
+	if tipo == "sugerencia":
+		return responder_sugerencia(
+			user=user, universo_nombre=universo_nombre, alcance=alcance,
+		)
+
 	if tipo == "metodologia":
 		if re.search(r"\befectividad\b|\brendimiento\b|\bmeta\b|\bobjetivo\b", texto):
 			clave = "metodologia_efectividad"
@@ -1000,10 +1119,26 @@ def responder(pregunta, user=None, universo_nombre="", alcance=""):
 		for termino in terminos:
 			clave_def = _CLAVE_DEF.get(termino) or f"definicion_{termino}"
 			entrada = _entrada_codigo(clave_def)
-			contenido = entrada.get("contenido") or _definicion_de_glosario(termino)
+			medida = _MEDIDA_POR_TERMINO.get(termino)
+			concepto = _CONCEPTO_POR_TERMINO.get(termino)
+			contenido = ""
+			titulo = ""
+			if medida:
+				# Las medidas usan siempre su definición de usuario del modelo.
+				contenido = _modelo_semantico.definicion_usuario(medida)
+				datos_medida = _modelo_semantico.MEDIDAS.get(medida) or {}
+				titulo = str(datos_medida.get("etiqueta") or "")
+			elif concepto:
+				# Dimensiones y conceptos también usan su definición de usuario.
+				contenido = _modelo_semantico.definicion_usuario_concepto(concepto)
+				titulo = _modelo_semantico.etiqueta_concepto(concepto)
+			if not contenido:
+				contenido = entrada.get("contenido") or _definicion_de_glosario(termino)
+				titulo = entrada.get("titulo") or termino.replace("_", " ").capitalize()
 			if not contenido:
 				continue
-			titulo = entrada.get("titulo") or termino.replace("_", " ").capitalize()
+			if not titulo:
+				titulo = entrada.get("titulo") or termino.replace("_", " ").capitalize()
 			if len(terminos) == 1:
 				bloques.append(f"**{titulo}**\n\n{contenido}")
 			else:

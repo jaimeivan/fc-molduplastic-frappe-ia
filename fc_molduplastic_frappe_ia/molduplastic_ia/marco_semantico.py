@@ -19,6 +19,7 @@ import re
 
 from fc_molduplastic_frappe_ia.molduplastic_ia import coherencia_semantica as _coherencia
 from fc_molduplastic_frappe_ia.molduplastic_ia import descomposicion as _descomposicion
+from fc_molduplastic_frappe_ia.molduplastic_ia import filtros_semanticos as _filtros_semanticos
 from fc_molduplastic_frappe_ia.molduplastic_ia import modelo_semantico as _modelo
 from fc_molduplastic_frappe_ia.molduplastic_ia import roles_semanticos as _roles
 from fc_molduplastic_frappe_ia.molduplastic_ia import vocabulario as _vocabulario
@@ -53,15 +54,20 @@ def _campos_de_agrupacion(datos):
 	return campos
 
 
-def construir(pregunta, descomposicion=None, reglas=None, texto_original=None):
+def construir(
+	pregunta, descomposicion=None, reglas=None, texto_original=None, filtros=None,
+):
 	"""Construye el marco semántico único de una pregunta.
 
 	`descomposicion` permite reutilizar una descomposición ya calculada por la
 	API (con filtros de catálogo). Si no se pasa, se usa el descomponedor puro.
 	`texto_original` conserva los spans de normalización de la pregunta tal
 	como la escribió la persona (cuando `pregunta` ya viene normalizada).
+	`filtros` son los filtros de valor tipados resueltos contra el catálogo; se
+	conservan en el marco para que todas las rutas los apliquen y presenten.
 	"""
 	texto = str(pregunta or "").strip()
+	filtros = _filtros_semanticos.normalizar(filtros)
 	if not texto:
 		return {
 			"version": VERSION_MARCO,
@@ -71,7 +77,7 @@ def construir(pregunta, descomposicion=None, reglas=None, texto_original=None):
 			"medidas_solicitadas": [],
 			"dimensiones": [],
 			"conceptos_dimension": [],
-			"filtros": [],
+			"filtros": filtros,
 			"periodo": {"tipo": "seleccion", "texto": ""},
 			"orden": None,
 			"limite": None,
@@ -87,11 +93,14 @@ def construir(pregunta, descomposicion=None, reglas=None, texto_original=None):
 			"roles": {},
 			"evidencias": [],
 		}
-	datos = (
-		descomposicion
-		if isinstance(descomposicion, dict)
-		else _descomposicion.descomponer(texto, reglas=reglas)
-	)
+	if isinstance(descomposicion, dict):
+		datos = descomposicion
+		if filtros and not _filtros_semanticos.normalizar(datos.get("filtros")):
+			datos = {**datos, "filtros": filtros}
+	else:
+		datos = _descomposicion.descomponer(texto, reglas=reglas, filtros=filtros)
+	if not filtros:
+		filtros = _filtros_semanticos.normalizar(datos.get("filtros"))
 	roles = {}
 	try:
 		roles = _roles.analizar(texto, descomposicion=datos)
@@ -148,7 +157,7 @@ def construir(pregunta, descomposicion=None, reglas=None, texto_original=None):
 		"medidas_mezcla": medidas_mezcla,
 		"dimensiones": dimensiones,
 		"conceptos_dimension": conceptos_dimension,
-		"filtros": list(datos.get("filtros") or []),
+		"filtros": filtros,
 		"periodo": dict(datos.get("periodo") or {"tipo": "seleccion", "texto": ""}),
 		"orden": datos.get("orden"),
 		"limite": datos.get("limite"),

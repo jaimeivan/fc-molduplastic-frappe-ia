@@ -92,7 +92,26 @@ CIUDADES = {
 	"Ahome": "Sinaloa",
 	"Apizaco": "Tlaxcala",
 	"Atlacomulco": "Estado de México",
+	"Azcapotzalco": "Ciudad de México",
 	"Benito Juarez": "Ciudad de México",
+	"Cajeme": "Sonora",
+	"Hidalgo del Parral": "Chihuahua",
+	"Iguala": "Guerrero",
+	"La Piedad": "Michoacán",
+	"Lazaro Cardenas": "Michoacán",
+	"Matamoros": "Tamaulipas",
+	"Naucalpan de Juarez": "Estado de México",
+	"Nogales": "Sonora",
+	"Nuevo Casas Grandes": "Chihuahua",
+	"Piedras Negras": "Coahuila",
+	"Poza Rica": "Veracruz",
+	"Salamanca": "Guanajuato",
+	"San Juan del Rio": "Querétaro",
+	"San Miguel Allende": "Guanajuato",
+	"San Miguel de Allende": "Guanajuato",
+	"Tehuacan": "Puebla",
+	"Tuxtla Gutierrez": "Chiapas",
+	"Gomez Palacio": "Durango",
 	"Cabo": "Baja California Sur",
 	"Cancun": "Quintana Roo",
 	"Campeche": "Campeche",
@@ -217,7 +236,7 @@ CIUDADES = {
 
 # Sufijos que la fuente de datos agrega a la localidad ("MONTERREY REMOTO",
 # "CANCUN AUTOPRONTO"). Se generan las dos variantes de cada literal.
-SUFIJOS = ("", " REMOTO", " AUTOPRONTO")
+SUFIJOS = ("", " REMOTO", " AUTOPRONTO", " BAJIO")
 
 CACHE_KEY = "molduplastic_ia:regiones:sql"
 CACHE_TTL = 24 * 60 * 60

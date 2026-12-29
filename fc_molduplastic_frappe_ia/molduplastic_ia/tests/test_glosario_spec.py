@@ -116,5 +116,5 @@ class TestGlosarioParaSpec(FrappeTestCase):
 		), patch.object(api, "explain", return_value=("Listo.", INFO)), patch.object(
 			api, "_analisis_completo", return_value=None
 		):
-			api.ask("cuantas piezas hay")
+			api.ask("piezas por mes")
 		self.assertEqual(generar.call_args.kwargs.get("intencion"), "general")

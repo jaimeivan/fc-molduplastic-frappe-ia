@@ -170,7 +170,10 @@ class TestCategoriasMultiples(FrappeTestCase):
 		)
 		spec_ejecutado = ejecutar.call_args.args[0]
 		self.assertEqual(
-			spec_ejecutado["filters"]["estadolocalidad"][0], "in"
+			spec_ejecutado["filters"]["estadolocalidad"][0], "="
+		)
+		self.assertEqual(
+			spec_ejecutado["filters"]["estadolocalidad"][1], "Ciudad de México"
 		)
 
 	def test_ask_categorias_por_plaza(self):

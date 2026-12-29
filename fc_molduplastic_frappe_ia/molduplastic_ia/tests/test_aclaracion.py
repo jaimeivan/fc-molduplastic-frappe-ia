@@ -149,7 +149,7 @@ class TestAclaracionEnAsk(FrappeTestCase):
 
 	def test_pregunta_sin_sentido_o_mezcla_incoherente_pide_aclaracion(self):
 		for pregunta, texto in (
-			("dame la pizza de las piezas por taller", "No entendí «pizza»"),
+			("dame la pizza de las piezas por taller", "No sé cómo aplicar «pizza»"),
 			(
 				"efectividad y precio promedio por taller",
 				"no se pueden combinar",
@@ -175,7 +175,8 @@ class TestAclaracionEnAsk(FrappeTestCase):
 			res = api.ask("piezas de León en septiembre")
 		self.assertTrue(res["ok"])
 		self.assertIn("¿A qué te refieres con", res["respuesta"])
-		self.assertIn("más específica", res["respuesta"])
+		self.assertIn("qué quieres saber", res["respuesta"])
+		self.assertIn("cómo quieres agruparlo", res["respuesta"])
 		self.assertEqual(res["sugerencias_modo"], "Aclaración")
 		self.assertGreaterEqual(len(res["preguntas_sugeridas"]), 2)
 		self.assertIsNone(res["columnas"])
@@ -191,8 +192,10 @@ class TestAclaracionEnAsk(FrappeTestCase):
 			)
 		self.assertTrue(res["ok"], res)
 		self.assertIn("No estoy seguro de qué quieres consultar", res["respuesta"])
-		self.assertIn("más específica", res["respuesta"])
-		self.assertIn("medida, la dimensión y el período", res["respuesta"])
+		self.assertIn("dime qué quieres contar", res["respuesta"])
+		self.assertIn("cómo quieres agruparlo", res["respuesta"])
+		self.assertIn("en qué fechas", res["respuesta"])
+		self.assertNotIn("medida, la dimensión y el período", res["respuesta"])
 		self.assertEqual(res["sugerencias_modo"], "Aclaración")
 		chips = res["preguntas_sugeridas"]
 		self.assertGreaterEqual(len(chips), 2)

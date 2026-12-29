@@ -15,6 +15,7 @@ import time
 import frappe
 
 from fc_molduplastic_frappe_ia.molduplastic_ia.campos import UNIVERSO_PIEZA
+from fc_molduplastic_frappe_ia.molduplastic_ia import alias_valores as _alias_valores
 from fc_molduplastic_frappe_ia.molduplastic_ia import equivalencias as _equivalencias
 from fc_molduplastic_frappe_ia.molduplastic_ia import medidas as _medidas
 from fc_molduplastic_frappe_ia.molduplastic_ia.estatus_semantico import pivotar_spec
@@ -352,6 +353,11 @@ def _col(tabla, campo):
 		from fc_molduplastic_frappe_ia.molduplastic_ia.regiones import expresion_region
 
 		return expresion_region()
+	if tabla == "tabPieza" and campo == "estadolocalidad":
+		# Variantes reales ("CDMX", "CD DE MEXICO", "CD MX REMOTO", etc.) se
+		# unifican en un solo valor canónico desde `IA Alias Dato`, para
+		# SELECT, GROUP BY, WHERE y ORDER BY.
+		return _alias_valores.expresion_canonica_estado(f"`{tabla}`.`{campo}`")
 	if tabla == "tabPieza" and campo == "mes":
 		# YYYY-MM del ingreso. El %% es obligatorio: frappe hace `query % args` y
 		# un %Y pelado rompe con ValueError.
@@ -403,7 +409,9 @@ def _col(tabla, campo):
 
 
 def _es_virtual(tabla, campo):
-	if tabla == "tabPieza" and campo in ("region_pais", "pais_origen", "mes", "semana"):
+	if tabla == "tabPieza" and campo in (
+		"region_pais", "pais_origen", "mes", "semana", "estadolocalidad",
+	):
 		return True
 	if campo == "estado" and tabla in ("tabRecoleccion", "tabTaller"):
 		return True
@@ -466,6 +474,24 @@ def _expandir_equivalencias(campo, cond):
 	fila aislada en plural: FAROS=1). El spec sigue diciendo `= FARO`, pero el
 	SQL compara contra todas las variantes equivalentes para no perder filas.
 	"""
+	if campo == "estadolocalidad":
+		if not isinstance(cond, list):
+			cond = ["=", cond]
+		if len(cond) >= 2:
+			# La columna ya está canonicalizada por `IA Alias Dato`; el filtro
+			# se lleva al mismo canónico para que `= CDMX` también encuentre
+			# `Distrito Federal`, `CD MX REMOTO`, etc.
+			op = str(cond[0] or "").lower()
+			if op in ("=", "!="):
+				return [op, _alias_valores.resolver_valor(campo, cond[1])]
+			if op in ("in", "not_in") and isinstance(cond[1], (list, tuple)):
+				valores = []
+				for valor in cond[1]:
+					canon = _alias_valores.resolver_valor(campo, valor)
+					if canon not in valores:
+						valores.append(canon)
+				return [op, valores]
+		return cond
 	if not _equivalencias.campo_usa_equivalencia(campo):
 		return cond
 	if not isinstance(cond, list) or len(cond) < 2:

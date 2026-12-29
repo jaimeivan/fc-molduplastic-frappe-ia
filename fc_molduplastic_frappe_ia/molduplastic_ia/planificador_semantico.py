@@ -6,26 +6,49 @@ núcleo en una acción de flujo:
 - `responder_catalogo`: listado/existencia/ubicación de catálogo;
 - `aplicar_periodo`: seguimiento cuyo único cambio es el período;
 - `aclarar`: lecturas materiales similares o lectura marcada ambigua;
+- `responder_medida_unica`: una sola medida reconocida, sin agrupación ni
+  comparación; el servidor arma el Query Spec y la tarjeta en código;
 - `continuar_flujo`: familias Pieza/Recolección que siguen por el motor
   existente mientras se migran como proveedores en la siguiente pasada.
 
 Módulo puro: no importa Frappe ni consulta la base.
 """
 
+from fc_molduplastic_frappe_ia.molduplastic_ia import modelo_semantico as _modelo
 from fc_molduplastic_frappe_ia.molduplastic_ia import nucleo_semantico as _nucleo
 from fc_molduplastic_frappe_ia.molduplastic_ia import proveedores_lectura as _proveedores
 
 VERSION_PLANIFICADOR = "2026-12-25.1"
 
 
+def _es_medida_unica(lectura):
+	"""True si la lectura es una medida suelta (sin agrupación ni aclaración)."""
+	if not isinstance(lectura, dict):
+		return False
+	if lectura.get("entidad") != "Pieza" or lectura.get("entidad_conteo"):
+		return False
+	if lectura.get("agrupacion") or lectura.get("dimensiones"):
+		return False
+	if lectura.get("requiere_aclaracion") or lectura.get("conflictos"):
+		return False
+	if str(lectura.get("operacion") or "").lower() not in ("conteo", "efectividad"):
+		return False
+	medida = str(lectura.get("medida") or "").strip().lower()
+	if not medida or medida == "otra":
+		return False
+	return medida in _modelo.MEDIDAS or medida in ("piezas", "total")
+
+
 def planificar(
 	pregunta, contexto_previo=None, catalog_resolver=None, proveedores_extra=None,
+	filtros=None,
 ):
 	candidatos, seleccion = _proveedores.generar_candidatos(
 		pregunta,
 		contexto_previo=contexto_previo,
 		catalog_resolver=catalog_resolver,
 		proveedores_extra=proveedores_extra,
+		filtros=filtros,
 	)
 	elegida = seleccion.get("elegida") if isinstance(seleccion.get("elegida"), dict) else None
 	meta = seleccion.get("elegida_meta") if isinstance(seleccion.get("elegida_meta"), dict) else {}
@@ -38,6 +61,8 @@ def planificar(
 		accion = "responder_catalogo"
 	elif fuente == "periodo" and isinstance(contexto_previo, dict) and contexto_previo:
 		accion = "aplicar_periodo"
+	elif fuente == "pieza" and _es_medida_unica(elegida):
+		accion = "responder_medida_unica"
 	else:
 		accion = "continuar_flujo"
 	plan = {

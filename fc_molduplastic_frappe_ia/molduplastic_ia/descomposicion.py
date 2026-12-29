@@ -24,6 +24,7 @@ from fc_molduplastic_frappe_ia.molduplastic_ia import reglas as _reglas
 from fc_molduplastic_frappe_ia.molduplastic_ia import morfologia as _morfologia
 from fc_molduplastic_frappe_ia.molduplastic_ia import periodo as _periodo_temporal
 from fc_molduplastic_frappe_ia.molduplastic_ia import estatus_semantico as _estatus_semantico
+from fc_molduplastic_frappe_ia.molduplastic_ia import filtros_semanticos as _filtros_semanticos
 from fc_molduplastic_frappe_ia.molduplastic_ia.modelo_semantico import (
 	DIMENSIONES_POR_CONTEXTO,
 )
@@ -982,15 +983,21 @@ def _intencion(plano, medida, agrupacion, comparacion, medidas_solicitadas=None)
 	return "otra"
 
 
-def descomponer(pregunta, normalizar=True, reglas=None):
+def descomponer(pregunta, normalizar=True, reglas=None, filtros=None):
 	"""Devuelve la descomposición semántica de una pregunta.
 
 	No lanza por datos raros: una pregunta vacía devuelve una lectura vacía.
 	Con `normalizar=False` se usa el texto tal cual (ya normalizado por el
 	llamador); con `normalizar=True` se aplica `vocabulario.normalizar`.
+	`filtros` son los filtros de valor tipados ya resueltos contra catálogo
+	(la detección vive en el proveedor de catálogo de la API); se conservan
+	como parte de la lectura semántica.
 	"""
+	filtros = _filtros_semanticos.normalizar(filtros)
 	if not isinstance(pregunta, str) or not pregunta.strip():
-		return _vacia("")
+		datos = _vacia("")
+		datos["filtros"] = filtros
+		return datos
 	reglas = tuple(reglas) if reglas is not None else _vocabulario.REGLAS
 	texto = _vocabulario.normalizar(pregunta, reglas) if normalizar else pregunta
 	texto = _cada_a_por(_limpiar(texto))
@@ -1046,6 +1053,7 @@ def descomponer(pregunta, normalizar=True, reglas=None):
 		"min_ingresadas": min_ingresadas,
 		"comparacion": comparacion,
 		"seguimiento": seguimiento,
+		"filtros": filtros,
 		"evidencia": _evidencia(
 			medida, intencion, dimensiones[:3], agrupacion, periodo, orden,
 			limite, min_ingresadas, comparacion, seguimiento,
@@ -1070,6 +1078,7 @@ def _vacia(texto):
 		"min_ingresadas": None,
 		"comparacion": None,
 		"seguimiento": False,
+		"filtros": [],
 		"evidencia": [],
 		"ambiguedades": [],
 	}

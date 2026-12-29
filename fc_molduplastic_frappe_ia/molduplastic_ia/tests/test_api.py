@@ -114,7 +114,7 @@ class TestAsk(FrappeTestCase):
 	@patch.object(api, "generate_spec", return_value=(SPEC_OK, INFO))
 	def test_ask_registra_el_contexto_en_el_log(self, mock_spec, mock_exp):
 		antes = set(frappe.get_all("IA API Log", pluck="name"))
-		api.ask("¿cuántas piezas hay?")
+		api.ask("piezas por mes")
 		settings = frappe.get_cached_doc("Molduplastic IA Settings")
 		nuevos = [
 			n for n in frappe.get_all("IA API Log", pluck="name") if n not in antes
@@ -137,7 +137,7 @@ class TestAsk(FrappeTestCase):
 	@patch.object(api, "generate_spec", return_value=(SPEC_OK, INFO))
 	def test_ask_con_historial_registra_los_turnos_enviados(self, mock_spec, mock_exp):
 		antes = set(frappe.get_all("IA API Log", pluck="name"))
-		primera = api.ask("¿cuántas piezas hay?")
+		primera = api.ask("piezas por mes")
 		api.ask("y por taller?", conversacion=primera["conversacion"])
 		nuevos = [
 			n for n in frappe.get_all("IA API Log", pluck="name") if n not in antes
@@ -228,7 +228,7 @@ class TestMetricasDeEtapas(FrappeTestCase):
 	@patch.object(api, "generate_spec", return_value=(SPEC_OK, INFO))
 	def test_desglosa_llm_construccion_bd_y_total(self, mock_spec, mock_exp):
 		antes = set(frappe.get_all("IA API Log", pluck="name"))
-		api.ask("¿cuántas piezas hay?")
+		api.ask("piezas por mes")
 		explain = self._filas_nuevas(antes, "explain")
 		self.assertEqual(len(explain), 1)
 		fila = explain[0]
@@ -620,7 +620,7 @@ class TestCompletarEfectividad(FrappeTestCase):
 		}
 		out = api._completar_efectividad(spec, "¿Qué tipo de pieza se recolecta menos?")
 		self.assertEqual(out["group_by"], ["parte_pieza"])
-		self.assertNotIn("min_ingresadas", out)
+		self.assertEqual(out["min_ingresadas"], api._minimo_piezas_porcentaje())
 		self.assertEqual(out["limit"], 1)
 		self.assertEqual(out["order_by"], [{"field": "recolectadas", "dir": "asc"}])
 
@@ -636,7 +636,7 @@ class TestCompletarEfectividad(FrappeTestCase):
 		}
 		out = api._completar_efectividad(spec, "¿qué taller recolecta más?")
 		self.assertEqual(out["order_by"], [{"field": "recolectadas", "dir": "desc"}])
-		self.assertNotIn("min_ingresadas", out)
+		self.assertEqual(out["min_ingresadas"], api._minimo_piezas_porcentaje())
 
 	def test_top_lee_el_n_y_el_minimo_de_la_pregunta(self):
 		spec = {
@@ -686,7 +686,7 @@ class TestCompletarEfectividad(FrappeTestCase):
 		}
 		out = api._completar_efectividad(spec, "¿Qué marcas tienen menor efectividad de recolección?")
 		self.assertEqual(out["group_by"], ["marca"])
-		self.assertNotIn("min_ingresadas", out)
+		self.assertEqual(out["min_ingresadas"], api._minimo_piezas_porcentaje())
 		self.assertEqual(out["limit"], 1)
 		self.assertEqual(out["order_by"], [{"field": "recolectadas", "dir": "asc"}])
 
@@ -719,7 +719,7 @@ class TestCompletarEfectividad(FrappeTestCase):
 		for pregunta, esperado in casos.items():
 			self.assertEqual(api._minimo_de_la_pregunta(pregunta), esperado, pregunta)
 
-	def test_efectividad_normal_no_aplica_piso_automatico(self):
+	def test_efectividad_normal_aplica_piso_configurado(self):
 		spec = {
 			"doctype": "Pieza",
 			"fields": [],
@@ -730,9 +730,8 @@ class TestCompletarEfectividad(FrappeTestCase):
 			"group_by": ["taller_asignado"],
 		}
 		out = api._completar_efectividad(spec, "¿cuál es el porcentaje de efectividad por taller?")
-		# La efectividad no lleva piso automático; solo aplica si la persona
-		# pide un número explícito ("con 500 o más").
-		self.assertNotIn("min_ingresadas", out)
+		# La tabla agrupada de efectividad es un ranking: piso configurado.
+		self.assertEqual(out["min_ingresadas"], api._minimo_piezas_porcentaje())
 		self.assertNotIn("order_by", out)
 		self.assertNotIn("limit", out)
 
@@ -747,13 +746,13 @@ class TestCompletarEfectividad(FrappeTestCase):
 			"group_by": list(group_by),
 		}
 
-	def test_el_minimo_configurado_no_es_piso_de_efectividad(self):
-		"""Settings no impone piso; solo un número explícito de la pregunta."""
+	def test_el_minimo_configurado_es_piso_de_ranks_de_efectividad(self):
+		"""Settings aplica a rankings agrupados; el número explícito manda."""
 		with patch.object(api, "_minimo_piezas_porcentaje", return_value=250):
 			out = api._completar_efectividad(
 				self._spec_efectividad(), "efectividad por taller"
 			)
-			self.assertNotIn("min_ingresadas", out)
+			self.assertEqual(out["min_ingresadas"], 250)
 			out = api._completar_efectividad(
 				self._spec_efectividad(), "efectividad por taller con al menos 500 piezas"
 			)
@@ -766,6 +765,20 @@ class TestCompletarEfectividad(FrappeTestCase):
 				self._spec_efectividad(group_by=()), "efectividad en el mes"
 			)
 			self.assertNotIn("min_ingresadas", out)
+			# Mapa y serie mensual conservan solo el umbral explícito.
+			mapa = api._completar_mapa_efectividad(
+				self._spec_efectividad(), "muestra el mapa de efectividad por taller"
+			)
+			self.assertNotIn("min_ingresadas", mapa)
+			serie = api._completar_efectividad(
+				{
+					"doctype": "Pieza", "fields": [], "filters": {},
+					"aggregations": [{"func": "count", "field": "*", "alias": "total"}],
+					"group_by": ["mes"],
+				},
+				"efectividad por mes",
+			)
+			self.assertNotIn("min_ingresadas", serie)
 
 	def test_el_minimo_se_lee_de_settings(self):
 		configurado = frappe.get_cached_doc("Molduplastic IA Settings").min_piezas_porcentaje
@@ -5717,7 +5730,8 @@ class TestExplicacionEnCodigo(FrappeTestCase):
 			"aggregations": [{"func": "count", "field": "*", "alias": "piezas"}],
 			"group_by": [],
 		}
-		self.assertFalse(api._explicacion_en_codigo(conteo, "¿cuántas piezas hay?"))
+		# Una sola medida sin dimensión se responde en código como KPI.
+		self.assertTrue(api._explicacion_en_codigo(conteo, "¿cuántas piezas hay?"))
 
 
 class TestEndpointsWhitelisted(FrappeTestCase):
@@ -6736,7 +6750,7 @@ class TestMayorRecoleccionEnTabla(FrappeTestCase):
 			["total", "recolectadas", "recolectadas_inconsistentes", "recolectadas_periodo"],
 		)
 		self.assertEqual(out["limit"], 1)
-		self.assertNotIn("min_ingresadas", out)
+		self.assertEqual(out["min_ingresadas"], api._minimo_piezas_porcentaje())
 		# El render_chart del modelo apuntaba a "piezas", que ya no existe.
 		self.assertNotIn("render_chart", out)
 
@@ -6910,11 +6924,15 @@ class TestEstadosPlazasRegiones(FrappeTestCase):
 	def test_estado_con_alias_cdmx(self):
 		self.assertEqual(api._lugar_mencionado("piezas de CDMX")[0:2], ("estadolocalidad", "Ciudad de México"))
 		condicion = api._condicion_de_estado("CDMX")
-		self.assertEqual(condicion[0], "in")
-		variantes = {api._texto_normalizado(valor) for valor in condicion[1]}
-		self.assertIn("ciudad de mexico", variantes)
-		self.assertIn("cdmx", variantes)
-		self.assertIn("distrito federal", variantes)
+		self.assertEqual(condicion, ["=", "Ciudad de México"])
+		variantes = api._alias_datos.variantes_de_valor(
+			"estadolocalidad", "CDMX"
+		)
+		normalizadas = {api._texto_normalizado(valor) for valor in variantes}
+		self.assertIn("ciudad de mexico", normalizadas)
+		self.assertIn("cdmx", normalizadas)
+		self.assertIn("distrito federal", normalizadas)
+		self.assertIn("cd mx remoto", normalizadas)
 		self.assertEqual(api._condicion_de_estado("Jalisco"), ["=", "Jalisco"])
 
 	def test_filtra_estado_plaza_y_region(self):
@@ -6925,7 +6943,9 @@ class TestEstadosPlazasRegiones(FrappeTestCase):
 		out = api._completar_valor_especifico(self._spec(), "piezas del Bajío")
 		self.assertEqual(out["filters"]["region_pais"], ["=", "Bajío"])
 		out = api._completar_valor_especifico(self._spec(), "piezas de CDMX")
-		self.assertEqual(out["filters"]["estadolocalidad"][0], "in")
+		self.assertEqual(
+			out["filters"]["estadolocalidad"], ["=", "Ciudad de México"]
+		)
 
 	def test_no_confunde_la_marca_ni_la_submarca_con_el_lugar(self):
 		# "Nuevo León" no es la submarca "Leon" y "Jalisco" no es una marca.
@@ -7196,7 +7216,7 @@ class TestSemanas(FrappeTestCase):
 		self.assertEqual(out["group_by"], ["semana"])
 		self.assertEqual(out["limit"], 1)
 		self.assertEqual(out["order_by"], [{"field": "recolectadas", "dir": "desc"}])
-		self.assertNotIn("min_ingresadas", out)
+		self.assertEqual(out["min_ingresadas"], api._minimo_piezas_porcentaje())
 
 	def test_ranking_semanal_en_plural(self):
 		out = api._completar_semanas(self._spec(), "¿qué semanas tuvieron más siniestros?")

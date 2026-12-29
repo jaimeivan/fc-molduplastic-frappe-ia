@@ -15,7 +15,7 @@ copias paralelas. Módulo puro: no importa Frappe ni consulta la base.
 
 import re
 
-VERSION_MODELO_SEMANTICO = "2026-12-26.2"
+VERSION_MODELO_SEMANTICO = "2026-12-29.2"
 
 # --- 1. Métricas canónicas -------------------------------------------------
 VERSION_METODOLOGIA = "2026-12-16.1"
@@ -32,6 +32,7 @@ MEDIDAS = {
 		"aliases_salida": ("total", "ingresadas", "piezas"),
 		"operacion_salida": "alias",
 		"aditiva": True,
+		"definicion_usuario": "Piezas que entraron en el período.",
 		"definicion": "Piezas ingresadas en el período (fecha de carga).",
 	},
 	"recolectadas": {
@@ -46,6 +47,7 @@ MEDIDAS = {
 		"aliases_salida": ("recolectadas", "recolectadas_inconsistentes"),
 		"operacion_salida": "suma_alias",
 		"aditiva": True,
+		"definicion_usuario": "Piezas que el taller ya recogió en el período.",
 		"definicion": "Recolectadas en periodo + inconsistentes recolectadas.",
 	},
 	"no_recolectadas": {
@@ -60,6 +62,7 @@ MEDIDAS = {
 		"aliases_salida": ("no_recolectadas", "no_recuperadas"),
 		"operacion_salida": "alias",
 		"aditiva": True,
+		"definicion_usuario": "Piezas que ingresaron en el período y el taller todavía no ha recogido.",
 		"definicion": "No recolectadas en periodo (estatus 200-206 dentro del período).",
 	},
 	"pendientes": {
@@ -70,6 +73,7 @@ MEDIDAS = {
 		"aliases_salida": ("pendientes",),
 		"operacion_salida": "alias",
 		"aditiva": True,
+		"definicion_usuario": "Piezas que aún no tienen estado ni fecha de recolección.",
 		"definicion": "Piezas sin estatus y sin fecha de recolección.",
 	},
 	"no_localizadas": {
@@ -80,6 +84,7 @@ MEDIDAS = {
 		"aliases_salida": ("no_localizadas",),
 		"operacion_salida": "alias",
 		"aditiva": True,
+		"definicion_usuario": "Piezas que el taller no pudo encontrar.",
 		"definicion": "Piezas con estatus Pieza no localizada (206).",
 	},
 	"siniestros": {
@@ -90,6 +95,7 @@ MEDIDAS = {
 		"aliases_salida": ("siniestros",),
 		"operacion_salida": "alias",
 		"aditiva": False,
+		"definicion_usuario": "Número de siniestros distintos atendidos en el período.",
 		"definicion": "Siniestros únicos (COUNT DISTINCT).",
 	},
 	"inconsistentes_recolectadas": {
@@ -103,6 +109,7 @@ MEDIDAS = {
 		"aliases_salida": ("inconsistentes_recolectadas",),
 		"operacion_salida": "alias",
 		"aditiva": True,
+		"definicion_usuario": "Piezas marcadas como recogidas que tienen fecha de recolección anterior a su carga.",
 		"definicion": "Piezas estatus 100 con recolección anterior a la carga.",
 	},
 	"inconsistentes_no_recolectadas": {
@@ -116,6 +123,7 @@ MEDIDAS = {
 		"aliases_salida": ("inconsistentes_no_recolectadas",),
 		"operacion_salida": "alias",
 		"aditiva": True,
+		"definicion_usuario": "Piezas marcadas como no recogidas que tienen fecha de recolección anterior a su carga.",
 		"definicion": "Piezas estatus 200-206 con recolección anterior a la carga.",
 	},
 	"rezagadas_recolectadas": {
@@ -129,6 +137,7 @@ MEDIDAS = {
 		"aliases_salida": ("rezagadas_recolectadas",),
 		"operacion_salida": "alias",
 		"aditiva": True,
+		"definicion_usuario": "Piezas recogidas en el período que se cargaron antes de que este iniciara.",
 		"definicion": "Piezas estatus 100 recolectadas en el período y cargadas antes.",
 	},
 	"rezagadas_no_recolectadas": {
@@ -142,6 +151,7 @@ MEDIDAS = {
 		"aliases_salida": ("rezagadas_no_recolectadas",),
 		"operacion_salida": "alias",
 		"aditiva": True,
+		"definicion_usuario": "Piezas no recogidas en el período que se cargaron antes de que este iniciara.",
 		"definicion": "Piezas estatus 200-206 recolectadas en el período y cargadas antes.",
 	},
 	"inconsistentes": {
@@ -153,6 +163,7 @@ MEDIDAS = {
 			"inconsistentes_no_recolectadas",
 		),
 		"resolucion_por_defecto": "suma",
+		"definicion_usuario": "Piezas cuyos datos de carga y recolección no son coherentes.",
 		"definicion": (
 			"Suma de inconsistentes recolectadas e inconsistentes no recolectadas."
 		),
@@ -167,6 +178,7 @@ MEDIDAS = {
 			"rezagadas_no_recolectadas",
 		),
 		"resolucion_por_defecto": "suma",
+		"definicion_usuario": "Piezas cargadas antes de que iniciara el período y que se recogieron o gestionaron durante él.",
 		"definicion": (
 			"Suma de rezagadas recolectadas y rezagadas no recolectadas."
 		),
@@ -185,6 +197,7 @@ MEDIDAS = {
 		"numerador_salida": ("recolectadas", "recolectadas_inconsistentes"),
 		"denominador_salida": ("total", "ingresadas", "piezas"),
 		"aditiva": False,
+		"definicion_usuario": "Porcentaje de piezas recolectadas respecto de las piezas ingresadas.",
 		"definicion": "Recolectadas (A1+A2) sobre ingresadas; porcentaje.",
 	},
 	"precio_total": {
@@ -199,6 +212,7 @@ MEDIDAS = {
 		"aliases_salida": ("precios", "valor", "valor_pendientes"),
 		"operacion_salida": "alias",
 		"aditiva": True,
+		"definicion_usuario": "Suma del precio de las piezas.",
 		"definicion": "Suma de preciovale.",
 	},
 	"precio_promedio": {
@@ -212,6 +226,7 @@ MEDIDAS = {
 		"aliases_salida": ("precio_promedio", "promedio"),
 		"operacion_salida": "alias",
 		"aditiva": False,
+		"definicion_usuario": "Precio promedio de las piezas.",
 		"definicion": "Promedio de preciovale.",
 	},
 	"cohorte_ingresadas": {
@@ -222,6 +237,7 @@ MEDIDAS = {
 		"aliases_salida": ("cohorte_ingresadas",),
 		"operacion_salida": "alias",
 		"aditiva": True,
+		"definicion_usuario": "Piezas que entraron en un período de referencia.",
 		"definicion": "Piezas ingresadas en la cohorte del período.",
 	},
 	"cohorte_recolectadas_en_periodo": {
@@ -241,6 +257,7 @@ MEDIDAS = {
 		),
 		"operacion_salida": "suma_alias",
 		"aditiva": True,
+		"definicion_usuario": "Piezas de ese período que el taller recogió dentro del mismo período.",
 		"definicion": "Piezas de la cohorte recolectadas dentro del período (A1 + A2).",
 	},
 	"cohorte_recolectadas_acumuladas": {
@@ -254,6 +271,7 @@ MEDIDAS = {
 		"aliases_salida": ("cohorte_recolectadas_acumuladas",),
 		"operacion_salida": "alias",
 		"aditiva": True,
+		"definicion_usuario": "Piezas de ese período que el taller ya había recogido a la fecha de corte.",
 		"definicion": "Piezas de la cohorte con estatus 100 recolectadas hasta la fecha de corte.",
 	},
 	"cohorte_pendientes": {
@@ -264,6 +282,7 @@ MEDIDAS = {
 		"aliases_salida": ("cohorte_pendientes",),
 		"operacion_salida": "alias",
 		"aditiva": True,
+		"definicion_usuario": "Piezas de ese período que aún no tienen estado ni fecha de recolección.",
 		"definicion": "Piezas de la cohorte sin estatus y sin fecha de recolección.",
 	},
 	"cohorte_no_recolectadas": {
@@ -274,6 +293,7 @@ MEDIDAS = {
 		"aliases_salida": ("cohorte_no_recolectadas",),
 		"operacion_salida": "alias",
 		"aditiva": True,
+		"definicion_usuario": "Piezas de ese período que el taller no recogió al cierre.",
 		"definicion": "Piezas de la cohorte en estatus 200-206 al corte.",
 	},
 	"cohorte_no_recolectadas_posteriores": {
@@ -287,6 +307,7 @@ MEDIDAS = {
 		"aliases_salida": ("cohorte_no_recolectadas_posteriores",),
 		"operacion_salida": "alias",
 		"aditiva": True,
+		"definicion_usuario": "Piezas de ese período que se gestionaron después de que terminó.",
 		"definicion": "Piezas de la cohorte en estatus 200-206 gestionadas después del período.",
 	},
 	"recuperadas_posteriores": {
@@ -301,6 +322,7 @@ MEDIDAS = {
 		"aliases_salida": ("recuperadas_posteriores",),
 		"operacion_salida": "alias",
 		"aditiva": True,
+		"definicion_usuario": "Piezas de ese período que el taller recogió después de que terminó.",
 		"definicion": "Piezas de la cohorte del período recolectadas después del período, hasta el corte.",
 	},
 	"faltante_inicial": {
@@ -311,6 +333,7 @@ MEDIDAS = {
 		"aliases_salida": ("faltante_inicial",),
 		"operacion_salida": "alias",
 		"aditiva": True,
+		"definicion_usuario": "Piezas de ese período que quedaron sin recoger al cierre.",
 		"definicion": "Piezas de la cohorte no recolectadas al cierre del período: ingresadas menos recolectadas.",
 	},
 	"faltante_restante": {
@@ -321,6 +344,7 @@ MEDIDAS = {
 		"aliases_salida": ("faltante_restante",),
 		"operacion_salida": "alias",
 		"aditiva": True,
+		"definicion_usuario": "Piezas de ese período que siguen sin recogerse a la fecha de corte.",
 		"definicion": "Faltante inicial menos piezas recuperadas después del período hasta el corte.",
 	},
 	"efectividad_madura": {
@@ -334,6 +358,7 @@ MEDIDAS = {
 		"aliases_salida": ("efectividad_madura",),
 		"operacion_salida": "alias",
 		"aditiva": False,
+		"definicion_usuario": "Porcentaje de piezas de ese período recogidas durante o después del período, hasta la fecha de corte.",
 		"definicion": "Porcentaje de la cohorte recolectada en el período más la recuperada después hasta el corte.",
 	},
 	"rezago_neto": {
@@ -344,6 +369,7 @@ MEDIDAS = {
 		"aliases_salida": ("rezago_neto",),
 		"operacion_salida": "alias",
 		"aditiva": True,
+		"definicion_usuario": "Piezas de ese período que siguen pendientes o sin recoger a la fecha de corte.",
 		"definicion": "Piezas de la cohorte que siguen pendientes o no recolectadas al corte.",
 	},
 }
@@ -992,6 +1018,85 @@ ETIQUETAS_DIMENSION = {
 }
 
 
+# Definiciones de dimensiones y conceptos de negocio: misma regla de dos
+# niveles que las medidas. La técnica describe el campo/código para contrato,
+# metodología y prompts; la de usuario explica el concepto en lenguaje llano.
+DEFINICIONES_DIMENSION = {
+    "marca": {
+        "definicion": "Marca del vehículo registrada en el siniestro.",
+        "definicion_usuario": "Marca del vehículo, por ejemplo Nissan, Toyota o Ford.",
+    },
+    "tipo": {
+        "definicion": "Submarca o modelo comercial del vehículo.",
+        "definicion_usuario": "Versión o submarca del vehículo, por ejemplo Sentra o Civic.",
+    },
+    "taller_asignado": {
+        "definicion": "Centro de reparación (taller) asignado a la pieza.",
+        "definicion_usuario": "Taller o centro de reparación donde se atienden y recogen las piezas.",
+    },
+    "id_plaza": {
+        "definicion": "Código de plaza desde donde opera un taller.",
+        "definicion_usuario": "Zona o ciudad desde donde opera un taller, por ejemplo MTY, GDL o CDMX.",
+    },
+    "estadolocalidad": {
+        "definicion": "Estado/localidad del asegurado.",
+        "definicion_usuario": "Estado o localidad del asegurado, por ejemplo Nuevo León o Yucatán.",
+    },
+    "region_pais": {
+        "definicion": "Región de la plaza o del estado.",
+        "definicion_usuario": "Agrupación geográfica de plazas o estados, por ejemplo Norte u Occidente.",
+    },
+    "pais_origen": {
+        "definicion": "País de origen del vehículo.",
+        "definicion_usuario": "País de origen del vehículo o de la pieza.",
+    },
+    "modelo": {
+        "definicion": "Año modelo del vehículo.",
+        "definicion_usuario": "Año del modelo del vehículo, por ejemplo 2020.",
+    },
+    "parte_pieza": {
+        "definicion": "Categoría canónica de pieza (MOTOR, FARO, FACIA...).",
+        "definicion_usuario": "Categoría de la pieza, por ejemplo facia, faro, parrilla o motor.",
+    },
+    "tipo_carga": {
+        "definicion": "Tipo de CDR: 10 Taller, 11 Agencia, 12 Audavales, 13 Equipo Pesado.",
+        "definicion_usuario": "Tipo de centro de reparación: taller, agencia, audaval o equipo pesado.",
+    },
+    "siniestro": {
+        "definicion": "Siniestro al que pertenecen una o varias piezas.",
+        "definicion_usuario": "Siniestro o accidente al que pertenece la pieza.",
+    },
+    "id_estatus": {
+        "definicion": "Estatus de la pieza en el proceso de recolección.",
+        "definicion_usuario": "Estado actual de la pieza dentro del proceso de recolección.",
+    },
+}
+
+CONCEPTOS_NEGOCIO = {
+    "cdr": {
+        "etiqueta": "CDR",
+        "definicion": "Centro de Reparación (taller). Tipos de CDR: 10 Taller, 11 Agencia, 12 Audavales, 13 Equipo Pesado.",
+        "definicion_usuario": "Centro de Reparación: el taller donde se atienden las piezas, sea taller, agencia, audaval o equipo pesado.",
+    },
+    "recoleccion": {
+        "etiqueta": "Recolección",
+        "definicion": "Documento que agrupa piezas recolectadas por un taller. Estatus: 300 Pendiente, 301 Iniciada, 302 Finalizada.",
+        "definicion_usuario": "Proceso por el que un taller recoge las piezas; puede estar pendiente, iniciada o finalizada.",
+    },
+    "pendientes_recoleccion": {
+        "etiqueta": "Recolecciones pendientes",
+        "definicion": "Recolecciones con estatus 301 (Iniciada), inicio en el período y sin fecha de finalización.",
+        "definicion_usuario": "Recolecciones que el taller ya inició en el período y todavía no termina.",
+    },
+}
+
+_CONCEPTO_A_DIMENSION = {
+    "plaza": "id_plaza",
+    "region": "region_pais",
+    "tipo_pieza": "parte_pieza",
+}
+
+
 def rol_dimension(campo):
     """Rol semántico de una dimensión/campo (tiempo, categorica o entidad)."""
     clave = str(campo or "").strip().lower()
@@ -1095,6 +1200,7 @@ def _construir_dimensiones_metadata():
         campo = CONCEPTO_A_CAMPO.get(concepto)
         if not campo:
             continue
+        definicion = DEFINICIONES_DIMENSION.get(campo) or {}
         item = salida.setdefault(
             campo,
             {
@@ -1104,6 +1210,10 @@ def _construir_dimensiones_metadata():
                 ),
                 "grano": GRANO_DIMENSION.get(campo, GRANO_DIMENSION_POR_DEFECTO),
                 "rol": rol_dimension(campo),
+                "definicion": str(definicion.get("definicion") or "").strip(),
+                "definicion_usuario": str(
+                    definicion.get("definicion_usuario") or ""
+                ).strip(),
                 "frases": [],
             },
         )
@@ -1138,6 +1248,74 @@ def frases_dimensiones_por_campo():
         if campo:
             mapa[frase] = campo
     return mapa
+
+
+_ALIAS_DIMENSION = {
+    "submarca": "tipo",
+    "tipo_pieza": "parte_pieza",
+    "pais": "pais_origen",
+}
+
+
+def _clave_dimension(campo):
+    clave = str(campo or "").strip().lower()
+    if clave in DEFINICIONES_DIMENSION:
+        return clave
+    if clave in _ALIAS_DIMENSION:
+        return _ALIAS_DIMENSION[clave]
+    return CONCEPTO_A_CAMPO.get(clave, clave)
+
+
+def definicion_tecnica_dimension(campo):
+    """Definición técnica de una dimensión (contrato, metodología, prompts)."""
+    datos = DEFINICIONES_DIMENSION.get(_clave_dimension(campo)) or {}
+    return str(datos.get("definicion") or "").strip()
+
+
+def definicion_usuario_dimension(campo):
+    """Definición en lenguaje llano de una dimensión para el usuario."""
+    datos = DEFINICIONES_DIMENSION.get(_clave_dimension(campo)) or {}
+    return str(datos.get("definicion_usuario") or "").strip()
+
+
+def _clave_concepto(clave):
+    clave = str(clave or "").strip().lower()
+    return clave if clave in CONCEPTOS_NEGOCIO or clave in _CONCEPTO_A_DIMENSION else ""
+
+
+def etiqueta_concepto(clave):
+    """Etiqueta legible de un concepto de negocio o su dimensión asociada."""
+    clave = _clave_concepto(clave)
+    if not clave:
+        return ""
+    campo = _CONCEPTO_A_DIMENSION.get(clave)
+    if campo:
+        return etiqueta_dimension(campo)
+    return str((CONCEPTOS_NEGOCIO.get(clave) or {}).get("etiqueta") or clave)
+
+
+def definicion_tecnica_concepto(clave):
+    """Definición técnica de un concepto de negocio."""
+    clave = _clave_concepto(clave)
+    if not clave:
+        return ""
+    campo = _CONCEPTO_A_DIMENSION.get(clave)
+    if campo:
+        return definicion_tecnica_dimension(campo)
+    datos = CONCEPTOS_NEGOCIO.get(clave) or {}
+    return str(datos.get("definicion") or "").strip()
+
+
+def definicion_usuario_concepto(clave):
+    """Definición en lenguaje llano de un concepto de negocio."""
+    clave = _clave_concepto(clave)
+    if not clave:
+        return ""
+    campo = _CONCEPTO_A_DIMENSION.get(clave)
+    if campo:
+        return definicion_usuario_dimension(campo)
+    datos = CONCEPTOS_NEGOCIO.get(clave) or {}
+    return str(datos.get("definicion_usuario") or "").strip()
 
 # Ejemplos aprobados por medida (pregunta, lectura semántica esperada).
 EJEMPLOS_SEMANTICOS = {
@@ -1208,6 +1386,54 @@ def metricas():
 
 def metrica(nombre):
     return METRICAS.get(str(nombre or "").strip().lower())
+
+
+# La definición técnica describe fórmula, campo y códigos para contrato,
+# metodología y auditoría. La definición de usuario explica la medida en
+# lenguaje llano para ayuda, capacidades y definiciones del chat.
+DEFINICION_USUARIO_MIN = 30
+DEFINICION_USUARIO_MAX = 180
+_RE_DEFINICION_USUARIO_JERGA = re.compile(
+    r"\b(?:estatus|id_estatus|fecha_hora_carga|count|distinct|case|"
+    r"recolectables?|preciovale|a1|a2|100|200|206)\b",
+    re.IGNORECASE,
+)
+
+
+def definicion_tecnica(nombre):
+    """Definición técnica de una medida (contrato, metodología, auditoría)."""
+    datos = METRICAS.get(str(nombre or "").strip().lower()) or {}
+    return str(datos.get("definicion") or "").strip()
+
+
+def definicion_usuario(nombre):
+    """Definición en lenguaje llano de una medida para respuestas al usuario."""
+    datos = METRICAS.get(str(nombre or "").strip().lower()) or {}
+    return str(datos.get("definicion_usuario") or "").strip()
+
+
+def validar_definicion_usuario(definicion):
+    """Errores de una definición de usuario (vacía, extensión, jerga, frases)."""
+    errores = []
+    texto = str(definicion or "").strip()
+    if not texto:
+        return ["vacía"]
+    if not (DEFINICION_USUARIO_MIN <= len(texto) <= DEFINICION_USUARIO_MAX):
+        errores.append(
+            f"extensión fuera de {DEFINICION_USUARIO_MIN}-{DEFINICION_USUARIO_MAX} caracteres"
+        )
+    hallazgos = sorted({
+        m.group(0) for m in _RE_DEFINICION_USUARIO_JERGA.finditer(texto)
+    })
+    if hallazgos:
+        errores.append("jerga técnica: " + ", ".join(hallazgos))
+    frases = [
+        parte for parte in re.split(r"(?<=[.!?])\s+", texto)
+        if parte.strip()
+    ]
+    if len(frases) > 2:
+        errores.append("más de dos frases")
+    return errores
 
 
 def dimensiones_por_doctype(doctype="Pieza"):
@@ -1387,6 +1613,32 @@ def validar_modelo():
             errores.append(f"métrica sin etiqueta/definición: {nombre}")
         if nombre in MEDIDAS and not (datos.get("alias") or ()):
             errores.append(f"métrica sin alias: {nombre}")
+        for error in validar_definicion_usuario(datos.get("definicion_usuario")):
+            errores.append(f"definición de usuario de {nombre}: {error}")
+    for campo in DIMENSIONES_PIEZA:
+        datos = DEFINICIONES_DIMENSION.get(campo)
+        if not isinstance(datos, dict):
+            errores.append(f"dimensión sin definición: {campo}")
+            continue
+        if not str(datos.get("definicion") or "").strip():
+            errores.append(f"dimensión sin definición técnica: {campo}")
+        for error in validar_definicion_usuario(datos.get("definicion_usuario")):
+            errores.append(f"definición de usuario de dimensión {campo}: {error}")
+    for campo in DEFINICIONES_DIMENSION:
+        if campo not in DIMENSIONES_PIEZA:
+            errores.append(f"definición de dimensión desconocida: {campo}")
+    for clave, datos in CONCEPTOS_NEGOCIO.items():
+        if not str(datos.get("etiqueta") or "").strip():
+            errores.append(f"concepto sin etiqueta: {clave}")
+        if not str(datos.get("definicion") or "").strip():
+            errores.append(f"concepto sin definición técnica: {clave}")
+        for error in validar_definicion_usuario(datos.get("definicion_usuario")):
+            errores.append(f"definición de usuario de concepto {clave}: {error}")
+    for clave, campo in _CONCEPTO_A_DIMENSION.items():
+        if clave not in CONCEPTOS_NEGOCIO and campo not in DEFINICIONES_DIMENSION:
+            errores.append(f"concepto/dimensión desconocida: {clave} -> {campo}")
+        if campo not in DEFINICIONES_DIMENSION:
+            errores.append(f"concepto apunta a dimensión sin definición: {clave} -> {campo}")
     for nombre in PATRON_POR_MEDIDA:
         if nombre not in MEDIDAS and nombre not in ("piezas", "total"):
             errores.append(f"patrón morfológico huérfano: {nombre}")

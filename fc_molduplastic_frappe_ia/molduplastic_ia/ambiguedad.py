@@ -32,6 +32,7 @@ Módulo puro: no importa Frappe ni consulta la base.
 import re
 import unicodedata
 
+from fc_molduplastic_frappe_ia.molduplastic_ia import aclaracion_usuario as _aclaracion_usuario
 from fc_molduplastic_frappe_ia.molduplastic_ia import descomposicion as _descomposicion
 from fc_molduplastic_frappe_ia.molduplastic_ia import modelo_semantico as _modelo
 from fc_molduplastic_frappe_ia.molduplastic_ia import morfologia as _morfologia
@@ -46,6 +47,11 @@ TAXONOMIA = {
 		"titulo": "Medida implícita",
 		"descripcion": "La pregunta no deja clara la medida de negocio.",
 		"severidad_sugerida": "media",
+	},
+	"medida_aislada_ambigua": {
+		"titulo": "Medida suelta ambigua",
+		"descripcion": "Un término de medida suelto puede referirse a más de una medida del catálogo.",
+		"severidad_sugerida": "alta",
 	},
 	"medida_multiple": {
 		"titulo": "Varias medidas",
@@ -299,6 +305,99 @@ def _opciones_medida(pregunta, medida, etiquetas=None):
 	return opciones
 
 
+_STOPWORDS_MEDIDA_AISLADA = {
+	"que", "cual", "cuales", "como", "cuanto", "cuanta", "cuantos",
+	"cuantas", "es", "son", "de", "del", "la", "el", "los", "las", "un",
+	"una", "hay", "tiene", "tienen", "existen", "numero", "cantidad",
+	"dame", "dime", "muestra", "muestrame", "quiero", "saber", "sobre",
+	"en", "por", "para", "me", "puedes", "puede", "decir", "favor",
+}
+
+
+def _candidatos_medida_suelta(token):
+	"""Medidas cuyos alias contienen el token, salvo si es un alias exacto."""
+	candidatos = []
+	for clave, base in _modelo.MEDIDAS.items():
+		frases = [clave, base.get("etiqueta")] + list(base.get("alias") or ())
+		for frase in frases:
+			if not frase:
+				continue
+			norm = _normalizar(str(frase)).strip()
+			if not norm:
+				continue
+			if norm == token:
+				# Un alias exacto ya es una interpretación inequívoca.
+				return []
+			if re.search(
+				rf"(?<![a-z0-9]){re.escape(token)}(?![a-z0-9])", norm
+			):
+				if clave not in candidatos:
+					candidatos.append(clave)
+				break
+	return candidatos
+
+
+def medida_aislada_ambigua(pregunta, descomposicion=None):
+	"""Ambigüedad cuando una pregunta suelta pide una medida de forma parcial.
+
+	Ejemplo: «precio» no es alias exacto de una medida; puede ser Precio total
+	o Precio promedio. Se leen los alias declarados en el modelo semántico y se
+	ofrecen las medidas candidatas con etiquetas y preguntas completas.
+	"""
+	texto = _normalizar(pregunta).strip(" ?!.,;:")
+	palabras = [
+		p for p in re.findall(r"[a-z0-9]+", texto)
+		if len(p) >= 3 and p not in _STOPWORDS_MEDIDA_AISLADA
+	]
+	if len(palabras) != 1:
+		return []
+	des = descomposicion if isinstance(descomposicion, dict) else {}
+	if des.get("dimensiones") or des.get("agrupacion") or des.get("filtros"):
+		return []
+	if des.get("comparacion") or des.get("seguimiento"):
+		return []
+	token = palabras[0]
+	candidatos = _candidatos_medida_suelta(token)
+	if len(candidatos) < 2:
+		return []
+	etiquetas = [
+		str((_modelo.MEDIDAS.get(clave) or {}).get("etiqueta") or clave)
+		for clave in candidatos
+	]
+	opciones = []
+	for clave, etiqueta in zip(candidatos, etiquetas):
+		chip = _aclaracion_usuario.sugerencia_desde_descomposicion(
+			{"medida": clave}
+		)
+		opciones.append(
+			{
+				"etiqueta": etiqueta,
+				"motivo": f"Consultar {etiqueta.lower()}",
+				"chip": chip,
+				"lectura": {"medida": clave},
+			}
+		)
+	mensaje = (
+		f"No sé si con «{token}» te refieres a "
+		+ " o ".join(etiquetas)
+		+ ". ¿Cuál prefieres?"
+	)
+	return [
+		crear(
+			"medida_aislada_ambigua",
+			mencion=token,
+			mensaje=mensaje,
+			opciones=opciones[:MAX_OPCIONES],
+			severidad="alta",
+			confianza=0.85,
+			pregunta=pregunta,
+			evidencia=[
+				{"componente": "medida_aislada", "token": token, "candidatos": candidatos}
+			],
+		)
+	]
+
+
 def _medida_implicita(pregunta, descomposicion, interpretacion=None):
 	medida = (descomposicion or {}).get("medida")
 	intencion = (descomposicion or {}).get("intencion")
@@ -357,8 +456,8 @@ def _medida_implicita(pregunta, descomposicion, interpretacion=None):
 			"medida_implicita",
 			mencion="medida",
 			mensaje=(
-				"La pregunta pide datos, pero no queda clara la medida de negocio "
-				"(por ejemplo, piezas ingresadas, recolectadas o pendientes)."
+				"Entendí que quieres consultar datos, pero no sé exactamente qué "
+				"contar: por ejemplo, piezas ingresadas, recolectadas o pendientes."
 			),
 			opciones=opciones,
 			severidad="media",
@@ -398,7 +497,8 @@ def _medida_multiple_desde_descomposicion(pregunta, descomposicion):
 				"medida_multiple",
 				mencion=amb.get("mencion") or "medida",
 				mensaje=amb.get("mensaje") or (
-					"La pregunta admite más de una medida de negocio válida."
+					"La pregunta se puede entender de más de una forma y no sé "
+					"cuál prefieres."
 				),
 				opciones=opciones,
 				severidad="alta",
@@ -426,11 +526,11 @@ def _medida_multiple_desde_descomposicion(pregunta, descomposicion):
 					"medida_multiple",
 					mencion="medida",
 					mensaje=(
-						"La pregunta combina varias medidas ("
+						"No sé si quieres ver juntos o por separado estos resultados: "
 						+ " y ".join(
 							_ETIQUETAS_MEDIDA.get(c, c) for c in claves[:4]
 						)
-						+ ") y no queda clara su relación."
+						+ "."
 					),
 					opciones=opciones,
 					severidad="alta",
@@ -472,7 +572,7 @@ def _dimension_doble_desde_descomposicion(pregunta, descomposicion):
 				"dimension_doble_lectura",
 				mencion=amb.get("mencion") or "",
 				mensaje=amb.get("mensaje") or (
-					"La mención puede referirse a más de una dimensión del catálogo."
+					"No sé a qué se refiere esa mención; puede ser más de una cosa."
 				),
 				opciones=opciones,
 				severidad="alta",
@@ -513,8 +613,8 @@ def _negacion_dudosa(pregunta, descomposicion):
 				"negacion_dudosa",
 				mencion="no",
 				mensaje=(
-					"La forma de negar («no …») puede significar excluir esa "
-					"categoría o expresar una duda sobre el alcance."
+					"No sé si «no» excluye esa categoría o expresa una duda sobre "
+					"lo que quieres consultar."
 				),
 				opciones=[
 					{
@@ -551,7 +651,7 @@ def _negacion_dudosa(pregunta, descomposicion):
 					mencion="no",
 					mensaje=(
 						"La palabra «no» aparece junto a una categoría, pero no "
-						"queda claro si la excluye o la nombra."
+						"sé si la excluye o forma parte de su nombre."
 					),
 					opciones=[
 						{
@@ -606,7 +706,7 @@ def _periodo_relativo(pregunta, descomposicion):
 				"periodo_relativo_sin_referencia",
 				mencion=amb.get("mencion") or "período",
 				mensaje=amb.get("mensaje") or (
-					"El período relativo admite más de una lectura."
+					"No sé a qué fechas te refieres con esa expresión."
 				),
 				opciones=opciones[:MAX_OPCIONES],
 				severidad="alta",
@@ -650,8 +750,7 @@ def _periodo_relativo(pregunta, descomposicion):
 				"periodo_relativo_sin_referencia",
 				mencion="período relativo",
 				mensaje=(
-					"El período relativo no tiene una fecha de referencia clara; "
-					"elige cómo interpretarlo."
+					"No sé a qué fechas te refieres; elige cómo quieres interpretarlo."
 				),
 				opciones=opciones,
 				severidad="alta",
@@ -716,8 +815,8 @@ def _valor_catalogo(pregunta, valor_inexistente=None, opciones_valor=None, catal
 			tipo,
 			mencion=f"{campo}|{valor}" if campo and valor else (valor or campo),
 			mensaje=(
-				f"El valor «{valor or campo}» no existe tal cual en el catálogo"
-				+ ("; hay equivalentes o valores cercanos." if opciones else ".")
+				f"No encontré «{valor or campo}» en las opciones disponibles"
+				+ ("; tengo opciones parecidas." if opciones else ".")
 			),
 			opciones=opciones,
 			severidad="alta",
@@ -760,8 +859,9 @@ def _filtro_incompatible(pregunta, interpretacion=None, spec=None):
 				"filtro_incompatible_con_medida",
 				mencion=f"estatus={filtro.get('valor')}",
 				mensaje=(
-					f"El filtro de estatus «{filtro.get('valor')}» contradice la "
-					f"definición de la medida «{medida}»."
+					f"No puedo filtrar «{_ETIQUETAS_MEDIDA.get(medida, medida)}» "
+					f"por el estado «{filtro.get('valor')}» porque esa cifra ya "
+					"cuenta las piezas por su propio estado."
 				),
 				opciones=[
 					{
@@ -814,13 +914,13 @@ def _referencia_conversacional(pregunta, descomposicion, contexto_previo):
 			"referencia_conversacional_ambigua",
 			mencion=mencion or "seguimiento",
 			mensaje=(
-				"La frase parece un seguimiento, pero no hay un turno anterior "
-				"suficiente para saber a qué consulta se refiere."
+				"Entendí que quieres ajustar una consulta anterior, pero no tengo "
+				"suficiente información sobre lo que hablamos antes."
 			),
 			opciones=[
 				{
 					"etiqueta": "Precisar la consulta",
-					"motivo": "Indicar medida, dimensión y período en una pregunta completa",
+					"motivo": "Escribir una pregunta completa con lo que quieres saber y las fechas",
 					"chip": f"Consulta completa: {pregunta}",
 					"lectura": {"seguimiento": False},
 				},
@@ -839,18 +939,29 @@ def _referencia_conversacional(pregunta, descomposicion, contexto_previo):
 	]
 
 
-def consulta_sin_sentido(pregunta, terminos, sugerencia="", alternativa=""):
-	"""Ambigüedad para una pregunta con términos que no son del dominio."""
+def consulta_sin_sentido(
+	pregunta, terminos, sugerencia="", alternativa="", descomposicion=None,
+):
+	"""Ambigüedad para una pregunta con términos que no son del dominio.
+
+	El mensaje se compone a partir de la interpretación reconocida: qué sí se
+	entendió (medida, detalle y fechas) y qué palabras no se pudieron aplicar.
+	"""
 	terminos = [str(t).strip() for t in (terminos or []) if str(t).strip()]
 	if not terminos:
 		return []
-	lista = ", ".join(f"«{t}»" for t in terminos[:4])
+	if not sugerencia:
+		sugerencia = _aclaracion_usuario.sugerencia_desde_descomposicion(descomposicion)
+	if not alternativa:
+		alternativa = _aclaracion_usuario.alternativa_para_interpretacion(
+			descomposicion, sugerencia,
+		)
 	opciones = []
 	if sugerencia:
 		opciones.append(
 			{
-				"etiqueta": f"Ignorar «{terminos[0]}»",
-				"motivo": "Continuar solo con la parte reconocida de la consulta",
+				"etiqueta": f"Continuar sin «{terminos[0]}»",
+				"motivo": "Consultar solo con lo que sí se entendió",
 				"chip": sugerencia,
 				"lectura": {"ignorar_terminos": terminos[:4]},
 			}
@@ -858,8 +969,8 @@ def consulta_sin_sentido(pregunta, terminos, sugerencia="", alternativa=""):
 	if alternativa and alternativa != sugerencia:
 		opciones.append(
 			{
-				"etiqueta": "Usar otra lectura",
-				"motivo": "Reformular la consulta con una medida válida",
+				"etiqueta": "Otra forma de preguntarlo",
+				"motivo": "Probar otra lectura cercana a la pregunta",
 				"chip": alternativa,
 				"lectura": {},
 			}
@@ -868,7 +979,7 @@ def consulta_sin_sentido(pregunta, terminos, sugerencia="", alternativa=""):
 		opciones.append(
 			{
 				"etiqueta": "Reformular",
-				"motivo": "Indicar medida, dimensión y período",
+				"motivo": "Escribir la pregunta con otras palabras",
 				"chip": "¿Cuántas piezas hay por taller?",
 				"lectura": {},
 			}
@@ -877,10 +988,8 @@ def consulta_sin_sentido(pregunta, terminos, sugerencia="", alternativa=""):
 		crear(
 			"consulta_sin_sentido",
 			mencion=terminos[0],
-			mensaje=(
-				f"No entendí {lista} en esta consulta: no corresponde a una "
-				"medida, dimensión, filtro o valor de catálogo conocido. "
-				"¿Quieres ignorar ese texto o reformular la pregunta?"
+			mensaje=_aclaracion_usuario.mensaje_consulta_sin_sentido(
+				terminos, descomposicion,
 			),
 			opciones=opciones[:MAX_OPCIONES],
 			severidad="alta",
@@ -921,9 +1030,9 @@ def mezcla_metricas_incoherente(pregunta, medidas, dimension="", etiquetas=None)
 			"mezcla_metricas_incoherente",
 			mencion=" + ".join(claves[:4]),
 			mensaje=(
-				"La pregunta mezcla métricas que no se pueden combinar en una "
-				"misma consulta: " + " y ".join(nombres) + ". "
-				"Elige una métrica o reformula la pregunta."
+				"Estos resultados no se pueden combinar en una misma consulta: "
+				+ " y ".join(nombres) + ". "
+				"Elige uno o reformula la pregunta."
 			),
 			opciones=opciones[:MAX_OPCIONES],
 			severidad="alta",
@@ -967,13 +1076,10 @@ def medida_dimension_incompatible(
 	grano_medida = str(conflictos[0].get("grano_medida") or "Siniestro").lower()
 	grano_dimension = str(conflictos[0].get("grano_dimension") or "Pieza").lower()
 	nombres_dim = " y ".join(f"«{etiqueta}»" for _, etiqueta in dimensiones[:3])
-	verbo = "es un atributo" if len(dimensiones) == 1 else "son atributos"
 	mensaje = (
-		f"La pregunta no tiene coherencia entre la medida «{etiqueta_medida}» "
-		f"y las dimensiones {nombres_dim}: «{etiqueta_medida}» es un conteo "
-		f"distinto a nivel de {grano_medida}, mientras que {nombres_dim} "
-		f"{verbo} de {grano_dimension}. Un mismo {grano_medida} puede tener "
-		f"varios valores en esa dimensión y se contaría más de una vez. "
+		f"La pregunta no tiene coherencia entre «{etiqueta_medida}» y "
+		f"{nombres_dim}: un mismo {grano_medida} puede tener varios valores "
+		f"de {nombres_dim} y se contaría más de una vez. "
 		"Elige una opción o reformula la pregunta."
 	)
 	normalizadas = []
@@ -1037,6 +1143,7 @@ def detectar(
 		except Exception:
 			descomposicion = {}
 	ambiguedades = []
+	ambiguedades.extend(medida_aislada_ambigua(pregunta, descomposicion))
 	ambiguedades.extend(_medida_multiple_desde_descomposicion(pregunta, descomposicion))
 	ambiguedades.extend(_dimension_doble_desde_descomposicion(pregunta, descomposicion))
 	ambiguedades.extend(_medida_implicita(pregunta, descomposicion, interpretacion))
@@ -1100,10 +1207,7 @@ def aclaracion(ambiguedades, pregunta="", guia=None):
 	if not texto.rstrip().endswith(("?", ":", ".")):
 		texto += "."
 	if guia is None:
-		guia = (
-			"Elige una opción o indica la medida, la dimensión y el período "
-			"con la estructura «medida + dimensión + período»."
-		)
+		guia = _aclaracion_usuario.GUIA_ACLARACION
 	return {
 		"pregunta": texto,
 		"opciones": opciones,
