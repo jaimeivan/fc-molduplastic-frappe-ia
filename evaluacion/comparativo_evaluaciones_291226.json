@@ -5,9 +5,9 @@
     "observacion": "La tabla incluye Recolectadas, No recolectadas y Pendientes (1, 0 y 659; total 660) para CDMX; corrige la omisión original."
   },
   "2": {
-    "calificacion": "Parcial",
+    "calificacion": "Correcta",
     "tipificacion": "Mejoró",
-    "observacion": "Ya construye la tabla por estado con efectividad, no recolectadas, recolectadas, pendientes, total y siniestros (42 filas); persiste que Estado usa nombres de plazas/oficinas remotas."
+    "observacion": "Ya construye la tabla por estado con nombres correctos de entidades (Ciudad de México, Jalisco, Guanajuato...), efectividad, no recolectadas, recolectadas, pendientes, total y siniestros (26 filas; total 3,184 y 790); corrige el error técnico original."
   },
   "3": {
     "calificacion": "Correcta",
@@ -15,9 +15,9 @@
     "observacion": "Mismo resultado que la fila 1: tabla completa con Recolectadas, No recolectadas y Pendientes (total 660)."
   },
   "4": {
-    "calificacion": "Incorrecta",
-    "tipificacion": "Empeoró",
-    "observacion": "Regresión: responde que no sabe cómo aplicar «agrega» a la consulta y pide reescribir; no muestra la tabla de efectividad por región ni los siniestros que antes sí aparecían parcialmente."
+    "calificacion": "Correcta",
+    "tipificacion": "Mejoró",
+    "observacion": "Muestra efectividad por región con 7 regiones correctamente identificadas (CDMX y Área Metropolitana, Bajío, Norte...), total de piezas y siniestros (3,184 y 790); desaparece «Sin región» y se completa el dato solicitado."
   },
   "5": {
     "calificacion": "Correcta",
@@ -77,7 +77,7 @@
   "16": {
     "calificacion": "Incorrecta",
     "tipificacion": "Sin cambio",
-    "observacion": "Responde «Piezas no recolectadas de la plaza CDMX (Top 50): No hay piezas no recolectadas en el período» y no muestra tabla ni nombres; la respuesta original tampoco daba el detalle."
+    "observacion": "Responde que no sabe aplicar «nombre» y pide reescribir; no entrega el listado de nombres de piezas no recolectadas de CDMX, igual que la respuesta original que solo daba el conteo."
   },
   "17": {
     "calificacion": "Correcta",
@@ -100,14 +100,14 @@
     "observacion": "Ya construye la tabla de 32 plazas con Pendientes (CDMX 659; total 3,182) y lectura comparativa; responde la pregunta."
   },
   "21": {
-    "calificacion": "Incorrecta",
-    "tipificacion": "Sin cambio",
-    "observacion": "Persiste la dimensión Estado con nombres de plazas/oficinas remotas (CD MX REMOTO, QUERETARO REMOTO, MERIDA REMOTO); tabla de 44 filas."
+    "calificacion": "Correcta",
+    "tipificacion": "Mejoró",
+    "observacion": "Ya usa entidades federativas correctas (Ciudad de México 713, Jalisco 330, Guanajuato 298, Querétaro 295...) en la tabla de 26 estados; corrige los nombres de plazas remotas de la respuesta original."
   },
   "22": {
-    "calificacion": "Incorrecta",
-    "tipificacion": "Sin cambio",
-    "observacion": "Sigue mostrando nombres de plazas/oficinas remotas en la dimensión Estado (18 filas) en lugar de entidades federativas."
+    "calificacion": "Correcta",
+    "tipificacion": "Mejoró",
+    "observacion": "La efectividad por Estado ya usa entidades federativas correctas (Querétaro 0.3%, Ciudad de México 0.1%, Jalisco 0.0%...) con 15 filas y total 2,890; corrige la dimensión Estado original."
   },
   "23": {
     "calificacion": "Incorrecta",
@@ -115,9 +115,9 @@
     "observacion": "Los dos turnos responden que no hay turno anterior suficiente; antes al menos devolvía resumen y tabla de estatus sin cantidades."
   },
   "24": {
-    "calificacion": "Incorrecta",
-    "tipificacion": "Sin cambio",
-    "observacion": "Persiste el grupo «Sin región» (835 piezas) en la tabla de 8 regiones; no se resuelve la identificación de todas las regiones."
+    "calificacion": "Correcta",
+    "tipificacion": "Mejoró",
+    "observacion": "La tabla de piezas por región ya tiene 7 regiones correctamente identificadas (CDMX y Área Metropolitana 857, Bajío 703, Norte 518...) y total 3,184; desaparece «Sin región»."
   },
   "25": {
     "calificacion": "Incorrecta",
@@ -167,7 +167,7 @@
   "34": {
     "calificacion": "Parcial",
     "tipificacion": "Sin cambio",
-    "observacion": "Responde que no hay piezas no recolectadas de MG por tipo en diciembre y no muestra tabla; antes daba el desglose por tipo de pieza."
+    "observacion": "Titula correctamente «No recolectadas por Tipo de pieza de la marca MG» y reporta 0 piezas en diciembre (vs 207 el año anterior), pero no muestra tabla; antes sí daba el desglose por tipo de pieza en noviembre."
   },
   "35": {
     "calificacion": "Incorrecta",
@@ -295,9 +295,9 @@
     "observacion": "Responde que no sabe aplicar «Falta» y pide reescribir; sigue sin mostrar información de Agencias y Equipo Pesado."
   },
   "60": {
-    "calificacion": "Incorrecta",
-    "tipificacion": "Sin cambio",
-    "observacion": "Persiste la dimensión Estado con nombres de plazas/oficinas remotas (CD MX REMOTO, GUADALAJARA REMOTO...) en 38 filas."
+    "calificacion": "Correcta",
+    "tipificacion": "Mejoró",
+    "observacion": "La tabla de Siniestros por Estado ya usa entidades correctas (Ciudad de México 184, Jalisco 91, Nuevo León 69, Guanajuato 67...) con 25 filas y total 790; corrige los nombres de plazas remotas originales."
   },
   "61": {
     "calificacion": "Incorrecta",
@@ -415,9 +415,9 @@
     "observacion": "Ya entrega el Top 10 de talleres con siniestros de vehículos MG (MG LINDA VISTA 2; total mostrado 11) con supuestos; antes solo pedía aclaración."
   },
   "84": {
-    "calificacion": "Parcial",
+    "calificacion": "Correcta",
     "tipificacion": "Mejoró",
-    "observacion": "Ya identifica Guadalajara con el estado Jalisco («Marcas con más siniestros del estado Jalisco»); sin embargo no hay tabla y responde total 0 sin identificar la marca."
+    "observacion": "Ya identifica Guadalajara con el estado Jalisco y responde que TOYOTA es la marca con más siniestros (17), con tabla Marca|Siniestros y total 91; corrige el fallo de catálogo original."
   },
   "85": {
     "calificacion": "Incorrecta",
