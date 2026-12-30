@@ -1,5 +1,18 @@
 # Comparativo de pruebas manuales MolduIA
 
+## Set vigente (actualizado 30Dic26)
+
+El set fuente `MolduIA-pruebas-manuales.html` integra ahora **113 filas / 10 documentos**:
+se añadieron las **25 capturas** de `Consultas AI-Pruebas-28Dic26.docx` como filas **89–113**
+(25 nuevas, **111 ejecutables** y las 2 evidencias Power BI de siempre: filas 11 y 19).
+Las observaciones de esa captura se conservan como **Original** cuando vienen del Word y se
+marcan como **Inferida** cuando no había texto de observación (fila 108).
+La aseguradora se infiere de la captura cuando muestra `Información de GNP`/`HDI` (filas 99,
+104 y 109–113); si no, se aplica `HDI predeterminada` según la regla.
+
+Los resúmenes de las corridas 26Dic26, 28Dic26 y 29Dic26 que aparecen abajo se hicieron
+sobre el set anterior de 88 filas y se conservan como histórico.
+
 ## Resultados de las corridas
 
 ### 29Dic26 (`MolduIA-comparativo-pruebas-manuales-291226.html`, corrida corregida tras migrate)
@@ -31,10 +44,10 @@
 
 Notas comunes: las capturas nuevas son JPEG con el texto y la tabla tal como se pintan en el chat, incrustadas en el HTML (174 imágenes data URI: 88 originales + 86 nuevas). La corrida usa la configuración vigente del asistente (modo Analítico y período diciembre 2026 parcial); varias respuestas históricas usaban otro período, lo que se indica en la observación propia cuando afecta la comparación.
 
-El set de pruebas extraído está en `evaluacion/comparativo_set_pruebas.csv` (88 filas, aseguradora usada, origen/evidencia, turnos de ejecución y metadatos históricos).
+El set de pruebas extraído está en `evaluacion/comparativo_set_pruebas.csv` (113 filas vigentes, aseguradora usada, origen/evidencia, turnos de ejecución y metadatos históricos).
 
-Cada corrida genera un HTML autocontenido fechado con las **88 filas** de
-`MolduIA-pruebas-manuales.html`, sus respuestas, observaciones e imágenes
+Cada corrida genera un HTML autocontenido fechado con las **filas vigentes** de
+`MolduIA-pruebas-manuales.html` (113 tras integrar 28Dic26), sus respuestas, observaciones e imágenes
 originales, y la repetición real contra el asistente de staging con:
 
 - respuesta nueva y captura visual de cómo se pinta el texto y la tabla;
@@ -107,7 +120,7 @@ automática pendiente.
 
 > Ejecuta una corrida real (sin mocks) contra el asistente de staging
 > https://molduplastic-ia-stg.jarritohost.net/ usando el archivo
-> evaluacion/MolduIA-pruebas-manuales.html como fuente. Conserva las 88 filas y
+> evaluacion/MolduIA-pruebas-manuales.html como fuente. Conserva las 113 filas y
 > sus respuestas e imágenes originales. Para cada fila ejecutable, infiere la
 > aseguradora desde la pregunta y los registros históricos del servidor
 > (IA Mensaje / IA API Log / IA Conversación); si no puede inferirse con

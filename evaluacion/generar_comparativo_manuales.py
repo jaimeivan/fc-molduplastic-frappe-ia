@@ -24,6 +24,20 @@ evaluaciones = json.loads(EVAL_FILE.read_text()) if EVAL_FILE and EVAL_FILE.exis
 
 data = json.loads((BASE / 'casos.json').read_text())
 casos = {c['num']: c for c in data['casos']}
+nums = sorted(casos)
+total_casos = len(data['casos'])
+filas_evidencia = sum(1 for c in data['casos'] if c.get('skip'))
+filas_ejecutables = total_casos - filas_evidencia
+docs_secuencia = list(dict.fromkeys(c['doc'] for c in data['casos']))
+
+
+def doc_tag(doc):
+    m = re.search(r'Pruebas-(\d{2}[A-Za-z]{3}\d{2})', doc or '')
+    return m.group(1) if m else (doc or '').replace('.docx', '')
+
+
+rango_docs = (f'{doc_tag(docs_secuencia[0])} a {doc_tag(docs_secuencia[-1])}'
+              if len(docs_secuencia) > 1 else doc_tag(docs_secuencia[0] if docs_secuencia else ''))
 
 
 def esc(s):
@@ -388,7 +402,7 @@ def auto_eval(num, caso, res):
 
 
 results = {}
-for n in range(1, 89):
+for n in nums:
     p = BASE / 'resultados' / f'row_{n:02d}.json'
     if p.exists():
         try:
@@ -461,7 +475,7 @@ header_time_line = (
 
 rows_html = []
 evals = {}
-for n in range(1, 89):
+for n in nums:
     caso = casos[n]
     res = results.get(n)
     ev = auto_eval(n, caso, res)
@@ -582,15 +596,15 @@ for n in range(1, 89):
       <td class="col-eval">{ev_html}</td>
     </tr>''')
 
-counts = Counter(evals[n].get('calificacion') for n in range(1, 89))
-tipos = Counter(evals[n].get('tipificacion') for n in range(1, 89))
-docs = sorted({casos[n]['doc'] for n in range(1, 89)})
+counts = Counter(evals[n].get('calificacion') for n in nums)
+tipos = Counter(evals[n].get('tipificacion') for n in nums)
+docs = sorted({casos[n]['doc'] for n in nums})
 doc_opts = ''.join(f'<option value="{esc(d)}">{esc(d)}</option>' for d in docs)
 mejoras = sum(v for k, v in tipos.items() if k == 'Mejoró')
 sin_cambio = sum(v for k, v in tipos.items() if k == 'Sin cambio')
 empeoro = sum(v for k, v in tipos.items() if k == 'Empeoró')
 
-prompt = '''Ejecuta una corrida real (sin mocks) contra el asistente de staging https://molduplastic-ia-stg.jarritohost.net/ usando el archivo evaluacion/MolduIA-pruebas-manuales.html como fuente. Conserva las 88 filas y sus respuestas e imágenes originales. Para cada fila ejecutable, infiere la aseguradora desde la pregunta y los registros históricos del servidor (IA Mensaje / IA API Log / IA Conversación); si no puede inferirse con claridad, usa HDI y documenta que fue el valor predeterminado. Conserva el orden y el contexto de los seguimientos; cuando la fila no muestre la pregunta, recupérala de IA Mensaje y márcalo. Llama de forma real a api.ask en staging, captura la respuesta completa y una captura visual de cómo el chat pinta el texto y la tabla. Guarda por respuesta modelo, proveedor, modo configurado/efectivo, versión de metodología, versión/commit de la app, fecha, aseguradora, consulta(s), tiempo total y desglose por paso (interpretación, BD, explicación, construcción). Muestra en la tabla el tiempo original recuperado y el tiempo de la respuesta nueva con sus pasos, y en el encabezado de forma discreta la duración total de la corrida. Compara cada respuesta nueva contra la observación original humana y agrega una columna de calificación filtrable (Correcta, Parcial, Incorrecta, No evaluable), una tipificación comparativa (Mejoró, Sin cambio, Empeoró, No comparable) y tu observación propia. Entrega un HTML autocontenido con las imágenes originales y nuevas incrustadas, búsqueda, filtros, modal de imágenes, resumen y el comando/prompt replicable. No cambies la configuración del asistente ni presentes errores o filas de evidencia como respuestas aprobadas.'''
+prompt = f'''Ejecuta una corrida real (sin mocks) contra el asistente de staging https://molduplastic-ia-stg.jarritohost.net/ usando el archivo evaluacion/MolduIA-pruebas-manuales.html como fuente. Conserva las {total_casos} filas y sus respuestas e imágenes originales. Para cada fila ejecutable, infiere la aseguradora desde la pregunta y los registros históricos del servidor (IA Mensaje / IA API Log / IA Conversación); si no puede inferirse con claridad, usa HDI y documenta que fue el valor predeterminado. Conserva el orden y el contexto de los seguimientos; cuando la fila no muestre la pregunta, recupérala de IA Mensaje y márcalo. Llama de forma real a api.ask en staging, captura la respuesta completa y una captura visual de cómo el chat pinta el texto y la tabla. Guarda por respuesta modelo, proveedor, modo configurado/efectivo, versión de metodología, versión/commit de la app, fecha, aseguradora, consulta(s), tiempo total y desglose por paso (interpretación, BD, explicación, construcción). Muestra en la tabla el tiempo original recuperado y el tiempo de la respuesta nueva con sus pasos, y en el encabezado de forma discreta la duración total de la corrida. Compara cada respuesta nueva contra la observación original humana y agrega una columna de calificación filtrable (Correcta, Parcial, Incorrecta, No evaluable), una tipificación comparativa (Mejoró, Sin cambio, Empeoró, No comparable) y tu observación propia. Entrega un HTML autocontenido con las imágenes originales y nuevas incrustadas, búsqueda, filtros, modal de imágenes, resumen y el comando/prompt replicable. No cambies la configuración del asistente ni presentes errores o filas de evidencia como respuestas aprobadas.'''
 
 replicable = '''cd /home/frappe/frappe-bench
 FECHA=$(date +%d%m%y)
@@ -656,9 +670,9 @@ tbody tr:nth-child(even) {{ background:#f9fbfd; }} tbody tr:hover {{ background:
 .modal.open {{ display:flex; }} .modal img {{ max-width:96%; max-height:96%; border-radius:8px; background:#fff; }} .modal .close {{ position:absolute; top:12px; right:20px; color:#fff; font-size:34px; cursor:pointer; }}
 @media(max-width:900px) {{ body {{ padding:10px; }} }}
 </style></head><body>
-<header><div><h1>Comparativo de Pruebas Manuales MolduIA</h1><p>88 filas originales (02Dic26 a 18Dic26) · Corrida real de staging: {esc(data['meta']['url_staging'])} · {esc(data['meta']['app_commit'])} · Corrida: {esc(run_date_label)}</p><p class="run-time">{esc(header_time_line)}</p></div><div style="background:rgba(255,255,255,.18);padding:6px 14px;border-radius:20px;font-weight:600;">Total: 88 registros</div></header>
+<header><div><h1>Comparativo de Pruebas Manuales MolduIA</h1><p>{total_casos} filas originales ({esc(rango_docs)}) · Corrida real de staging: {esc(data['meta']['url_staging'])} · {esc(data['meta']['app_commit'])} · Corrida: {esc(run_date_label)}</p><p class="run-time">{esc(header_time_line)}</p></div><div style="background:rgba(255,255,255,.18);padding:6px 14px;border-radius:20px;font-weight:600;">Total: {total_casos} registros</div></header>
 <div class="summary">
-  <div class="stat"><b>86</b><span>filas ejecutables (2 son evidencia)</span></div>
+  <div class="stat"><b>{filas_ejecutables}</b><span>filas ejecutables ({filas_evidencia} son evidencia)</span></div>
   <div class="stat"><b>{counts.get('Correcta', 0)}</b><span>Correctas</span></div>
   <div class="stat"><b>{counts.get('Parcial', 0)}</b><span>Parciales</span></div>
   <div class="stat"><b>{counts.get('Incorrecta', 0)}</b><span>Incorrectas</span></div>

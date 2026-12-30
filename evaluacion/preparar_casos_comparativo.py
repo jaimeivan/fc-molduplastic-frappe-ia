@@ -117,6 +117,26 @@ FRESH_GROUP = {3, 14, 46}
 MULTI_TURNS = {13, 14, 15, 23, 52, 79}
 SEED_GROUPS = {'ref7oprqp9', 'hr01ofc0ft', '2pmgk7gvv3', 'e829jq8m2s'}
 
+# Documento Consultas AI-Pruebas-28Dic26.docx (filas 89-113): se ejecuta como
+# set nuevo contra staging, sin vínculo histórico previo al corte del 20Dic26.
+NEW_ROWS = set(range(89, 114))
+ASEGURADORA_CAPTURA_NUEVA = {
+    99: ('GNP', 'La captura muestra «Información de GNP».'),
+    104: ('GNP', 'La captura muestra «Información de GNP».'),
+    109: ('HDI', 'La captura muestra «Información de HDI».'),
+    110: ('HDI', 'La captura muestra «Información de HDI».'),
+    111: ('HDI', 'La captura muestra «Información de HDI».'),
+    112: ('HDI', 'La captura muestra «Información de HDI».'),
+    113: ('HDI', 'La captura muestra «Información de HDI».'),
+}
+# Conversaciones relacionadas dentro del documento 28Dic26: los turnos se
+# reproducen en el mismo hilo (el orden de ejecución es por número de fila).
+NEW_GROUP_OVERRIDES = {
+    99: 'NUEVO-28DIC-MG', 104: 'NUEVO-28DIC-MG', 105: 'NUEVO-28DIC-MG',
+    100: 'NUEVO-28DIC-CDMX', 101: 'NUEVO-28DIC-CDMX',
+    111: 'NUEVO-28DIC-CHIAPAS', 112: 'NUEVO-28DIC-CHIAPAS',
+}
+
 
 def consultar_historico():
     user_msgs = frappe.db.sql("""
@@ -207,7 +227,9 @@ def main():
         turns = get_turns(num, q_source)
         linked_msgs = []
         link_note = ''
-        if num in (11, 19):
+        if num in NEW_ROWS:
+            link_note = 'Fila nueva del documento 28Dic26; se ejecuta como conversación nueva sin vínculo histórico previo al corte.'
+        elif num in (11, 19):
             link_note = 'Fila de evidencia Power BI; no contiene pregunta del asistente.'
         elif num in NO_HIST:
             if num == 58:
@@ -220,7 +242,7 @@ def main():
                 linked_msgs = [m]
                 if num in RECOVERED:
                     link_note = 'Pregunta recuperada de IA Mensaje (el recorte del HTML no la mostraba).'
-        if num not in NO_HIST and num not in (11, 19) and not linked_msgs and turns:
+        if num not in NEW_ROWS and num not in NO_HIST and num not in (11, 19) and not linked_msgs and turns:
             for t in turns:
                 sc, _, m = best_msg(t)
                 if m:
@@ -244,7 +266,8 @@ def main():
 
         hist = {
             'localizado': bool(linked_msgs),
-            'fuente': 'IA Mensaje + IA API Log' if linked_msgs else 'No localizado en registros del servidor',
+            'fuente': ('Fila nueva 28Dic26; sin vínculo histórico previo al corte' if num in NEW_ROWS else
+                       ('IA Mensaje + IA API Log' if linked_msgs else 'No localizado en registros del servidor')),
             'fecha_hora': '; '.join(str(m['fecha_hora']) for m in linked_msgs),
             'usuario': '; '.join(sorted({str(m['usuario']) for m in linked_msgs})),
             'conversacion': '; '.join(sorted({str(m['parent']) for m in linked_msgs})),
@@ -312,7 +335,10 @@ def main():
             if vers:
                 hist['version_metodologia'] = '; '.join(sorted(vers))
 
-        if num == 58:
+        if num in NEW_ROWS and num in ASEGURADORA_CAPTURA_NUEVA:
+            aseg, evidencia = ASEGURADORA_CAPTURA_NUEVA[num]
+            origen = 'Inferida de la captura original'
+        elif num == 58:
             aseg = 'HDI'
             origen = 'Inferida de la captura original'
             evidencia = 'La captura muestra «Información de HDI»; se usa HDI.'
@@ -345,8 +371,8 @@ def main():
             'evidencia_aseguradora': evidencia,
             'nota_vinculo': link_note,
             'skip': num in (11, 19),
-            'grupo_historico': str(linked_msgs[0]['parent']) if linked_msgs else f'NUEVO-{num}',
-            'grupo': (f'NUEVO-{num}-fresh' if num in FRESH_GROUP else (str(linked_msgs[0]['parent']) if linked_msgs else f'NUEVO-{num}')),
+            'grupo_historico': NEW_GROUP_OVERRIDES.get(num, str(linked_msgs[0]['parent']) if linked_msgs else f'NUEVO-{num}'),
+            'grupo': NEW_GROUP_OVERRIDES.get(num, (f'NUEVO-{num}-fresh' if num in FRESH_GROUP else (str(linked_msgs[0]['parent']) if linked_msgs else f'NUEVO-{num}'))),
             'fecha_hist_orden': str(linked_msgs[0]['fecha_hora']) if linked_msgs else '',
             'turnos_vinculados': [m['name'] for m in linked_msgs],
             'consulta_ids_hist': [m.get('consulta_id') for m in linked_msgs if m.get('consulta_id')],
