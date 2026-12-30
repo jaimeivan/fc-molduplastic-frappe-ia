@@ -19,7 +19,7 @@ APP_DIR = Path('/home/frappe/frappe-bench/apps/fc_molduplastic_frappe_ia')
 SRC_HTML = APP_DIR / 'evaluacion' / 'MolduIA-pruebas-manuales.html'
 BASE = Path(os.environ.get('COMPARATIVO_DIR', '/tmp/opencode/comparativo'))
 BASE.mkdir(parents=True, exist_ok=True)
-FECHA_CORTE_HISTORICO = '2026-12-20 23:59:59'
+FECHA_CORTE_HISTORICO = '2026-12-29 23:59:59'
 
 
 class ManualParser(HTMLParser):

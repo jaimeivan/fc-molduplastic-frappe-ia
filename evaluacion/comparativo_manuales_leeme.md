@@ -15,6 +15,17 @@ sobre el set anterior de 88 filas y se conservan como histórico.
 
 ## Resultados de las corridas
 
+### 30Dic26 (`MolduIA-comparativo-pruebas-manuales-301226.html`, nueva rúbrica de coherencia)
+
+- **113 filas** conservadas (25 nuevas de `28Dic26`); **111 ejecutadas** en real contra staging y **2 no evaluables** (evidencia Power BI: 11 y 19).
+- Calificación por coherencia pregunta–respuesta: **34 Correctas, 52 Parciales, 25 Incorrectas, 2 No evaluables**.
+- Tipificación comparativa: **36 Mejoró, 55 Sin cambio, 20 Empeoró, 2 No comparable**.
+- Errores persistentes de spec: 57 y 72. La fila 1 tuvo un deadlock transitorio y se reintentó con éxito.
+- Tiempos: duración de corrida **13 min 12 s**; suma de respuestas **36 min 15 s** para 119 turnos; promedio **18.3 s**; p95 **1 min 09 s**; máximo **1 min 55 s**.
+- Commit de la corrida: `15e022d`; modo Analítico. Aseguradora: 78 HDI, 35 GNP; 22 con HDI predeterminada, 8 inferidas de captura y 83 del histórico.
+
+Nueva rúbrica aplicada: se califica la **coherencia entre pregunta y respuesta**, no la disponibilidad de datos frente a la respuesta original. Una aclaración o pregunta sobre un término no entendido es **Parcial** si es coherente con la pregunta (por ejemplo, aclarar «entrega», «zona», «nacional», «cajas» o la plaza Cancún→CAN). «Correcta» es una respuesta coherente con lo pedido aunque sea un listado o cero resultados. «Incorrecta» es no responder, responder otra cosa o perder contexto. «No evaluable» son filas de evidencia sin pregunta.
+
 ### 29Dic26 (`MolduIA-comparativo-pruebas-manuales-291226.html`, corrida corregida tras migrate)
 
 - **88 filas** conservadas; **86 ejecutadas** en real contra staging y **2 no evaluables** (evidencia Power BI: 11 y 19).
@@ -132,8 +143,12 @@ automática pendiente.
 > modo configurado/efectivo, versión de metodología, versión/commit de la app,
 > fecha, aseguradora, consulta(s), tiempo total y desglose por paso. Muestra en
 > la tabla el tiempo original recuperado y el tiempo nuevo con pasos, y en el
-> encabezado la duración total de forma discreta. Compara cada respuesta nueva contra la
-> observación original humana y agrega una columna de calificación filtrable
+> encabezado la duración total de forma discreta. Califica por coherencia entre la
+> pregunta y la respuesta nueva (no contra los datos de la respuesta original):
+> Correcta si responde coherentemente lo pedido; Parcial si hace una pregunta o
+> aclara un término no entendido, siempre que la duda sea coherente con la
+> pregunta; Incorrecta si no responde o responde otra cosa; No evaluable si es
+> evidencia sin pregunta. Agrega una columna de calificación filtrable
 > (Correcta, Parcial, Incorrecta, No evaluable), una tipificación comparativa
 > (Mejoró, Sin cambio, Empeoró, No comparable) y tu observación propia. Entrega
 > un HTML autocontenido con las imágenes originales y nuevas incrustadas,
