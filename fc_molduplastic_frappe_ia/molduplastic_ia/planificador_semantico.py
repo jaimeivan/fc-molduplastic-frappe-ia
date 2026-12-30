@@ -4,6 +4,8 @@ Los proveedores proponen lecturas; este módulo convierte la selección del
 núcleo en una acción de flujo:
 - `responder_conteo_entidad`: conteo de entidades del catálogo (Taller/Plaza);
 - `responder_catalogo`: listado/existencia/ubicación de catálogo;
+- `responder_listado_entidad`: listado de una entidad con atributos y medidas
+  (p. ej. talleres con plaza y pendientes);
 - `aplicar_periodo`: seguimiento cuyo único cambio es el período;
 - `aclarar`: lecturas materiales similares o lectura marcada ambigua;
 - `responder_medida_unica`: una sola medida reconocida, sin agrupación ni
@@ -14,11 +16,12 @@ núcleo en una acción de flujo:
 Módulo puro: no importa Frappe ni consulta la base.
 """
 
+from fc_molduplastic_frappe_ia.molduplastic_ia import medidas as _medidas
 from fc_molduplastic_frappe_ia.molduplastic_ia import modelo_semantico as _modelo
 from fc_molduplastic_frappe_ia.molduplastic_ia import nucleo_semantico as _nucleo
 from fc_molduplastic_frappe_ia.molduplastic_ia import proveedores_lectura as _proveedores
 
-VERSION_PLANIFICADOR = "2026-12-25.1"
+VERSION_PLANIFICADOR = "2026-12-30.1"
 
 
 def _es_medida_unica(lectura):
@@ -34,9 +37,12 @@ def _es_medida_unica(lectura):
 	if str(lectura.get("operacion") or "").lower() not in ("conteo", "efectividad"):
 		return False
 	medida = str(lectura.get("medida") or "").strip().lower()
-	if not medida or medida == "otra":
+	clave = _medidas.resolver_expresion(medida)
+	if not clave:
+		clave = _medidas.resolver_en_texto(lectura.get("texto") or "")
+	if not clave or clave == "otra":
 		return False
-	return medida in _modelo.MEDIDAS or medida in ("piezas", "total")
+	return clave in _modelo.MEDIDAS or clave in ("piezas", "total")
 
 
 def planificar(
@@ -59,8 +65,12 @@ def planificar(
 		accion = "responder_conteo_entidad"
 	elif fuente == "catalogo":
 		accion = "responder_catalogo"
+	elif fuente == "listado_entidad":
+		accion = "responder_listado_entidad"
 	elif fuente == "periodo" and isinstance(contexto_previo, dict) and contexto_previo:
 		accion = "aplicar_periodo"
+	elif fuente == "seguimiento_delta":
+		accion = "aplicar_delta_seguimiento"
 	elif fuente == "pieza" and _es_medida_unica(elegida):
 		accion = "responder_medida_unica"
 	else:
@@ -75,6 +85,9 @@ def planificar(
 		"proveedores": list(seleccion.get("proveedores") or []),
 		"candidatos": list(candidatos or []),
 	}
+	if isinstance(elegida, dict) and elegida.get("delta"):
+		plan["delta"] = list(elegida.get("delta") or [])
+		plan["estado_consulta"] = dict(elegida.get("estado_consulta") or {})
 	if not elegida and accion != "aclarar":
 		plan["accion"] = "continuar_flujo"
 	return plan
@@ -91,6 +104,11 @@ def resumen_plan(plan):
 		"fuente": plan.get("fuente") or "",
 		"requiere_aclaracion": bool(plan.get("requiere_aclaracion")),
 		"lectura": _nucleo.resumen_lectura(lectura),
+		"delta": [
+			{"tipo": str(op.get("tipo") or "")}
+			for op in (plan.get("delta") or [])
+			if isinstance(op, dict) and op.get("tipo")
+		][:8],
 		"proveedores": list(plan.get("proveedores") or [])[:8],
 	}
 

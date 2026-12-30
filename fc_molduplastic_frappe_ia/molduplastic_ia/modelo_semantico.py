@@ -14,14 +14,16 @@ copias paralelas. Módulo puro: no importa Frappe ni consulta la base.
 """
 
 import re
+import unicodedata
 
-VERSION_MODELO_SEMANTICO = "2026-12-29.2"
+VERSION_MODELO_SEMANTICO = "2026-12-30.1"
 
 # --- 1. Métricas canónicas -------------------------------------------------
 VERSION_METODOLOGIA = "2026-12-16.1"
 
 MEDIDAS = {
 	"ingresadas": {
+		"titulo_usuario": "Piezas ingresadas",
 		"etiqueta": "Ingresadas",
 		"tipo": "atomica",
 		"alias": (
@@ -36,6 +38,7 @@ MEDIDAS = {
 		"definicion": "Piezas ingresadas en el período (fecha de carga).",
 	},
 	"recolectadas": {
+		"titulo_usuario": "Piezas recolectadas",
 		"etiqueta": "Recolectadas",
 		"tipo": "atomica",
 		"alias": (
@@ -51,6 +54,7 @@ MEDIDAS = {
 		"definicion": "Recolectadas en periodo + inconsistentes recolectadas.",
 	},
 	"no_recolectadas": {
+		"titulo_usuario": "Piezas no recolectadas",
 		"etiqueta": "No recolectadas",
 		"tipo": "atomica",
 		"alias": (
@@ -62,10 +66,11 @@ MEDIDAS = {
 		"aliases_salida": ("no_recolectadas", "no_recuperadas"),
 		"operacion_salida": "alias",
 		"aditiva": True,
-		"definicion_usuario": "Piezas que ingresaron en el período y el taller todavía no ha recogido.",
+		"definicion_usuario": "Piezas que sí se podían recoger, pero que no se recolectaron en el período.",
 		"definicion": "No recolectadas en periodo (estatus 200-206 dentro del período).",
 	},
 	"pendientes": {
+		"titulo_usuario": "Piezas pendientes",
 		"etiqueta": "Pendientes",
 		"tipo": "atomica",
 		"alias": ("pendientes", "pendiente", "por recolectar", "sin recolectar"),
@@ -77,6 +82,7 @@ MEDIDAS = {
 		"definicion": "Piezas sin estatus y sin fecha de recolección.",
 	},
 	"no_localizadas": {
+		"titulo_usuario": "Piezas no localizadas",
 		"etiqueta": "No localizadas",
 		"tipo": "atomica",
 		"alias": ("no localizadas", "no localizada", "no localizados", "no localizado"),
@@ -88,6 +94,7 @@ MEDIDAS = {
 		"definicion": "Piezas con estatus Pieza no localizada (206).",
 	},
 	"siniestros": {
+		"titulo_usuario": "Siniestros",
 		"etiqueta": "Siniestros",
 		"tipo": "atomica",
 		"alias": ("siniestros", "siniestro", "accidentes", "accidente", "reclamos", "reclamo"),
@@ -99,6 +106,7 @@ MEDIDAS = {
 		"definicion": "Siniestros únicos (COUNT DISTINCT).",
 	},
 	"inconsistentes_recolectadas": {
+		"titulo_usuario": "Inconsistentes recolectadas",
 		"etiqueta": "Inconsistentes recolectadas",
 		"tipo": "atomica",
 		"alias": (
@@ -113,6 +121,7 @@ MEDIDAS = {
 		"definicion": "Piezas estatus 100 con recolección anterior a la carga.",
 	},
 	"inconsistentes_no_recolectadas": {
+		"titulo_usuario": "Inconsistentes no recolectadas",
 		"etiqueta": "Inconsistentes no recolectadas",
 		"tipo": "atomica",
 		"alias": (
@@ -127,6 +136,7 @@ MEDIDAS = {
 		"definicion": "Piezas estatus 200-206 con recolección anterior a la carga.",
 	},
 	"rezagadas_recolectadas": {
+		"titulo_usuario": "Rezagadas recolectadas",
 		"etiqueta": "Rezagadas recolectadas",
 		"tipo": "atomica",
 		"alias": (
@@ -141,6 +151,7 @@ MEDIDAS = {
 		"definicion": "Piezas estatus 100 recolectadas en el período y cargadas antes.",
 	},
 	"rezagadas_no_recolectadas": {
+		"titulo_usuario": "Rezagadas no recolectadas",
 		"etiqueta": "Rezagadas no recolectadas",
 		"tipo": "atomica",
 		"alias": (
@@ -155,6 +166,7 @@ MEDIDAS = {
 		"definicion": "Piezas estatus 200-206 recolectadas en el período y cargadas antes.",
 	},
 	"inconsistentes": {
+		"titulo_usuario": "Inconsistentes",
 		"etiqueta": "Inconsistentes",
 		"tipo": "paraguas",
 		"alias": ("inconsistentes", "inconsistente", "inconsistencias", "inconsistencia"),
@@ -170,6 +182,7 @@ MEDIDAS = {
 		"aditiva": True,
 	},
 	"rezagadas": {
+		"titulo_usuario": "Rezagadas",
 		"etiqueta": "Rezagadas",
 		"tipo": "paraguas",
 		"alias": ("rezagadas", "rezagada", "rezago", "rezagos"),
@@ -185,6 +198,7 @@ MEDIDAS = {
 		"aditiva": True,
 	},
 	"efectividad": {
+		"titulo_usuario": "Efectividad de recolección",
 		"etiqueta": "Efectividad",
 		"tipo": "atomica",
 		"alias": (
@@ -201,6 +215,7 @@ MEDIDAS = {
 		"definicion": "Recolectadas (A1+A2) sobre ingresadas; porcentaje.",
 	},
 	"precio_total": {
+		"titulo_usuario": "Valor total de las piezas",
 		"etiqueta": "Precio total",
 		"tipo": "atomica",
 		"alias": (
@@ -216,6 +231,7 @@ MEDIDAS = {
 		"definicion": "Suma de preciovale.",
 	},
 	"precio_promedio": {
+		"titulo_usuario": "Precio promedio",
 		"etiqueta": "Precio promedio",
 		"tipo": "atomica",
 		"alias": (
@@ -230,6 +246,7 @@ MEDIDAS = {
 		"definicion": "Promedio de preciovale.",
 	},
 	"cohorte_ingresadas": {
+		"titulo_usuario": "Piezas de la cohorte ingresadas",
 		"etiqueta": "Cohorte ingresadas",
 		"tipo": "atomica",
 		"alias": ("cohorte ingresadas", "ingresadas de la cohorte"),
@@ -241,6 +258,7 @@ MEDIDAS = {
 		"definicion": "Piezas ingresadas en la cohorte del período.",
 	},
 	"cohorte_recolectadas_en_periodo": {
+		"titulo_usuario": "Piezas de la cohorte recolectadas en el período",
 		"etiqueta": "Cohorte recolectadas en periodo",
 		"tipo": "atomica",
 		"alias": (
@@ -261,6 +279,7 @@ MEDIDAS = {
 		"definicion": "Piezas de la cohorte recolectadas dentro del período (A1 + A2).",
 	},
 	"cohorte_recolectadas_acumuladas": {
+		"titulo_usuario": "Piezas de la cohorte recolectadas acumuladas",
 		"etiqueta": "Cohorte recolectadas acumuladas",
 		"tipo": "atomica",
 		"alias": (
@@ -275,6 +294,7 @@ MEDIDAS = {
 		"definicion": "Piezas de la cohorte con estatus 100 recolectadas hasta la fecha de corte.",
 	},
 	"cohorte_pendientes": {
+		"titulo_usuario": "Piezas de la cohorte pendientes",
 		"etiqueta": "Cohorte pendientes",
 		"tipo": "atomica",
 		"alias": ("cohorte pendientes", "pendientes de la cohorte"),
@@ -286,6 +306,7 @@ MEDIDAS = {
 		"definicion": "Piezas de la cohorte sin estatus y sin fecha de recolección.",
 	},
 	"cohorte_no_recolectadas": {
+		"titulo_usuario": "Piezas de la cohorte no recolectadas",
 		"etiqueta": "Cohorte no recolectadas",
 		"tipo": "atomica",
 		"alias": ("cohorte no recolectadas", "no recolectadas de la cohorte"),
@@ -297,6 +318,7 @@ MEDIDAS = {
 		"definicion": "Piezas de la cohorte en estatus 200-206 al corte.",
 	},
 	"cohorte_no_recolectadas_posteriores": {
+		"titulo_usuario": "Piezas de la cohorte no recolectadas posteriores",
 		"etiqueta": "Cohorte no recolectadas posteriores",
 		"tipo": "atomica",
 		"alias": (
@@ -311,6 +333,7 @@ MEDIDAS = {
 		"definicion": "Piezas de la cohorte en estatus 200-206 gestionadas después del período.",
 	},
 	"recuperadas_posteriores": {
+		"titulo_usuario": "Piezas recuperadas posteriores",
 		"etiqueta": "Recuperadas posteriores",
 		"tipo": "atomica",
 		"alias": (
@@ -326,6 +349,7 @@ MEDIDAS = {
 		"definicion": "Piezas de la cohorte del período recolectadas después del período, hasta el corte.",
 	},
 	"faltante_inicial": {
+		"titulo_usuario": "Faltante inicial",
 		"etiqueta": "Faltante inicial",
 		"tipo": "atomica",
 		"alias": ("faltante inicial", "faltante del periodo", "piezas faltantes"),
@@ -337,6 +361,7 @@ MEDIDAS = {
 		"definicion": "Piezas de la cohorte no recolectadas al cierre del período: ingresadas menos recolectadas.",
 	},
 	"faltante_restante": {
+		"titulo_usuario": "Faltante restante",
 		"etiqueta": "Faltante restante",
 		"tipo": "atomica",
 		"alias": ("faltante restante", "faltante pendiente", "faltante al corte"),
@@ -348,6 +373,7 @@ MEDIDAS = {
 		"definicion": "Faltante inicial menos piezas recuperadas después del período hasta el corte.",
 	},
 	"efectividad_madura": {
+		"titulo_usuario": "Efectividad madura",
 		"etiqueta": "Efectividad madura",
 		"tipo": "atomica",
 		"alias": (
@@ -362,6 +388,7 @@ MEDIDAS = {
 		"definicion": "Porcentaje de la cohorte recolectada en el período más la recuperada después hasta el corte.",
 	},
 	"rezago_neto": {
+		"titulo_usuario": "Rezago neto",
 		"etiqueta": "Rezago neto",
 		"tipo": "atomica",
 		"alias": ("rezago neto", "rezagadas netas", "rezago al corte"),
@@ -762,10 +789,252 @@ EQUIVALENCIAS_CATALOGO = {
 }
 
 # Terminología que el modelo no debe confundir al interpretar preguntas.
+
+
+# --- Completitud de grupos de catálogo -------------------------------------
+# Dimensiones cerradas y pequeñas que pueden mostrarse completas con valor 0
+# cuando la persona lo pide. El dominio se resuelve en la API (es la única
+# capa que conoce catálogos/BD); aquí se declara qué dimensiones son
+# completables y el vocabulario estructural de la solicitud.
+COMPLETITUD_GRUPOS = {
+	"version": "2026-12-30.1",
+	"max_grupos": 400,
+	"dimensiones": {
+		"tipo_carga": {"dominio": "tipo_carga_ids", "max_grupos": 20},
+		"region_pais": {"dominio": "regiones", "max_grupos": 20},
+		"estadolocalidad": {"dominio": "estados", "max_grupos": 40},
+		"id_plaza": {"dominio": "plazas", "max_grupos": 60},
+		"pais_origen": {"dominio": "paises", "max_grupos": 150},
+		"marca": {"dominio": "marcas", "max_grupos": 120},
+		"parte_pieza": {"dominio": "partes", "max_grupos": 350},
+	},
+	"verbos_inclusion": (
+		"muestra", "mostrar", "mostrando", "muestrame", "muestralo",
+		"muestrala", "muestres", "incluye", "incluir", "incluyas",
+		"incluyendo", "agrega", "agregar", "agregando", "agregale",
+		"anade", "anadir", "sumale", "sumando", "completa", "completar",
+		"completando", "rellena", "rellenar", "rellenando", "ensena",
+		"ensename", "ensena", "lista", "listar", "presenta",
+		"presentar", "dame", "dar", "quiero", "necesito", "ver",
+		"considera", "considerar",
+	),
+	"verbos_exclusion": (
+		"quita", "quitar", "quitame", "elimina", "eliminar", "borra",
+		"borrar", "remueve", "remover", "oculta", "ocultar", "excluye",
+		"excluir", "saca", "sacar", "ignora", "ignorar",
+	),
+	"terminos_cero": (
+		"0", "cero", "ceros", "vacio", "vacios", "vacia", "vacias",
+		"sin datos", "sin registros", "no tengan datos", "no tiene datos",
+		"no tengan registros", "aunque no tengan", "aunque no aparezcan",
+		"faltante", "faltantes", "no aparecen", "no salen",
+	),
+	"terminos_exclusion": (
+		"sin ceros", "solo con datos", "solo los que tienen datos",
+		"solo grupos con datos", "solo los grupos con datos",
+		"no muestres los ceros", "no incluyas los ceros",
+		"excluye los ceros", "quita los ceros", "sin los ceros",
+	),
+	"palabras_grupo": (
+		"grupo", "grupos", "tipo", "tipos", "categoria", "categorias",
+		"valor", "valores", "fila", "filas", "opcion", "opciones",
+		"dato", "datos", "resultado", "resultados",
+	),
+	"marcadores_cola": (
+		"incluyendo", "aunque", "mostrando", "agregando", "sumando",
+		"que incluyan", "que incluyan los", "que muestren", "con valores",
+		"con ceros", "con los grupos", "incluye los grupos", "incluyendo los",
+	),
+	"palabras_relleno": (
+		"el", "la", "los", "las", "un", "una", "unos", "unas",
+		"de", "del", "en", "por", "para", "con", "sin", "que",
+		"cual", "cuales", "cuanto", "cuanta", "cuantos", "cuantas",
+		"como", "porque", "tambien", "ademas", "todos", "todas",
+		"todo", "toda", "otros", "otras", "otro", "otra", "demas",
+		"restantes", "aunque", "den", "da", "dan", "sea", "sean",
+		"esten", "esta", "estan", "faltan", "salgan", "aparezcan",
+		"mostrar", "muestra", "muestrame", "ensename", "ensena",
+		"incluye", "incluir", "incluyendo", "agrega", "anade",
+		"completa", "rellena", "quiero", "necesito", "dame",
+		"favor", "me", "se", "su", "sus", "lo", "le", "les",
+		"tambien", "a", "y", "e", "o", "u", "es", "son",
+	),
+}
+
+
+# --- Términos geográficos/dimensionales genéricos --------------------------
+# Un sustantivo como «zona» no es una dimensión por sí mismo: es un
+# calificativo que se resuelve con el vocabulario geográfico reconocido del
+# turno (una región, una plaza o un estado) o se aclara con opciones tipadas.
+DIMENSIONES_GENERICAS = {
+	"version": "2026-12-30.1",
+	"terminos": {
+		"zona": ("region_pais", "id_plaza", "estadolocalidad"),
+		"zonas": ("region_pais", "id_plaza", "estadolocalidad"),
+		"zona geografica": ("region_pais", "id_plaza", "estadolocalidad"),
+		"zonas geograficas": ("region_pais", "id_plaza", "estadolocalidad"),
+		"area": ("region_pais", "id_plaza", "estadolocalidad"),
+		"areas": ("region_pais", "id_plaza", "estadolocalidad"),
+		"territorio": ("region_pais", "id_plaza", "estadolocalidad"),
+		"territorios": ("region_pais", "id_plaza", "estadolocalidad"),
+		"comarca": ("region_pais", "id_plaza"),
+		"comarcas": ("region_pais", "id_plaza"),
+		"localidad": ("estadolocalidad", "id_plaza"),
+		"localidades": ("estadolocalidad", "id_plaza"),
+		"demarcacion": ("id_plaza", "estadolocalidad"),
+		"demarcaciones": ("id_plaza", "estadolocalidad"),
+		"distrito": ("id_plaza", "estadolocalidad"),
+		"distritos": ("id_plaza", "estadolocalidad"),
+	},
+	"etiquetas": {
+		"region_pais": "región",
+		"id_plaza": "plaza",
+		"estadolocalidad": "estado",
+	},
+	"etiquetas_plural": {
+		"region_pais": "regiones",
+		"id_plaza": "plazas",
+		"estadolocalidad": "estados",
+	},
+	"articulos": {
+		"region_pais": "la",
+		"id_plaza": "la",
+		"estadolocalidad": "el",
+	},
+}
+
+# --- Referencias conversacionales y objetos de salida ----------------------
+# Metadatos que usa `referencias.py` para distinguir una petición nueva que
+# crea/muestra un artefacto ("construye una tabla de…") de una referencia
+# anafórica a un turno anterior ("en la tabla", "esos resultados"). No son
+# frases cerradas: describen papeles gramaticales y semánticos reutilizables.
+REFERENCIAS_CONVERSACIONALES = {
+	"version": "2026-12-30.1",
+	"deicticos": (
+		"ese", "esa", "esos", "esas", "esto", "eso", "estos", "estas",
+		"mismo", "misma", "mismos", "mismas",
+		"dicho", "dicha", "dichos", "dichas",
+		"anterior", "anteriores", "arriba",
+		"mencionado", "mencionada", "mencionados", "mencionadas",
+		"previo", "previa", "previos", "previas",
+	),
+	"artefactos": {
+		"tabla": {"presentacion": "tabla", "referencial_por_defecto": False},
+		"tablas": {"presentacion": "tabla", "referencial_por_defecto": False},
+		"cuadro": {"presentacion": "tabla", "referencial_por_defecto": False},
+		"cuadros": {"presentacion": "tabla", "referencial_por_defecto": False},
+		"listado": {"presentacion": "listado", "referencial_por_defecto": False},
+		"listados": {"presentacion": "listado", "referencial_por_defecto": False},
+		"lista": {"presentacion": "listado", "referencial_por_defecto": False},
+		"listas": {"presentacion": "listado", "referencial_por_defecto": False},
+		"grafica": {"presentacion": "grafico", "referencial_por_defecto": False},
+		"graficas": {"presentacion": "grafico", "referencial_por_defecto": False},
+		"grafico": {"presentacion": "grafico", "referencial_por_defecto": False},
+		"graficos": {"presentacion": "grafico", "referencial_por_defecto": False},
+		"reporte": {"presentacion": "tabla", "referencial_por_defecto": False},
+		"reportes": {"presentacion": "tabla", "referencial_por_defecto": False},
+		"resultado": {"presentacion": "tabla", "referencial_por_defecto": True},
+		"resultados": {"presentacion": "tabla", "referencial_por_defecto": True},
+		"fila": {"presentacion": "tabla", "referencial_por_defecto": True},
+		"filas": {"presentacion": "tabla", "referencial_por_defecto": True},
+		"consulta": {"presentacion": "", "referencial_por_defecto": True},
+		"consultas": {"presentacion": "", "referencial_por_defecto": True},
+	},
+	"verbos_solicitud": (
+		"construye", "construir", "construyas", "haz", "hacer", "hazme",
+		"dame", "dar", "muestra", "mostrar", "muestrame", "muestralo",
+		"muestrala", "ensename", "genera", "generar", "crea", "crear",
+		"quiero", "necesito", "presenta", "presentar", "arma", "armar",
+		"elabora", "elaborar", "indica", "saca", "sacar", "prepara",
+		"preparar", "muestre", "muestra", "mostrar",
+	),
+	"determinantes": (
+		"el", "la", "los", "las", "un", "una", "unos", "unas",
+		"este", "esta", "estos", "estas", "ese", "esa", "esos", "esas",
+		"dicho", "dicha", "dichos", "dichas", "mi", "mis", "su", "sus",
+	),
+	"determinantes_indefinidos": ("un", "una", "unos", "unas"),
+	"preposiciones_contexto": (
+		"en", "de", "del", "desde", "segun", "sobre", "para", "con", "a",
+	),
+	"marcadores_complemento": ("de", "del", "que"),
+}
+
 TERMINOLOGIA_CLAVE = (
 	"recolectable es el campo recolectable = 1/0 (elegible/no elegible), no el estatus recolectado; "
 	"no recolectable (recolectable = 0) no es lo mismo que no recolectada (pieza no recolectada)."
 )
+
+TERMINOS_CAMPO = {
+	"recolectable": {
+		"campo": "recolectable",
+		"etiqueta": "Recolectable",
+		"formas": ("recolectable", "recolectables"),
+		"formas_negativas": ("no recolectable", "no recolectables"),
+		"significado": "Campo recolectable (1 elegible / 0 no elegible).",
+		"nota": (
+			"No recolectable (recolectable = 0) no es lo mismo que no recolectada "
+			"(se podía recoger pero no se recolectó). El universo publicado del "
+			"asistente solo incluye piezas con recolectable = 1."
+		),
+	},
+}
+
+CAMPOS_SALIDA = {
+	"Pieza": {
+		"siniestro": {"etiqueta": "Siniestro", "sinonimos": ("siniestro", "siniestros")},
+		"marca": {"etiqueta": "Marca", "sinonimos": ("marca", "marcas")},
+		"modelo": {"etiqueta": "Modelo", "sinonimos": ("modelo", "modelos", "ano modelo", "ano")},
+		"tipo": {"etiqueta": "Submarca", "sinonimos": ("submarca", "submarcas")},
+		"parte_pieza": {
+			"etiqueta": "Tipo de pieza",
+			"sinonimos": (
+				"tipo de pieza", "tipo pieza", "tipos de pieza", "tipos de piezas",
+				"tipo de autoparte", "tipo de refaccion", "parte", "partes",
+				"refaccion", "refacciones",
+			),
+		},
+		"piezades": {
+			"etiqueta": "Nombre pieza",
+			"sinonimos": (
+				"pieza", "piezas", "nombre", "nombres", "nombre pieza",
+				"nombre de la pieza", "nombre de las piezas", "descripcion",
+			),
+		},
+		"preciovale": {
+			"etiqueta": "Precio",
+			"sinonimos": ("precio", "precios", "valor", "valores", "costo", "costos", "monto"),
+		},
+		"id_estatus": {"etiqueta": "Estatus", "sinonimos": ("estatus", "status")},
+		"taller_asignado": {"etiqueta": "Taller", "sinonimos": ("taller", "talleres", "cdr", "cdrs")},
+		"id_plaza": {"etiqueta": "Plaza", "sinonimos": ("plaza", "plazas")},
+		"region_pais": {"etiqueta": "Región", "sinonimos": ("region", "regiones")},
+		"estadolocalidad": {"etiqueta": "Estado", "sinonimos": ("estado", "estados")},
+		"pais_origen": {"etiqueta": "País de origen", "sinonimos": ("pais de origen", "pais", "paises")},
+		"tipo_carga": {"etiqueta": "Tipo CDR", "sinonimos": ("tipo cdr", "tipo carga")},
+		"fecha_hora_carga": {
+			"etiqueta": "Fecha de ingreso",
+			"sinonimos": ("fecha de ingreso", "fecha ingreso", "fecha de carga"),
+		},
+		"fecha_hora_recoleccion": {
+			"etiqueta": "Fecha de recolección",
+			"sinonimos": ("fecha de recoleccion",),
+		},
+		"id_recoleccion": {"etiqueta": "Recolección", "sinonimos": ("recoleccion", "id recoleccion")},
+		"semana": {"etiqueta": "Semana", "sinonimos": ("semana",)},
+		"mes": {"etiqueta": "Mes", "sinonimos": ("mes",)},
+	},
+	"Taller": {
+		"nombre": {
+			"etiqueta": "Nombre",
+			"sinonimos": ("nombre", "nombres", "nombre del taller", "nombre de los talleres"),
+		},
+	},
+}
+
+CAMPOS_SALIDA_POR_DEFECTO = {
+	"Pieza": ("siniestro", "marca", "modelo", "tipo", "piezades", "preciovale", "id_estatus"),
+}
 
 # Reglas temporales que el parser canónico (`periodo.py`) implementa y que el
 # prompt/contrato deben respetar. No es una copia del parser: describe el
@@ -1017,6 +1286,31 @@ ETIQUETAS_DIMENSION = {
     "semana": "Semana",
 }
 
+# Plantilla natural para nombrar un filtro en el título de la respuesta. La
+# fuente única es esta metadata: `filtros_semanticos` y `titulos` la consumen
+# para no mantener prefijos paralelos por familia.
+PLANTILLAS_TITULO_DIMENSION = {
+    "id_plaza": "de la plaza {valor}",
+    "plaza": "de la plaza {valor}",
+    "estadolocalidad": "del estado {valor}",
+    "estado": "del estado {valor}",
+    "region_pais": "de la región {valor}",
+    "region": "de la región {valor}",
+    "taller_asignado": "del taller {valor}",
+    "id_taller": "del taller {valor}",
+    "marca": "de la marca {valor}",
+    "tipo": "de la submarca {valor}",
+    "parte_pieza": "de tipo {valor}",
+    "tipo_carga": "del tipo CDR {valor}",
+    "modelo": "del modelo {valor}",
+    "pais_origen": "del país de origen {valor}",
+}
+
+
+def plantilla_titulo_dimension(campo):
+    """Plantilla natural (`de tipo {valor}`) para un filtro de dimensión."""
+    return str(PLANTILLAS_TITULO_DIMENSION.get(str(campo or "").strip().lower()) or "")
+
 
 # Definiciones de dimensiones y conceptos de negocio: misma regla de dos
 # niveles que las medidas. La técnica describe el campo/código para contrato,
@@ -1238,6 +1532,65 @@ def frases_dimension(campo):
     """Frases/sinónimos declarados para una dimensión/campo."""
     clave = str(campo or "").strip().lower()
     return tuple((DIMENSIONES_METADATA.get(clave) or {}).get("frases") or ())
+
+
+def _normalizar_alias_salida(texto):
+	plano = "".join(
+		c for c in unicodedata.normalize("NFD", str(texto or ""))
+		if unicodedata.category(c) != "Mn"
+	)
+	return " ".join(plano.lower().split())
+
+
+def campos_salida(doctype="Pieza"):
+	"""Metadata de campos de salida/proyección para un DocType."""
+	return dict((CAMPOS_SALIDA.get(str(doctype or "Pieza")) or CAMPOS_SALIDA["Pieza"]))
+
+
+def etiqueta_campo_salida(campo, doctype="Pieza"):
+	"""Etiqueta legible de un campo de salida."""
+	clave = str(campo or "").strip().lower()
+	datos = campos_salida(doctype).get(clave) or {}
+	return str(
+		datos.get("etiqueta")
+		or ETIQUETAS_DIMENSION.get(clave)
+		or clave.replace("_", " ").capitalize()
+	)
+
+
+def sinonimos_campos_salida(doctype="Pieza"):
+	"""Mapa normalizado frase/sinónimo -> campo real de salida."""
+	mapa = {}
+	for campo, datos in campos_salida(doctype).items():
+		for texto in (datos.get("sinonimos") or ()) + ((campo,),):
+			clave = _normalizar_alias_salida(texto)
+			if clave:
+				mapa.setdefault(clave, campo)
+	return mapa
+
+
+def palabras_campos_salida(doctype=None):
+	"""Tokens de los campos de salida para el léxico conocido."""
+	salida = set()
+	doctypes = [doctype] if doctype else list(CAMPOS_SALIDA)
+	for dt in doctypes:
+		for campo, datos in campos_salida(dt).items():
+			salida.update(_normalizar_alias_salida(campo).split())
+			for texto in datos.get("sinonimos") or ():
+				salida.update(_normalizar_alias_salida(texto).split())
+			salida.update(_normalizar_alias_salida(datos.get("etiqueta") or "").split())
+	return salida
+
+
+def palabras_terminos_campo():
+	"""Tokens de términos técnicos declarados (`recolectable`, etc.)."""
+	salida = set()
+	for datos in TERMINOS_CAMPO.values():
+		salida.update(_normalizar_alias_salida(datos.get("etiqueta") or "").split())
+		for clave in ("formas", "formas_negativas"):
+			for texto in datos.get(clave) or ():
+				salida.update(_normalizar_alias_salida(texto).split())
+	return salida
 
 
 def frases_dimensiones_por_campo():

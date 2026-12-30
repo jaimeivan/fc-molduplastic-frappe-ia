@@ -13,10 +13,33 @@ añadir nuevos atajos de prioridad.
 Módulo puro: no importa Frappe ni consulta la base.
 """
 
+from fc_molduplastic_frappe_ia.molduplastic_ia import consulta_semantica as _consulta
+from fc_molduplastic_frappe_ia.molduplastic_ia import listados_entidad as _listados
 from fc_molduplastic_frappe_ia.molduplastic_ia import nucleo_semantico as _nucleo
 from fc_molduplastic_frappe_ia.molduplastic_ia import periodo as _periodo
 
-VERSION_PROVEEDORES = "2026-12-25.1"
+VERSION_PROVEEDORES = "2026-12-30.1"
+
+
+def proveedor_listado_entidad(pregunta, contexto_previo=None, filtros=None):
+	info = _listados.detectar(pregunta)
+	if not info:
+		return None
+	lectura = _nucleo.construir_lectura(pregunta, filtros=filtros)
+	lectura["proveedor"] = "listado_entidad"
+	lectura["entidad"] = info["entidad"]
+	lectura["operacion"] = "listado_entidad"
+	lectura["medida"] = info["medidas"][0] if info.get("medidas") else ""
+	lectura["dimensiones"] = []
+	lectura["agrupacion"] = []
+	lectura["limite"] = info.get("limite")
+	lectura["listado_entidad"] = info
+	return {
+		"lectura": lectura,
+		"puntaje": 96.0,
+		"fuente": "listado_entidad",
+		"datos": info,
+	}
 
 
 def proveedor_conteo_entidad(pregunta, contexto_previo=None, filtros=None):
@@ -63,8 +86,55 @@ def proveedor_periodo(pregunta, contexto_previo=None, filtros=None):
 	}
 
 
+def proveedor_delta_seguimiento(pregunta, contexto_previo=None, filtros=None):
+	"""Proveedor de seguimiento: estado canónico + delta tipado."""
+	if not isinstance(contexto_previo, dict) or not contexto_previo.get("spec"):
+		return None
+	if (contexto_previo.get("seguimiento") or {}).get("cambio_tema"):
+		return None
+	estado = _consulta.estado_desde_contexto(contexto_previo)
+	revision = _consulta.analizar_delta(
+		pregunta, estado, filtros_resueltos=filtros,
+		doctype=estado.get("entidad") or "Pieza",
+	)
+	delta = list(revision.get("delta") or [])
+	ambiguedades = list(revision.get("ambiguedades") or [])
+	if not delta and not ambiguedades:
+		return None
+	tipos = {str(op.get("tipo") or "") for op in delta if isinstance(op, dict)}
+	# El período puro conserva el proveedor temporal existente; el delta
+	# provider se reserva para ajustes estructurales o ambigüedades.
+	if tipos and tipos <= {"cambiar_periodo"} and not ambiguedades:
+		return None
+	lectura = _nucleo.lectura_desde_estado(estado, delta, pregunta)
+	lectura["proveedor"] = "seguimiento_delta"
+	lectura["delta"] = [dict(op) for op in delta if isinstance(op, dict)]
+	lectura["ambiguedades_delta"] = list(ambiguedades)
+	if ambiguedades:
+		lectura["requiere_aclaracion"] = True
+		lectura["conflictos"] = [
+			{
+				"tipo": a.get("tipo") or "seguimiento_ambiguo",
+				"mensaje": a.get("mensaje") or "",
+			}
+			for a in ambiguedades
+			if isinstance(a, dict)
+		]
+	return {
+		"lectura": lectura,
+		"puntaje": 99.0 if not ambiguedades else 100.0,
+		"fuente": "seguimiento_delta",
+		"datos": {
+			"delta": lectura["delta"],
+			"ambiguedades": lectura["ambiguedades_delta"],
+		},
+	}
+
+
 def proveedor_pieza(pregunta, contexto_previo=None, filtros=None):
-	lectura = _nucleo.construir_lectura(pregunta, filtros=filtros)
+	lectura = _nucleo.construir_lectura(
+		pregunta, filtros=filtros, contexto_previo=contexto_previo
+	)
 	lectura["proveedor"] = "pieza"
 	medida = str(lectura.get("medida") or "").strip().lower()
 	tiene_medida = bool(medida and medida != "otra")
@@ -136,13 +206,15 @@ def generar_candidatos(
 	"""Ejecuta todos los proveedores y devuelve `(candidatos, seleccion)`."""
 	candidatos = []
 	es_entidad = bool(_nucleo.detectar_consulta_entidad(pregunta))
-	proveedores = [proveedor_conteo_entidad]
+	proveedores = [proveedor_listado_entidad, proveedor_conteo_entidad]
 	if not es_entidad:
 		proveedores.append(
 			lambda p, ctx=None: proveedor_desde_resolver_catalogo(
 				p, ctx, resolver=catalog_resolver, filtros=filtros
 			)
 		)
+	if isinstance(contexto_previo, dict) and contexto_previo.get("spec"):
+		proveedores.append(proveedor_delta_seguimiento)
 	proveedores.extend([proveedor_periodo, proveedor_pieza])
 	for proveedor in proveedores:
 		try:

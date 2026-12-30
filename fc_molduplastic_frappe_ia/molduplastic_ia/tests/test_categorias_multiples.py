@@ -200,9 +200,10 @@ class TestCategoriasMultiples(FrappeTestCase):
 		explicar.assert_not_called()
 		ejecutar.assert_called()
 		self.assertEqual(res["columnas"], ["Plaza", "Recolectadas", "No recolectadas"])
-		self.assertEqual(
-			res["filas"], [["CDMX", "34", "17"], ["MTY", "20", "5"]]
-		)
+		self.assertEqual(res["filas"][0], ["CDMX", "34", "17"])
+		self.assertEqual(res["filas"][1], ["MTY", "20", "5"])
+		self.assertEqual(len(res["filas"]), 38)
+		self.assertTrue(all(f[1] == "0" and f[2] == "0" for f in res["filas"][2:]))
 		self.assertIn("por Plaza", res["respuesta"])
 		self.assertIn("Ordenado por Recolectadas de mayor a menor.", res["respuesta"])
 		self.assertNotIn("Ordenado por Total", res["respuesta"])

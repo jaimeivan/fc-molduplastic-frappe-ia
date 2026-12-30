@@ -89,10 +89,13 @@ class TestResumenFiltrado(FrappeTestCase):
 		aclaracion = api._aclaracion_necesaria("resumen de CDMX")
 		self.assertIsNotNone(aclaracion)
 		texto = " ".join(aclaracion["opciones"])
-		self.assertIn("Plaza CDMX", texto)
+		self.assertIn("plaza CDMX", texto)
 		self.assertIn("Ciudad de México", texto)
 		self.assertTrue(
-			all("resumen de CDMX" in opcion for opcion in aclaracion["opciones"])
+			all(
+				opcion.startswith("¿") and opcion.endswith("?")
+				for opcion in aclaracion["opciones"]
+			)
 		)
 
 	def test_no_confunde_el_estado_con_un_resumen(self):

@@ -80,6 +80,22 @@ class TestAclaracionUsuario(FrappeTestCase):
 		for termino in JERGA:
 			self.assertNotIn(termino, guia.lower(), termino)
 
+	def test_guia_de_aclaracion_no_se_repite(self):
+		ta = { "guia": "indica qué quieres contar, cómo quieres agruparlo y en qué fechas." }
+		texto_con_guia = "No puedo combinar esas medidas. " + ta["guia"]
+		salida = aclaracion_usuario.agregar_guia_aclaracion(texto_con_guia)
+		self.assertEqual(salida.lower().count("cómo quieres agruparlo"), 1)
+		self.assertEqual(salida, texto_con_guia)
+
+		sin_guia = "No puedo combinar esas medidas. Elige una opción."
+		con_guia = aclaracion_usuario.agregar_guia_aclaracion(sin_guia)
+		self.assertEqual(con_guia.lower().count("cómo quieres agruparlo"), 1)
+		self.assertIn(aclaracion_usuario.GUIA_ACLARACION, con_guia)
+		# Idempotente: volver a aplicarla no duplica nada.
+		self.assertEqual(
+			aclaracion_usuario.agregar_guia_aclaracion(con_guia), con_guia
+		)
+
 	def test_opciones_no_ofrecen_un_tema_ajeno(self):
 		des = {"medida": "piezas"}
 		sugerencia = aclaracion_usuario.sugerencia_desde_descomposicion(des)

@@ -20,6 +20,7 @@ import re
 from fc_molduplastic_frappe_ia.molduplastic_ia import coherencia_semantica as _coherencia
 from fc_molduplastic_frappe_ia.molduplastic_ia import descomposicion as _descomposicion
 from fc_molduplastic_frappe_ia.molduplastic_ia import filtros_semanticos as _filtros_semanticos
+from fc_molduplastic_frappe_ia.molduplastic_ia import medidas as _medidas
 from fc_molduplastic_frappe_ia.molduplastic_ia import modelo_semantico as _modelo
 from fc_molduplastic_frappe_ia.molduplastic_ia import roles_semanticos as _roles
 from fc_molduplastic_frappe_ia.molduplastic_ia import vocabulario as _vocabulario
@@ -115,6 +116,8 @@ def construir(
 	except Exception:
 		menciones = []
 	medida = str(datos.get("medida") or "otra").strip().lower()
+	if medida in ("", "otra"):
+		medida = _medidas.resolver_en_texto(texto_original or texto) or medida
 	conceptos_dimension = [
 		str(c) for c in (datos.get("agrupacion") or []) if str(c).strip()
 	]

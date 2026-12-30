@@ -286,6 +286,9 @@ def construir_marco(
 		"min_ingresadas": minimo,
 		"comparacion": comparacion,
 		"columnas": list(columnas or []),
+		"proyeccion_reemplaza": bool(
+			des.get("proyeccion_reemplaza") or interp.get("proyeccion_reemplaza")
+		),
 		"abiertos": sorted(abiertos),
 		"ambiguedades": list(des.get("ambiguedades") or []),
 	}
@@ -775,6 +778,122 @@ def _tiene_rango_de_fecha(spec):
 			return True
 	return False
 
+
+def _filtros_obligaciones_desde_estado(estado, spec=None):
+	"""Filtros del estado/Query Spec llevados a obligaciones conservadoras."""
+	fuentes = []
+	if isinstance((estado or {}).get("filtros"), dict):
+		fuentes.append(estado.get("filtros") or {})
+	if isinstance((spec or {}).get("filters"), dict):
+		fuentes.append(spec.get("filters") or {})
+	campos_fecha = set(CAMPOS_DE_FECHA)
+	vistos = set()
+	salida = []
+	for filtros in fuentes:
+		for campo, cond in filtros.items():
+			if campo in campos_fecha or campo == "recolectable":
+				continue
+			if campo in vistos:
+				continue
+			valores = _valores_de_condicion(cond)
+			if not valores:
+				continue
+			# Un filtro con varios valores se representa una vez por valor; el
+			# spec conserva la condición `in` y satisface cada obligación.
+			for valor in valores:
+				if isinstance(valor, dict) or valor is None:
+					continue
+				texto = str(valor).strip()
+				if not texto:
+					continue
+				clave = (campo, _norm_valor(texto))
+				if clave in vistos:
+					continue
+				vistos.add(clave)
+				salida.append({
+					"concepto": campo,
+					"valor": texto,
+					"operador": "incluir",
+				})
+	return salida
+
+
+def construir_marco_desde_estado(estado, spec=None):
+	"""Marco de contrato derivado del estado semántico canónico.
+
+	No reinterpreta la frase del seguimiento: las obligaciones salen del estado
+	(resultado de aplicar el delta) y, si existe, del Query Spec final.
+	"""
+	estado = estado if isinstance(estado, dict) else {}
+	spec = spec if isinstance(spec, dict) else {}
+	doctype = str(
+		spec.get("doctype") or estado.get("entidad") or estado.get("doctype") or "Pieza"
+	)
+	medidas = list(estado.get("medidas") or [])
+	if not medidas:
+		# Un listado plano no tiene medidas de agregación; un spec con
+		# agregaciones sí puede completarlas sin volver a interpretar texto.
+		for agg in spec.get("aggregations") or []:
+			if isinstance(agg, dict) and agg.get("alias"):
+				alias = str(agg.get("alias")).strip().lower()
+				if alias not in medidas:
+					medidas.append(alias)
+	agrupacion = list(estado.get("agrupacion") or spec.get("group_by") or [])[:3]
+	columnas = [str(c) for c in (estado.get("proyeccion") or spec.get("fields") or [])]
+	presentacion = str(estado.get("presentacion") or "")
+	if not presentacion:
+		if columnas:
+			presentacion = "listado"
+		elif agrupacion or spec.get("aggregations"):
+			presentacion = "tabla"
+		else:
+			presentacion = "cifra"
+	orden = estado.get("orden") if estado.get("orden") is not None else spec.get("order_by")
+	direccion_orden = None
+	if isinstance(orden, list) and orden:
+		primero = orden[0] if isinstance(orden[0], dict) else {}
+		direccion_orden = str(primero.get("dir") or "desc").lower()
+	elif isinstance(orden, str) and orden:
+		direccion_orden = orden.lower()
+	limite = estado.get("limite") if estado.get("limite") is not None else spec.get("limit")
+	periodo = estado.get("periodo") if isinstance(estado.get("periodo"), dict) else {}
+	if (not periodo or not periodo.get("tipo")) and isinstance(spec.get("periodo"), dict):
+		periodo = spec.get("periodo")
+	filtros = _filtros_obligaciones_desde_estado(estado, spec)
+	return {
+		"doctype": doctype,
+		"presentacion": presentacion,
+		"proyeccion": [],
+		"proyeccion_canonica": False,
+		"proyeccion_expandida": [],
+		"supuestos_proyeccion": [],
+		"medidas": medidas,
+		"medidas_solicitadas": [],
+		"medidas_explicitas": list(medidas),
+		"medidas_resumen": [],
+		"dimensiones": list(agrupacion),
+		"agrupacion": list(agrupacion),
+		"filtros": filtros,
+		"periodo": dict(periodo or {}),
+		"orden": direccion_orden,
+		"limite": limite,
+		"min_ingresadas": None,
+		"comparacion": None,
+		"columnas": columnas,
+		"proyeccion_reemplaza": False,
+		"abiertos": [],
+		"ambiguedades": [],
+		"estado_consulta": dict(estado),
+	}
+
+
+def obligaciones_desde_estado(estado, spec=None):
+	"""Obligaciones explícitas derivadas del estado semántico y del spec."""
+	return obligaciones(construir_marco_desde_estado(estado, spec))
+
+
+# Alias descriptivo para consumidores.
+marco_desde_estado = construir_marco_desde_estado
 
 def validar_spec(spec, lista_obligaciones, interpretacion=None):
 	"""Valida un Query Spec contra las obligaciones del marco.

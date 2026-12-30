@@ -179,15 +179,15 @@ class TestDrilldownMultinivel(FrappeTestCase):
 		casos = (
 			(
 				[{"func": "count", "field": "*", "alias": "pendientes"}],
-				"Pendientes del taller ULTRA FAST BODY SHOP",
+				"Piezas pendientes del taller Ultra Fast Body Shop",
 			),
 			(
 				api._aggs_efectividad("2026-09-01 00:00:00", "2026-09-30 23:59:59"),
-				"Efectividad del taller ULTRA FAST BODY SHOP",
+				"Efectividad de recolección del taller Ultra Fast Body Shop",
 			),
 			(
 				[{"func": "sum", "field": "preciovale", "alias": "precios"}],
-				"Precios del taller ULTRA FAST BODY SHOP",
+				"Valor total de las piezas del taller Ultra Fast Body Shop",
 			),
 		)
 		for aggs, titulo in casos:

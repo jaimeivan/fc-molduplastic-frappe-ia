@@ -56,7 +56,7 @@ class TestFiltrosSemanticosPuros(FrappeTestCase):
 		}
 		self.assertEqual(
 			filtros_semanticos.sufijo_titulo(dos),
-			" de la plaza CDMX y del taller CELLINI",
+			" de la plaza CDMX y del taller Cellini",
 		)
 
 

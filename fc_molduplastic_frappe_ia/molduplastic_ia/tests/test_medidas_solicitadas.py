@@ -260,9 +260,10 @@ class TestMedidasSolicitadas(FrappeTestCase):
 		self.assertEqual(
 			res["columnas"], ["Plaza", "Recolectadas", "Pendientes"]
 		)
-		self.assertEqual(
-			res["filas"], [["CDMX", "32", "50"], ["MTY", "80", "60"]]
-		)
+		self.assertEqual(res["filas"][0], ["CDMX", "32", "50"])
+		self.assertEqual(res["filas"][1], ["MTY", "80", "60"])
+		self.assertEqual(len(res["filas"]), 38)
+		self.assertTrue(all(f[1] == "0" and f[2] == "0" for f in res["filas"][2:]))
 		spec = ejecutar.call_args.args[0]
 		self.assertEqual(spec["group_by"], ["id_plaza"])
 		self.assertEqual(spec["limit"], 50)

@@ -168,12 +168,14 @@ _PATRONES_PORCENTAJE = (
 		r"\bproporcion\s+(?:que\s+)?(?:representa\s+)?(.+?)\s+"
 		r"(?:(?:en|de|sobre|entre)\b)\s*(.+)"
 	),
+	(r"\b(?:porcentaje|proporcion|tasa)\s+entre\s+(.+?)\s+(?:y|e)\s+(.+)",),
 )
 _PATRONES_RAZON = (
 	(
-		r"\b(?:razon|relacion|proporcion)\s+(?:de\s+)?(.+?)\s+"
+		r"\b(?:razon|relacion|proporcion|cociente)\s+(?:de\s+)?(.+?)\s+"
 		r"(?:(?:a|entre|sobre)\b)\s*(.+)"
 	),
+	(r"\b(?:razon|relacion|proporcion|cociente)\s+entre\s+(.+?)\s+(?:y|e)\s+(.+)"),
 	(r"\b(?:cuanto\s+es|calcula)\s+(.+?)\s+\bentre\b\s*(.+)"),
 )
 _PATRONES_DIFERENCIA = (
@@ -216,7 +218,7 @@ def detectar_formula(pregunta):
 		plan = _buscar_en(_PATRONES_PORCENTAJE, plano, "porcentaje")
 		if plan:
 			return plan
-	if re.search(r"\b(?:razon|relacion|proporcion)\b", plano):
+	if re.search(r"\b(?:razon|relacion|proporcion|cociente)\b", plano):
 		plan = _buscar_en(_PATRONES_RAZON, plano, "razon")
 		if plan:
 			return plan

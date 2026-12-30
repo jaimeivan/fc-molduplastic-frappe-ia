@@ -39,6 +39,7 @@ from functools import lru_cache
 from fc_molduplastic_frappe_ia.molduplastic_ia import destinos as _destinos
 from fc_molduplastic_frappe_ia.molduplastic_ia import morfologia as _morfologia
 from fc_molduplastic_frappe_ia.molduplastic_ia import vocabulario as _vocabulario
+from fc_molduplastic_frappe_ia.molduplastic_ia import modelo_semantico as _modelo_semantico
 from fc_molduplastic_frappe_ia.molduplastic_ia.modelo_semantico import (
 	DIMENSIONES_TEXTO,
 	MEDIDAS,
@@ -305,6 +306,12 @@ def _palabras_conocidas():
 	for mes in MESES:
 		conocidas.add(mes)
 	conocidas.update(
+		t for t in _modelo_semantico.palabras_campos_salida() if len(t) >= 2
+	)
+	conocidas.update(
+		t for t in _modelo_semantico.palabras_terminos_campo() if len(t) >= 2
+	)
+	conocidas.update(
 		p for p in normalizar_token(
 			" ".join((*CONECTORES_CANONICOS, *ACCIONES_CANONICAS))
 		).split()
@@ -517,6 +524,10 @@ def vocabulario_cerrado_para_prompt():
 			"ultimos 30 dias", "trimestre", "cuatrimestre", "semestre",
 			"acumulado", "historico",
 		],
+		"columnas_salida": sorted(
+			_modelo_semantico.sinonimos_campos_salida("Pieza")
+		),
+		"terminos_campo": sorted(_modelo_semantico.TERMINOS_CAMPO),
 	}
 
 

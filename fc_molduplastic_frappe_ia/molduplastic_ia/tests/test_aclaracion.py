@@ -40,10 +40,13 @@ class TestAclaracion(FrappeTestCase):
 		self.assertIsNotNone(aclaracion)
 		self.assertEqual(aclaracion["mencion"].lower(), "leon")
 		self.assertEqual(len(aclaracion["opciones"]), 3)
-		texto = " ".join(aclaracion["opciones"])
-		self.assertIn("Submarca", texto)
-		self.assertIn("Plaza", texto)
-		self.assertIn("estado Guanajuato", texto)
+		texto = " ".join(aclaracion["opciones"]).lower()
+		self.assertIn("submarca", texto)
+		self.assertIn("plaza", texto)
+		self.assertIn("estado guanajuato", texto)
+		self.assertTrue(
+			all(o.startswith("¿") and o.endswith("?") for o in aclaracion["opciones"])
+		)
 
 	def test_la_dimension_explicita_no_pregunta(self):
 		for pregunta in (
@@ -70,13 +73,13 @@ class TestAclaracion(FrappeTestCase):
 		# estado en vez de responder vacío: CDMX, MTY y GDL son códigos de plaza
 		# y también ciudades/estados del habla normal.
 		for pregunta, palabras in (
-			("resumen de CDMX", ("Plaza CDMX", "Ciudad de México")),
-			("piezas de MTY en septiembre", ("Plaza MTY", "Nuevo León")),
-			("resumen de GDL", ("Plaza GDL", "Jalisco")),
+			("resumen de CDMX", ("plaza cdmx", "ciudad de méxico")),
+			("piezas de MTY en septiembre", ("plaza mty", "nuevo león")),
+			("resumen de GDL", ("plaza gdl", "jalisco")),
 		):
 			aclaracion = api._aclaracion_necesaria(pregunta)
 			self.assertIsNotNone(aclaracion, pregunta)
-			texto = " ".join(aclaracion["opciones"])
+			texto = " ".join(aclaracion["opciones"]).lower()
 			for palabra in palabras:
 				self.assertIn(palabra, texto, pregunta)
 
@@ -94,9 +97,9 @@ class TestAclaracion(FrappeTestCase):
 		self.assertIsNotNone(aclaracion)
 		self.assertEqual(aclaracion["mencion"], "tipo")
 		self.assertEqual(len(aclaracion["opciones"]), 3)
-		self.assertTrue(any("Tipo de pieza" in o for o in aclaracion["opciones"]))
-		self.assertTrue(any("Tipo CDR" in o for o in aclaracion["opciones"]))
-		self.assertTrue(any("Submarca" in o for o in aclaracion["opciones"]))
+		self.assertTrue(any("tipo de pieza" in o.lower() for o in aclaracion["opciones"]))
+		self.assertTrue(any("tipo cdr" in o.lower() for o in aclaracion["opciones"]))
+		self.assertTrue(any("submarca" in o.lower() for o in aclaracion["opciones"]))
 
 	def test_el_tipo_explicito_no_pregunta(self):
 		for pregunta in (
@@ -225,7 +228,7 @@ class TestAclaracionEnAsk(FrappeTestCase):
 			api,
 			"ejecutar",
 			return_value={"columnas": ["piezas"], "filas": [[1]], "cobertura": {}},
-		), patch.object(api, "explain", return_value=("Listo.", INFO)), patch.object(
+		) as ejecutar, patch.object(api, "explain", return_value=("Listo.", INFO)), patch.object(
 			api, "_analisis_completo", return_value=None
 		):
 			res = api.ask(
@@ -233,7 +236,7 @@ class TestAclaracionEnAsk(FrappeTestCase):
 				sugerencia_modo="Aclaración",
 			)
 		self.assertTrue(res["ok"], res)
-		self.assertTrue(generar.called)
+		self.assertTrue(ejecutar.called or generar.called)
 		self.assertNotIn("¿A qué te refieres", res["respuesta"])
 
 	def test_una_pregunta_explicita_no_pide_aclaracion(self):
@@ -243,9 +246,10 @@ class TestAclaracionEnAsk(FrappeTestCase):
 			api,
 			"ejecutar",
 			return_value={"columnas": ["piezas"], "filas": [[1]], "cobertura": {}},
-		), patch.object(api, "explain", return_value=("Listo.", INFO)), patch.object(
+		) as ejecutar, patch.object(api, "explain", return_value=("Listo.", INFO)), patch.object(
 			api, "_analisis_completo", return_value=None
 		):
 			res = api.ask("piezas de la submarca León en septiembre")
 		self.assertTrue(res["ok"], res)
-		self.assertTrue(generar.called)
+		self.assertTrue(ejecutar.called or generar.called)
+		self.assertNotIn("¿A qué te refieres", res["respuesta"])

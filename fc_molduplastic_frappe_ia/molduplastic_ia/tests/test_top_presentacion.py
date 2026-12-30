@@ -66,7 +66,7 @@ class TestTopReal(FrappeTestCase):
 		pregunta = "¿Cuántas recolecciones pendientes hay por región?"
 		spec = _spec_recoleccion()
 		self.assertIsNone(api._top_real(pregunta, spec))
-		self.assertEqual(api._titulo_respuesta(spec, pregunta), "Pendientes por Región")
+		self.assertEqual(api._titulo_respuesta(spec, pregunta), "Piezas pendientes por Región")
 		self.assertNotIn("Top", api._titulo_respuesta(spec, pregunta))
 
 	def test_top_explicito_en_la_pregunta(self):

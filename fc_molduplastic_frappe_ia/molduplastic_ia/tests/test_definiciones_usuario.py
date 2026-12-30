@@ -63,7 +63,7 @@ class TestDefinicionesUsuario(FrappeTestCase):
 		res = ayuda.responder("que medidas puedo consultar", user="Administrator")
 		texto = res["texto"]
 		self.assertIn(
-			"**No recolectadas**: Piezas que ingresaron en el período y el taller todavía no ha recogido.",
+			"**No recolectadas**: Piezas que sí se podían recoger, pero que no se recolectaron en el período.",
 			texto,
 		)
 		self.assertIn(

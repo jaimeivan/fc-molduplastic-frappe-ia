@@ -48,6 +48,70 @@ class TestMedidaUnicaDeterminista(FrappeTestCase):
 				self.assertEqual(api._clave_medida_unica_spec(spec), clave)
 		self.assertGreaterEqual(len(medidas), 18)
 
+	def test_resolucion_canonica_de_paraguas_en_texto_libre(self):
+		for pregunta, clave in (
+			("cuantas rezagadas hay", "rezagadas"),
+			("¿Cuántas rezagadas hay?", "rezagadas"),
+			("cuantas inconsistentes hay", "inconsistentes"),
+			("cuantas piezas no recolectadas hay", "no_recolectadas"),
+			("cuantas piezas hay", "ingresadas"),
+		):
+			with self.subTest(pregunta=pregunta):
+				self.assertEqual(
+					api._medidas.resolver_en_texto(pregunta), clave
+				)
+
+	def test_paraguas_rezagadas_por_componentes_sin_sumar(self):
+		pregunta = "cuantas rezagadas hay"
+		det = api._pregunta_det(pregunta)
+		marco = api._marco_semantico.construir(det)
+		self.assertEqual(marco["medida"], "rezagadas")
+		plan = api._planificar_turno(pregunta, det)
+		self.assertEqual(plan["accion"], "responder_medida_unica")
+		spec = api._spec_canonico_desde_marco(marco, det)
+		self.assertIsNotNone(spec)
+		self.assertEqual(spec["group_by"], [])
+		self.assertEqual(spec["limit"], 1)
+		self.assertEqual(
+			[a["alias"] for a in spec["aggregations"]],
+			["rezagadas_recolectadas", "rezagadas_no_recolectadas"],
+		)
+		self.assertEqual(api._clave_medida_unica_spec(spec), "rezagadas")
+
+	def test_ask_paraguas_muestra_componentes_sin_total(self):
+		frappe.set_user(USUARIO_GNP)
+		self.addCleanup(frappe.set_user, "Administrator")
+		resultado = {
+			"columnas": [
+				"rezagadas_recolectadas", "rezagadas_no_recolectadas",
+			],
+			"filas": [[120, 45]],
+			"cobertura": {},
+		}
+		with patch.object(api, "generate_spec") as generar, \
+			patch.object(api, "explain") as explicar, \
+			patch.object(api, "ejecutar", return_value=resultado) as ejecutar, \
+			patch.object(api, "_analisis_completo", return_value=None), \
+			patch.object(
+				api,
+				"_llamada_normalizacion_lexica",
+				side_effect=RuntimeError("sin modelo"),
+			):
+			res = api.ask("cuantas rezagadas hay")
+		self.assertTrue(res.get("ok"), res)
+		texto = res["respuesta"]
+		self.assertIn("**Rezagadas**", texto)
+		self.assertIn("**Rezagadas recolectadas**: 120 piezas", texto)
+		self.assertIn("**Rezagadas no recolectadas**: 45 piezas", texto)
+		# Los componentes se muestran por separado; no se suma el total.
+		self.assertNotIn("165", texto)
+		self.assertNotIn("Total", texto)
+		self.assertIsNone(res.get("columnas"))
+		self.assertIsNone(res.get("filas"))
+		generar.assert_not_called()
+		explicar.assert_not_called()
+		ejecutar.assert_called_once()
+
 	def test_planificador_marca_medida_unica_y_no_cambia_las_agrupadas(self):
 		unica = api._planificar_turno(
 			"cuantas piezas hay", api._pregunta_det("cuantas piezas hay")
@@ -96,7 +160,7 @@ class TestMedidaUnicaDeterminista(FrappeTestCase):
 			(
 				"precio total",
 				{"columnas": ["precios"], "filas": [[12345.67]], "cobertura": {}},
-				("**Precio total**", "**$12,345.67**"),
+				("**Valor total de las piezas**", "**$12,345.67**"),
 			),
 			(
 				"efectividad",
@@ -108,7 +172,7 @@ class TestMedidaUnicaDeterminista(FrappeTestCase):
 					"filas": [[100, 30, 0, 0]],
 					"cobertura": {},
 				},
-				("**Efectividad**", "**30.0%**", "Objetivo:"),
+				("**Efectividad de recolección**", "**30.0%**", "Objetivo:"),
 			),
 		)
 		for pregunta, resultado, esperados in casos:

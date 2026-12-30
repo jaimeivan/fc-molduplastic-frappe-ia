@@ -26,9 +26,10 @@ import re
 import unicodedata
 
 from fc_molduplastic_frappe_ia.molduplastic_ia import evaluacion_semantica as _sem
+from fc_molduplastic_frappe_ia.molduplastic_ia import medidas as _medidas
 from fc_molduplastic_frappe_ia.molduplastic_ia import modelo_semantico as _modelo
 
-VERSION_ESTADO = "2026-12-24.1"
+VERSION_ESTADO = "2026-12-30.1"
 
 CAMPOS_ESTADO = (
 	"version",
@@ -631,7 +632,8 @@ def operaciones_seguimiento(pregunta, estado=None, doctype="Pieza"):
 	Devuelve una lista normalizada:
 	- `cambiar_periodo`: `{periodo: {tipo, texto, desde, hasta}, absoluto}`;
 	- `quitar_filtro`: `{campos: [...]}`;
-	- `cambiar_agrupacion`: `{campos: [...]}`.
+	- `cambiar_agrupacion`: `{campos: [...]}`;
+	- `agregar_medida`: `{medidas: [...]}` (medidas de conteo o cifras a sumar).
 
 	Es determinista y pura; el llamador aplica el parche al spec/estado sin
 	mutar a ciegas el spec anterior.
@@ -640,6 +642,12 @@ def operaciones_seguimiento(pregunta, estado=None, doctype="Pieza"):
 	operaciones = []
 	if not texto:
 		return operaciones
+	medidas_aditivas = _medidas.medidas_en_comando_aditivo(pregunta or "")
+	if medidas_aditivas:
+		operaciones.append({
+			"tipo": "agregar_medida",
+			"medidas": list(medidas_aditivas),
+		})
 	try:
 		from fc_molduplastic_frappe_ia.molduplastic_ia import periodo as _periodo
 

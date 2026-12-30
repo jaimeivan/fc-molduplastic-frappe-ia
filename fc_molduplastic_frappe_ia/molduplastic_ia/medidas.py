@@ -40,6 +40,49 @@ for _id, _definicion in MEDIDAS.items():
 _ALIASES_ORDENADOS = sorted(_ALIAS_A_ID, key=len, reverse=True)
 
 
+def _construir_frases_medida():
+	"""Frases del catálogo (clave, etiqueta y alias) para leer texto libre."""
+	mapa = {}
+	for clave, base in MEDIDAS.items():
+		frases = [clave, base.get("etiqueta")]
+		frases.extend(base.get("alias") or ())
+		for frase in frases:
+			norm = _normalizar_etiqueta(frase)
+			if norm and norm not in mapa:
+				mapa[norm] = clave
+	return tuple(sorted(mapa.items(), key=lambda par: len(par[0]), reverse=True))
+
+
+_FRASES_MEDIDA = _construir_frases_medida()
+_MAPA_FRASE_MEDIDA = dict(_FRASES_MEDIDA)
+_RE_FRASES_MEDIDA = re.compile(
+	r"(?<![a-z0-9])("
+	+ "|".join(re.escape(frase) for frase, _ in _FRASES_MEDIDA)
+	+ r")(?![a-z0-9])"
+)
+
+
+def resolver_en_texto(texto):
+	"""Clave canónica de la medida mencionada en texto libre, o None.
+
+	Usa todas las claves, etiquetas y alias declarados en `MEDIDAS`; la frase
+	más larga gana (p. ej. «no recolectadas» sobre «recolectadas», y la medida
+	paraguas «rezagadas» aunque no tenga una regla morfológica propia). No
+	depende de listas de frases paralelas ni de un orden de preguntas.
+	"""
+	norm = _normalizar_etiqueta(texto)
+	if not norm:
+		return None
+	mejor = None
+	mejor_largo = 0
+	for coincidencia in _RE_FRASES_MEDIDA.finditer(norm):
+		frase = coincidencia.group(1)
+		clave = _MAPA_FRASE_MEDIDA.get(frase)
+		if clave and len(frase) > mejor_largo:
+			mejor, mejor_largo = clave, len(frase)
+	return mejor
+
+
 def resolver_expresion(texto):
 	"""Id canónico de una expresión de medida, o None si no se reconoce."""
 	clave = _normalizar_etiqueta(texto)
@@ -444,3 +487,63 @@ def supuestos_de_proyeccion(proyeccion):
 					+ " (suma de sus submedidas)."
 				)
 	return supuestos
+
+
+_RE_COMANDO_ADITIVO = re.compile(
+	r"^(?:y\s+)?(?:agrega(?:me|le|lo)?|anade(?:me|le|lo)?|suma(?:me|le|lo)?|"
+	r"sumale|incluye(?:me)?|incorpora(?:me)?)\b"
+)
+_RE_COLUMNA_SALIDA = re.compile(r"\b(?:columna|columnas|campo|campos)\b")
+_RE_DESCRIPTOR_MEDIDA = re.compile(
+	r"\b(?:numero|numero de|cantidad|conteo|cuenta|total|suma|promedio|"
+	r"porcentaje|promedio|tasa|indice|nivel|medida)\b"
+)
+
+
+def medidas_en_comando_aditivo(texto):
+	"""Medidas canónicas que pide un ajuste aditivo («agrega el número de piezas»).
+
+	Devuelve una lista vacía si el texto no empieza con un verbo aditivo, si
+	pide una columna/campo de salida, o si la frase no contiene una medida
+	reconocible (así «agrega el nombre de las piezas» no se confunde con una
+	medida). Usa la metadata de `MEDIDAS` y conserva la variante `piezas` para
+	los conteos de piezas.
+	"""
+	norm = _normalizar_etiqueta(texto)
+	m = _RE_COMANDO_ADITIVO.match(norm)
+	if not m:
+		return []
+	resto = norm[m.end():].strip()
+	if not resto or _RE_COLUMNA_SALIDA.search(resto):
+		return []
+	segmentos = [
+		re.sub(r"^(?:el|la|los|las|un|una|del|de)\s+", "", seg.strip())
+		for seg in re.split(r"\s*(?:,|\by\b|\be\b)\s*", resto)
+	]
+	segmentos = [s for s in segmentos if s]
+	if not segmentos:
+		return []
+	descriptor = bool(_RE_DESCRIPTOR_MEDIDA.search(resto))
+	resueltos = []
+	for seg in segmentos:
+		if descriptor:
+			clave = resolver_en_texto(seg)
+		else:
+			clave = resolver_expresion(seg)
+		if clave:
+			resueltos.append((seg, clave))
+	if not resueltos:
+		return []
+	# Si no hay descriptor («agrega el nombre de las piezas»), exigir que el
+	# segmento completo sea una expresión de medida, no una frase con un campo.
+	if not descriptor and any(
+		len(seg.split()) > 3 for seg in segmentos
+	):
+		return []
+	salida = []
+	for seg, clave in resueltos:
+		if clave == "ingresadas" and re.search(r"\bpiezas?\b", seg):
+			clave = "piezas"
+		if clave not in salida:
+			salida.append(clave)
+	return salida

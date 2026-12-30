@@ -15,7 +15,11 @@ Spec, la interpretación, el modo agente y la presentación del título.
 import re
 import unicodedata
 
-VERSION_FILTROS = "2026-12-28.2"
+from fc_molduplastic_frappe_ia.molduplastic_ia import (
+	modelo_semantico as _modelo_semantico,
+)
+
+VERSION_FILTROS = "2026-12-29.1"
 
 CAMPOS_UBICACION = frozenset({"id_plaza", "estadolocalidad", "region_pais"})
 
@@ -30,21 +34,49 @@ CAMPOS_OCULTOS = frozenset({
 	"aseguradora",
 })
 
-# Prefijo natural para el título de la respuesta, por campo real del spec.
+# Plantillas naturales de título, derivadas de la metadata del modelo
+# semántico (fuente única). Se conserva `PREFIJOS_TITULO` como alias de
+# compatibilidad para consumidores que solo necesitan el prefijo.
+PLANTILLAS_TITULO = dict(_modelo_semantico.PLANTILLAS_TITULO_DIMENSION)
 PREFIJOS_TITULO = {
-	"id_plaza": "de la plaza",
-	"estadolocalidad": "del estado",
-	"region_pais": "de la región",
-	"taller_asignado": "del taller",
-	"marca": "de la marca",
-	"tipo": "de la submarca",
-	"parte_pieza": "del tipo de pieza",
-	"tipo_carga": "del tipo CDR",
-	"modelo": "del modelo",
-	"pais_origen": "del país",
+	campo: plantilla.split("{valor}")[0].strip()
+	for campo, plantilla in PLANTILLAS_TITULO.items()
+	if "{valor}" in plantilla
 }
+ORDEN_TITULO = tuple(PLANTILLAS_TITULO.keys())
 
-ORDEN_TITULO = tuple(PREFIJOS_TITULO.keys())
+_PALABRAS_MINUSCULAS_TITULO = frozenset({
+	"de", "del", "la", "las", "los", "el", "y", "e", "en", "a", "al",
+})
+
+
+def humanizar_valor(valor):
+	"""Valor de catálogo en capitalización natural para un título.
+
+	`MOTOR` -> `Motor`, `CELLINI` -> `Cellini`, `NISSAN` -> `Nissan`.
+	Conserva siglas cortas (`CDMX`, `MTY`, `BMW`) y tokens con dígitos.
+	"""
+	texto = " ".join(str(valor or "").replace("\u00a0", " ").split()).strip()
+	if not texto:
+		return ""
+	# Un valor ya mezclado (p. ej. "Nissan" o "Versa [N17X]") se conserva.
+	if texto != texto.upper():
+		return texto
+	palabras = []
+	for indice, palabra in enumerate(texto.split(" ")):
+		if not palabra:
+			continue
+		if any(c.isdigit() for c in palabra):
+			palabras.append(palabra)
+			continue
+		if len(palabra) <= 4 and indice == 0 and texto.count(" ") == 0:
+			palabras.append(palabra)
+			continue
+		if indice > 0 and palabra.lower() in _PALABRAS_MINUSCULAS_TITULO:
+			palabras.append(palabra.lower())
+			continue
+		palabras.append(palabra[:1].upper() + palabra[1:].lower())
+	return " ".join(palabras)
 
 # Valores de catálogo que colisionan con el nombre genérico de la entidad.
 # `Taller` es a la vez valor de `tipo_carga` y la colección genérica "centros
@@ -190,19 +222,28 @@ def sufijo_titulo(spec, prefijos=None):
 	"""Sufijo natural del título con los filtros de negocio del spec.
 
 	Ejemplo: ``" de la plaza CDMX"`` o ``" de la plaza CDMX y del taller X"``.
-	Se deriva del spec que de verdad se ejecutó, no de la pregunta.
+	Se deriva del spec que de verdad se ejecutó, no de la pregunta. Las
+	plantillas y la humanización de valores salen de la metadata semántica.
 	"""
 	if not isinstance(spec, dict):
 		return ""
 	filtros = spec.get("filters")
 	if not isinstance(filtros, dict) or not filtros:
 		return ""
-	mapa = prefijos if isinstance(prefijos, dict) else PREFIJOS_TITULO
+	mapa_custom = prefijos if isinstance(prefijos, dict) else None
 	partes = []
 	for campo in list(ORDEN_TITULO) + [
 		c for c in filtros.keys() if c not in ORDEN_TITULO
 	]:
-		if campo in CAMPOS_OCULTOS or campo not in mapa or campo not in filtros:
+		if campo in CAMPOS_OCULTOS or campo not in filtros:
+			continue
+		plantilla = PLANTILLAS_TITULO.get(campo)
+		if mapa_custom is not None:
+			prefijo = mapa_custom.get(campo)
+			if not prefijo:
+				continue
+			plantilla = f"{prefijo} {{valor}}"
+		if not plantilla:
 			continue
 		cond = filtros.get(campo)
 		if not cond:
@@ -217,10 +258,10 @@ def sufijo_titulo(spec, prefijos=None):
 				unicos.append(valor)
 		if not unicos:
 			continue
-		texto_valor = " y ".join(unicos[:4])
+		texto_valor = " y ".join(humanizar_valor(v) for v in unicos[:4])
 		if len(unicos) > 4:
 			texto_valor += f" (+{len(unicos) - 4})"
-		partes.append(f"{mapa[campo]} {texto_valor}")
+		partes.append(plantilla.format(valor=texto_valor))
 	if not partes:
 		return ""
 	if len(partes) == 1:

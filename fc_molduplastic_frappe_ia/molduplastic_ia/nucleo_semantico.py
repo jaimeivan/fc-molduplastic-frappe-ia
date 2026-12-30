@@ -22,11 +22,14 @@ import re
 import unicodedata
 
 from fc_molduplastic_frappe_ia.molduplastic_ia import descomposicion as _descomposicion
+from fc_molduplastic_frappe_ia.molduplastic_ia import medidas as _medidas
 from fc_molduplastic_frappe_ia.molduplastic_ia import modelo_semantico as _modelo
 from fc_molduplastic_frappe_ia.molduplastic_ia import periodo as _periodo
+from fc_molduplastic_frappe_ia.molduplastic_ia import proyecciones as _proyecciones
+from fc_molduplastic_frappe_ia.molduplastic_ia import referencias as _referencias
 from fc_molduplastic_frappe_ia.molduplastic_ia import roles_semanticos as _roles
 
-VERSION_NUCLEO = "2026-12-25.1"
+VERSION_NUCLEO = "2026-12-30.2"
 
 # Operaciones canónicas de la lectura.
 OPERACIONES = (
@@ -35,6 +38,7 @@ OPERACIONES = (
 	"ranking",
 	"efectividad",
 	"listado",
+	"listado_entidad",
 	"comparacion",
 	"resumen",
 	"catalogo",
@@ -77,10 +81,33 @@ def detectar_consulta_entidad(pregunta):
 		texto,
 	):
 		return None
+	# Si el turno pide una medida de negocio explícita (piezas, pendientes,
+	# recolectadas, siniestros…), no es un conteo de entidades del catálogo:
+	# «¿cuántas piezas pendientes hay en la plaza CDMX?» cuenta piezas, no plazas.
+	if re.search(
+		r"\b(?:piezas?|siniestros?|recolecciones?|pendientes?|recolectadas?|"
+		r"recolectables?|ingresadas?|no\s+recolectadas?|no\s+localizadas?|"
+		r"efectividad|precios?|costos?|valores?|entregas?)\b",
+		texto,
+	):
+		return None
 	es_taller = bool(
 		re.search(r"\b(?:centros?\s+de\s+reparacion|talleres?|cdrs?)\b", texto)
 	)
 	es_plaza = bool(re.search(r"\bplazas?\b", texto))
+	# Una mención locativa («en la plaza CDMX», «del taller X») describe dónde
+	# ocurre la medida; no es la entidad que se está contando.
+	locativo = (
+		r"\b(?:en|del|desde|hacia|para)\s+(?:la\s+|el\s+|las\s+|los\s+)?"
+		r"|\bde\s+(?:la\s+|el\s+|las\s+|los\s+)"
+	)
+	if es_taller and re.search(
+		locativo + r"(?:talleres?|cdrs?|centros?\s+de\s+reparacion)\b",
+		texto,
+	):
+		es_taller = False
+	if es_plaza and re.search(locativo + r"plazas?\b", texto):
+		es_plaza = False
 	if es_taller:
 		dimension = None
 		etiqueta_dim = ""
@@ -141,8 +168,93 @@ def _operacion_desde_descomposicion(datos):
 	return mapa.get(intencion, "otra")
 
 
+def lectura_desde_estado(estado, delta=None, pregunta="", contexto_previo=None):
+	"""Lectura semántica derivada del estado previo + delta tipado.
+
+	No vuelve a interpretar la frase de seguimiento como consulta nueva: hereda
+	todo lo que el delta no cambia y aplica solo lo pedido.
+	"""
+	from fc_molduplastic_frappe_ia.molduplastic_ia import consulta_semantica as _consulta
+
+	estado = estado if isinstance(estado, dict) else {}
+	actual = _consulta.aplicar_delta_estado(estado, delta or [])
+	medidas = [str(m) for m in (actual.get("medidas") or []) if str(m)]
+	agrupacion = [str(c) for c in (actual.get("agrupacion") or []) if str(c)]
+	proyeccion = [str(c) for c in (actual.get("proyeccion") or []) if str(c)]
+	if agrupacion:
+		operacion = "conteo_agrupado"
+	elif medidas:
+		operacion = "conteo"
+	elif proyeccion:
+		operacion = "listado"
+	else:
+		operacion = "otra"
+	filtros = []
+	for campo, cond in sorted((actual.get("filtros") or {}).items()):
+		if not isinstance(cond, list):
+			valores = [cond]
+		elif cond and isinstance(cond[0], list):
+			valores = cond
+		elif len(cond) >= 2 and isinstance(cond[1], list):
+			valores = cond[1]
+		elif len(cond) >= 2:
+			valores = [cond[1]]
+		else:
+			valores = []
+		for valor in valores:
+			if isinstance(valor, dict):
+				continue
+			filtros.append({
+				"concepto": str(campo),
+				"valor": valor,
+				"operador": "incluir",
+			})
+	periodo = actual.get("periodo") if isinstance(actual.get("periodo"), dict) else {}
+	periodo_publico = {
+		"tipo": periodo.get("tipo") or "seleccion",
+		"texto": periodo.get("texto") or "",
+		"desde": periodo.get("desde") or "",
+		"hasta": periodo.get("hasta") or "",
+	}
+	lectura = {
+		"version": VERSION_NUCLEO,
+		"texto": str(pregunta or ""),
+		"entidad": actual.get("entidad") or actual.get("doctype") or "Pieza",
+		"entidad_catalogo": "",
+		"operacion": operacion,
+		"medida": medidas[0] if medidas else "",
+		"dimensiones": list(agrupacion),
+		"agrupacion": list(agrupacion),
+		"filtros": filtros,
+		"periodo": periodo_publico,
+		"orden": actual.get("orden") or None,
+		"limite": actual.get("limite"),
+		"supuestos": [],
+		"conflictos": [],
+		"requiere_aclaracion": False,
+		"proyeccion_salida": list(proyeccion),
+		"proyeccion_explicita": bool(proyeccion),
+		"proyeccion_reemplaza": False,
+		"proyeccion_origen": "estado_consulta",
+		"estado_consulta": actual,
+		"delta": [dict(op) for op in (delta or []) if isinstance(op, dict)],
+		"roles": {},
+		"evidencia": [
+			{"componente": "seguimiento_delta", "valor": list(actual.get("medidas") or [])},
+		],
+	}
+	lectura["datos_descomposicion"] = {
+		"intencion": operacion,
+		"medida": lectura.get("medida") or "",
+		"dimensiones": list(agrupacion),
+		"agrupacion": list(agrupacion),
+	}
+	return lectura
+
+
 def construir_lectura(
 	pregunta, descomposicion=None, filtros=None, periodo_resuelto=None,
+	contexto_previo=None, estado_previo=None,
 ):
 	"""Construye la lectura semántica tipada única de una pregunta.
 
@@ -151,6 +263,23 @@ def construir_lectura(
 	hace `seleccionar_lectura` con uno o varios candidatos.
 	"""
 	texto = str(pregunta or "").strip()
+	if contexto_previo or estado_previo:
+		try:
+			from fc_molduplastic_frappe_ia.molduplastic_ia import consulta_semantica as _consulta
+
+			estado = (
+				estado_previo if isinstance(estado_previo, dict)
+				else _consulta.estado_desde_contexto(contexto_previo)
+			)
+			delta = _consulta.detectar_delta(
+				texto, estado, filtros_resueltos=filtros
+			)
+		except Exception:
+			estado, delta = {}, []
+		if delta:
+			return lectura_desde_estado(
+				estado, delta, texto, contexto_previo=contexto_previo
+			)
 	datos = descomposicion if isinstance(descomposicion, dict) else None
 	if datos is None:
 		try:
@@ -180,8 +309,8 @@ def construir_lectura(
 		entidad = "Pieza"
 		operacion = _operacion_desde_descomposicion(datos)
 		medida = roles.get("medida_efectiva") or str(datos.get("medida") or "otra")
-		if medida == "otra":
-			medida = ""
+		if medida in ("otra", ""):
+			medida = _medidas.resolver_en_texto(texto) or ""
 		dimensiones = list(datos.get("dimensiones") or [])
 		agrupacion = list(datos.get("agrupacion") or [])
 
@@ -196,6 +325,11 @@ def construir_lectura(
 			"granularidad": periodo_detectado.get("granularidad") or "",
 		}
 
+	proyeccion = _proyecciones.detectar_proyeccion(
+		texto,
+		doctype=("Taller" if entidad_conteo and entidad_conteo.get("entidad") == "Taller" else "Pieza"),
+	)
+	referencias = _referencias.analizar(texto, descomposicion=datos)
 	conflictos = list(roles.get("conflictos") or [])
 	if roles.get("requiere_aclaracion") and not conflictos:
 		conflictos.append(
@@ -228,7 +362,18 @@ def construir_lectura(
 		"supuestos": supuestos,
 		"conflictos": conflictos,
 		"requiere_aclaracion": bool(conflictos),
+		"proyeccion_salida": list(proyeccion.get("campos") or []),
+		"proyeccion_explicita": bool(proyeccion.get("explicito")),
+		"proyeccion_reemplaza": bool(proyeccion.get("reemplazar")),
+		"proyeccion_origen": proyeccion.get("origen") or "",
 		"roles": roles,
+		"referencias": referencias,
+		"referencia_anafórica": bool(referencias.get("referencia_anafórica")),
+		"es_solicitud_salida": bool(referencias.get("es_solicitud_salida")),
+		"presentacion_solicitada": referencias.get("presentacion_solicitada") or "",
+		"tema_propio": bool(
+			_referencias.tiene_tema_propio(datos, referencias)
+		),
 		"entidad_conteo": entidad_conteo,
 		"datos_descomposicion": {
 			"intencion": datos.get("intencion") or "",
@@ -359,6 +504,9 @@ def resumen_lectura(lectura):
 			"desde": (lectura.get("periodo") or {}).get("desde") or "",
 			"hasta": (lectura.get("periodo") or {}).get("hasta") or "",
 		},
+		"proyeccion_salida": list(lectura.get("proyeccion_salida") or []),
+		"referencia_anafórica": bool(lectura.get("referencia_anafórica")),
+		"presentacion_solicitada": lectura.get("presentacion_solicitada") or "",
 		"requiere_aclaracion": bool(lectura.get("requiere_aclaracion")),
 		"conflictos": list(lectura.get("conflictos") or []),
 	}

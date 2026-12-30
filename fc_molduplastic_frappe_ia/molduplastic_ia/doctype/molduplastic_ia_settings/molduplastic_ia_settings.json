@@ -99,11 +99,11 @@
    "label": "Proveedores LLM (rutas eco/pro + fallback por orden)"
   },
   {
-   "default": "Autom\u00e1tico",
+   "default": "Automático",
    "fieldname": "proveedor_defecto",
    "fieldtype": "Select",
    "label": "Ruta por defecto",
-   "options": "Autom\u00e1tico\nEcon\u00f3mico\nProfundo"
+   "options": "Automático\nEconómico\nProfundo"
   },
   {
    "fieldname": "column_break_ia0",
@@ -134,13 +134,20 @@
   {
    "fieldname": "limites_section",
    "fieldtype": "Section Break",
-   "label": "L\u00edmites operativos"
+   "label": "Límites operativos"
   },
   {
    "default": "500",
    "fieldname": "max_limit",
    "fieldtype": "Int",
-   "label": "L\u00edmite m\u00e1ximo de filas por consulta"
+   "label": "Límite máximo de filas por consulta"
+  },
+  {
+   "default": "10",
+   "description": "Número de resultados por defecto cuando la pregunta pide un top sin cantidad (por ejemplo, «dame el top de talleres»).",
+   "fieldname": "top_por_defecto",
+   "fieldtype": "Int",
+   "label": "Top por defecto"
   },
   {
    "fieldname": "column_break_ia3",
@@ -150,18 +157,18 @@
    "default": "20",
    "fieldname": "max_llamadas_por_minuto",
    "fieldtype": "Int",
-   "label": "M\u00e1x. preguntas por minuto y usuario"
+   "label": "Máx. preguntas por minuto y usuario"
   },
   {
    "default": "4000",
-   "description": "Tope del texto que puede escribir el modelo. Con 2000 los specs largos se quedaban sin presupuesto y la respuesta llegaba vac\u00eda. El c\u00f3digo nunca permite m\u00e1s de 4000.",
+   "description": "Tope del texto que puede escribir el modelo. Con 2000 los specs largos se quedaban sin presupuesto y la respuesta llegaba vacía. El código nunca permite más de 4000.",
    "fieldname": "max_tokens_respuesta",
    "fieldtype": "Int",
-   "label": "M\u00e1x. tokens de respuesta (solo HTTP)"
+   "label": "Máx. tokens de respuesta (solo HTTP)"
   },
   {
    "default": "2",
-   "description": "Cu\u00e1ntas veces se intenta cada llamada al proveedor de IA cuando falla (timeout, error del proveedor, respuesta vac\u00eda o JSON inv\u00e1lido). 1 = sin reintento; 2 = un segundo intento. No aplica a errores de saldo ni de configuraci\u00f3n, que no se arreglan reintentando.",
+   "description": "Cuántas veces se intenta cada llamada al proveedor de IA cuando falla (timeout, error del proveedor, respuesta vacía o JSON inválido). 1 = sin reintento; 2 = un segundo intento. No aplica a errores de saldo ni de configuración, que no se arreglan reintentando.",
    "fieldname": "intentos_respuesta",
    "fieldtype": "Int",
    "in_list_view": 1,
@@ -175,11 +182,11 @@
   },
   {
    "default": "3",
-   "description": "Cu\u00e1ntos turnos previos (pregunta + respuesta) se reenv\u00edan al modelo para resolver referencias como \"y por taller?\" o \"esos mismos\". No es la ventana de contexto del modelo.",
+   "description": "Cuántos turnos previos (pregunta + respuesta) se reenvían al modelo para resolver referencias como \"y por taller?\" o \"esos mismos\". No es la ventana de contexto del modelo.",
    "fieldname": "max_turnos_contexto",
    "fieldtype": "Int",
    "in_list_view": 1,
-   "label": "M\u00e1x. turnos de historial en el prompt",
+   "label": "Máx. turnos de historial en el prompt",
    "reqd": 1
   },
   {
@@ -192,16 +199,16 @@
    "fieldname": "max_chars_contexto",
    "fieldtype": "Int",
    "in_list_view": 1,
-   "label": "M\u00e1x. caracteres por pregunta/respuesta del historial",
+   "label": "Máx. caracteres por pregunta/respuesta del historial",
    "reqd": 1
   },
   {
    "fieldname": "sync_section",
    "fieldtype": "Section Break",
-   "label": "Sincronizaci\u00f3n manual desde producci\u00f3n"
+   "label": "Sincronización manual desde producción"
   },
   {
-   "description": "Servidor de base de datos de producci\u00f3n. La cuenta debe tener SELECT en las tablas/vistas y SHOW VIEW para descubrir dependencias; no requiere permisos de escritura.",
+   "description": "Servidor de base de datos de producción. La cuenta debe tener SELECT en las tablas/vistas y SHOW VIEW para descubrir dependencias; no requiere permisos de escritura.",
    "fieldname": "sync_source_host",
    "fieldtype": "Data",
    "label": "Host de origen"
@@ -225,14 +232,14 @@
   {
    "fieldname": "sync_source_password",
    "fieldtype": "Password",
-   "label": "Contrase\u00f1a de origen"
+   "label": "Contraseña de origen"
   },
   {
    "default": "1",
-   "description": "Usa TLS al conectar con producci\u00f3n. Si el servidor usa una CA privada, configura su ruta en el campo siguiente.",
+   "description": "Usa TLS al conectar con producción. Si el servidor usa una CA privada, configura su ruta en el campo siguiente.",
    "fieldname": "sync_ssl",
    "fieldtype": "Check",
-   "label": "Conexi\u00f3n TLS"
+   "label": "Conexión TLS"
   },
   {
    "fieldname": "sync_ssl_ca",
@@ -245,14 +252,14 @@
   },
   {
    "default": "500",
-   "description": "Filas por lote (se limita a un m\u00e1ximo de 2,000).",
+   "description": "Filas por lote (se limita a un máximo de 2,000).",
    "fieldname": "sync_batch_size",
    "fieldtype": "Int",
-   "label": "Tama\u00f1o de lote"
+   "label": "Tamaño de lote"
   },
   {
    "default": "100",
-   "description": "Pausa entre lotes para reducir la carga sobre producci\u00f3n y esta copia.",
+   "description": "Pausa entre lotes para reducir la carga sobre producción y esta copia.",
    "fieldname": "sync_pause_ms",
    "fieldtype": "Int",
    "label": "Pausa entre lotes (ms)"
@@ -262,7 +269,7 @@
    "fieldname": "sync_checkpoints_json",
    "fieldtype": "Code",
    "hidden": 1,
-   "label": "Checkpoints internos de sincronizaci\u00f3n",
+   "label": "Checkpoints internos de sincronización",
    "read_only": 1
   },
   {
@@ -279,21 +286,21 @@
   {
    "fieldname": "analisis_section",
    "fieldtype": "Section Break",
-   "label": "An\u00e1lisis de respuestas"
+   "label": "Análisis de respuestas"
   },
   {
    "default": "Breve",
-   "description": "Breve: la respuesta de siempre. Anal\u00edtico: cifra, lectura y sugerencias basadas en los datos. Solo lo cambia el administrador; el chat no tiene control de modo.",
+   "description": "Breve: la respuesta de siempre. Analítico: cifra, lectura y sugerencias basadas en los datos. Solo lo cambia el administrador; el chat no tiene control de modo.",
    "fieldname": "modo_respuesta",
    "fieldtype": "Select",
    "in_list_view": 1,
    "label": "Modo de respuesta",
-   "options": "Breve\nAnal\u00edtico",
+   "options": "Breve\nAnalítico",
    "reqd": 1
   },
   {
    "default": "75",
-   "description": "Meta de recolectadas sobre ingresadas. Se usa en las tablas de efectividad y en la lectura anal\u00edtica.",
+   "description": "Meta de recolectadas sobre ingresadas. Se usa en las tablas de efectividad y en la lectura analítica.",
    "fieldname": "objetivo_efectividad",
    "fieldtype": "Float",
    "label": "Objetivo de efectividad (%)",
@@ -305,18 +312,18 @@
   },
   {
    "default": "240",
-   "description": "Tiempo total para la respuesta anal\u00edtica, contado desde que llega la pregunta. Si no alcanza, se entrega la respuesta breve con una nota. M\u00e1ximo 240 (el proxy corta a los 240 s): la respuesta de respaldo necesita ~35 s, que el an\u00e1lisis no usa.",
+   "description": "Tiempo total para la respuesta analítica, contado desde que llega la pregunta. Si no alcanza, se entrega la respuesta breve con una nota. Máximo 240 (el proxy corta a los 240 s): la respuesta de respaldo necesita ~35 s, que el análisis no usa.",
    "fieldname": "presupuesto_analisis_seg",
    "fieldtype": "Int",
-   "label": "Presupuesto de tiempo del an\u00e1lisis (segundos)",
+   "label": "Presupuesto de tiempo del análisis (segundos)",
    "reqd": 1
   },
   {
    "default": "366",
-   "description": "Un per\u00edodo de m\u00e1s d\u00edas responde en breve con un aviso, aunque el modo sea Anal\u00edtico. 366 = un a\u00f1o (trimestres, semestres y a\u00f1os se analizan); el presupuesto de tiempo sigue protegiendo la respuesta. Medido el 2026-11-11: los rangos largos consumen el presupuesto y dejan la respuesta sin an\u00e1lisis.",
+   "description": "Un período de más días responde en breve con un aviso, aunque el modo sea Analítico. 366 = un año (trimestres, semestres y años se analizan); el presupuesto de tiempo sigue protegiendo la respuesta. Medido el 2026-11-11: los rangos largos consumen el presupuesto y dejan la respuesta sin análisis.",
    "fieldname": "dias_maximos_analisis",
    "fieldtype": "Int",
-   "label": "D\u00edas m\u00e1ximos para el an\u00e1lisis completo",
+   "label": "Días máximos para el análisis completo",
    "reqd": 1
   },
   {
@@ -324,68 +331,68 @@
    "description": "Un porcentaje (efectividad, comparativos) solo genera hallazgo si la base tiene al menos esta cantidad de ingresadas. No aplica a conteos ni listados.",
    "fieldname": "min_piezas_porcentaje",
    "fieldtype": "Int",
-   "label": "M\u00ednimo de piezas para hallazgos de porcentaje",
+   "label": "Mínimo de piezas para hallazgos de porcentaje",
    "reqd": 1
   },
   {
    "default": "5",
-   "description": "Puntos porcentuales por debajo del objetivo o del per\u00edodo anterior a partir de los cuales se alerta. El doble se marca como alta severidad.",
+   "description": "Puntos porcentuales por debajo del objetivo o del período anterior a partir de los cuales se alerta. El doble se marca como alta severidad.",
    "fieldname": "umbral_caida_pp",
    "fieldtype": "Float",
-   "label": "Umbral de ca\u00edda de efectividad (puntos)",
+   "label": "Umbral de caída de efectividad (puntos)",
    "reqd": 1
   },
   {
    "default": "60",
-   "description": "Participaci\u00f3n de los 3 grupos principales en las piezas no recolectadas a partir de la cual se alerta.",
+   "description": "Participación de los 3 grupos principales en las piezas no recolectadas a partir de la cual se alerta.",
    "fieldname": "umbral_concentracion_pct",
    "fieldtype": "Float",
-   "label": "Umbral de concentraci\u00f3n (%)",
+   "label": "Umbral de concentración (%)",
    "reqd": 1
   },
   {
    "default": "0",
-   "description": "Cu\u00e1ntos per\u00edodos anteriores se muestran en la tendencia (0 a 6). Cada per\u00edodo es una consulta completa: con tenants grandes consume el presupuesto de tiempo. 0 la desactiva.",
+   "description": "Cuántos períodos anteriores se muestran en la tendencia (0 a 6). Cada período es una consulta completa: con tenants grandes consume el presupuesto de tiempo. 0 la desactiva.",
    "fieldname": "tendencia_periodos",
    "fieldtype": "Int",
-   "label": "Per\u00edodos de tendencia",
+   "label": "Períodos de tendencia",
    "reqd": 1
   },
   {
    "default": "1",
-   "description": "Medido el 2026-11-11 en GNP: el mismo mes de 2025 tarda ~31 s, casi todo el presupuesto de tiempo. Desact\u00edvelo si las respuestas anal\u00edticas se quedan sin an\u00e1lisis por tiempo.",
+   "description": "Medido el 2026-11-11 en GNP: el mismo mes de 2025 tarda ~31 s, casi todo el presupuesto de tiempo. Desactívelo si las respuestas analíticas se quedan sin análisis por tiempo.",
    "fieldname": "comparar_ano_anterior",
    "fieldtype": "Check",
-   "label": "Comparar contra el mismo per\u00edodo del a\u00f1o anterior"
+   "label": "Comparar contra el mismo período del año anterior"
   },
   {
    "default": "1",
-   "description": "Compara cada n\u00famero de la respuesta anal\u00edtica con los Datos. Si hay cifras sin respaldo, reintenta una vez, recorta las frases afectadas o quita la lectura. Activa por defecto.",
+   "description": "Compara cada número de la respuesta analítica con los Datos. Si hay cifras sin respaldo, reintenta una vez, recorta las frases afectadas o quita la lectura. Activa por defecto.",
    "fieldname": "verificacion_cifras",
    "fieldtype": "Check",
-   "label": "Verificar cifras de la lectura anal\u00edtica"
+   "label": "Verificar cifras de la lectura analítica"
   },
   {
    "default": "1",
-   "description": "Botones con preguntas de seguimiento bajo la respuesta anal\u00edtica. El origen (playbook, hallazgos o modelo) se elige en el campo siguiente.",
+   "description": "Botones con preguntas de seguimiento bajo la respuesta analítica. El origen (playbook, hallazgos o modelo) se elige en el campo siguiente.",
    "fieldname": "preguntas_sugeridas_activas",
    "fieldtype": "Check",
-   "label": "Mostrar preguntas sugeridas en el an\u00e1lisis"
+   "label": "Mostrar preguntas sugeridas en el análisis"
   },
   {
    "default": "Modelo libre",
-   "description": "De d\u00f3nde salen los botones de seguimiento del an\u00e1lisis: Playbook (preguntas fijas), Hallazgos + cat\u00e1logo (derivadas de lo detectado) o Modelo libre (las propone el modelo y se validan).",
+   "description": "De dónde salen los botones de seguimiento del análisis: Playbook (preguntas fijas), Hallazgos + catálogo (derivadas de lo detectado) o Modelo libre (las propone el modelo y se validan).",
    "fieldname": "modo_sugerencias",
    "fieldtype": "Select",
    "label": "Modo de las preguntas sugeridas",
-   "options": "Playbook\nHallazgos + cat\u00e1logo\nModelo libre",
+   "options": "Playbook\nHallazgos + catálogo\nModelo libre",
    "reqd": 1
   },
   {
-   "description": "Para activar el modo anal\u00edtico solo en algunas intenciones. Sin fila, rige el modo de respuesta.",
+   "description": "Para activar el modo analítico solo en algunas intenciones. Sin fila, rige el modo de respuesta.",
    "fieldname": "modo_excepciones",
    "fieldtype": "Table",
-   "label": "Excepciones por intenci\u00f3n",
+   "label": "Excepciones por intención",
    "options": "IA Modo Intencion"
   },
   {
@@ -395,17 +402,17 @@
   },
   {
    "default": "0",
-   "description": "Activa el bucle de agente con herramientas de dominio (cat\u00e1logo, esquema, validaci\u00f3n, consulta y definiciones) para todas las preguntas del chat. Sustituye a las familias deterministas como camino principal; las rutas en c\u00f3digo quedan como atajo y respaldo. Solo un administrador puede activarlo.",
+   "description": "Activa el bucle de agente con herramientas de dominio (catálogo, esquema, validación, consulta y definiciones) para todas las preguntas del chat. Sustituye a las familias deterministas como camino principal; las rutas en código quedan como atajo y respaldo. Solo un administrador puede activarlo.",
    "fieldname": "modo_agente",
    "fieldtype": "Check",
    "label": "Activar modo agente"
   },
   {
    "default": "6",
-   "description": "M\u00e1ximo de iteraciones modelo \u2192 herramientas \u2192 modelo por turno (1 a 12).",
+   "description": "Máximo de iteraciones modelo → herramientas → modelo por turno (1 a 12).",
    "fieldname": "agente_max_pasos",
    "fieldtype": "Int",
-   "label": "M\u00e1x. pasos del agente"
+   "label": "Máx. pasos del agente"
   },
   {
    "fieldname": "column_break_agente1",
@@ -413,14 +420,14 @@
   },
   {
    "default": "3",
-   "description": "M\u00e1ximo de ejecuciones de consulta exploratoria que el agente puede pedir en un turno (1 a 10). La consulta final del servidor no cuenta en este tope.",
+   "description": "Máximo de ejecuciones de consulta exploratoria que el agente puede pedir en un turno (1 a 10). La consulta final del servidor no cuenta en este tope.",
    "fieldname": "agente_max_consultas",
    "fieldtype": "Int",
-   "label": "M\u00e1x. consultas exploratorias"
+   "label": "Máx. consultas exploratorias"
   },
   {
    "default": "120",
-   "description": "Tiempo m\u00e1ximo del bucle del agente por turno (5 a 240 segundos). El proxy corta a los 240 s.",
+   "description": "Tiempo máximo del bucle del agente por turno (5 a 240 segundos). El proxy corta a los 240 s.",
    "fieldname": "agente_presupuesto_seg",
    "fieldtype": "Int",
    "label": "Presupuesto del agente (segundos)"
@@ -430,7 +437,7 @@
    "description": "Tope de tokens (entrada + salida acumulados) que el bucle del agente puede consumir en un turno (500 a 100000).",
    "fieldname": "agente_max_tokens",
    "fieldtype": "Int",
-   "label": "M\u00e1x. tokens del agente por turno"
+   "label": "Máx. tokens del agente por turno"
   },
   {
    "fieldname": "glosario_section",
@@ -438,7 +445,7 @@
    "label": "Glosario de negocio"
   },
   {
-   "description": "Definiciones, umbrales, causas y acciones por intenci\u00f3n. Las entradas en Borrador no se usan; las validadas por el administrador s\u00ed.",
+   "description": "Definiciones, umbrales, causas y acciones por intención. Las entradas en Borrador no se usan; las validadas por el administrador sí.",
    "fieldname": "glosario",
    "fieldtype": "Table",
    "label": "Glosario",
@@ -450,7 +457,7 @@
    "label": "Ayuda y capacidades"
   },
   {
-   "description": "Respuestas textuales de saludos, capacidades, definiciones, metodolog\u00eda, uso de la aplicaci\u00f3n y alcance. Solo el administrador las edita.",
+   "description": "Respuestas textuales de saludos, capacidades, definiciones, metodología, uso de la aplicación y alcance. Solo el administrador las edita.",
    "fieldname": "ayuda",
    "fieldtype": "Table",
    "label": "Textos de ayuda",
@@ -463,10 +470,10 @@
   },
   {
    "default": "1",
-   "description": "Activa la evaluaci\u00f3n diaria de reglas (`IA Regla Alerta`) y el env\u00edo del digest seg\u00fan la frecuencia configurada.",
+   "description": "Activa la evaluación diaria de reglas (`IA Regla Alerta`) y el envío del digest según la frecuencia configurada.",
    "fieldname": "alertas_activas",
    "fieldtype": "Check",
-   "label": "Evaluaci\u00f3n programada de alertas"
+   "label": "Evaluación programada de alertas"
   },
   {
    "default": "Diario",
@@ -481,27 +488,27 @@
   },
   {
    "default": "36",
-   "description": "Umbral por defecto de la regla de frescura de datos: horas desde la \u00faltima sincronizaci\u00f3n completada.",
+   "description": "Umbral por defecto de la regla de frescura de datos: horas desde la última sincronización completada.",
    "fieldname": "alertas_frescura_horas",
    "fieldtype": "Int",
-   "label": "Horas m\u00e1ximas de frescura"
+   "label": "Horas máximas de frescura"
   },
   {
    "default": "0",
-   "description": "Si est\u00e1 activo y hay destinatarios configurados, el digest diario/semanal se manda con frappe.sendmail. Sin destinatarios solo queda registrado en IA Resumen Alertas.",
+   "description": "Si está activo y hay destinatarios configurados, el digest diario/semanal se manda con frappe.sendmail. Sin destinatarios solo queda registrado en IA Resumen Alertas.",
    "fieldname": "alertas_enviar_correo",
    "fieldtype": "Check",
    "label": "Enviar digest por correo"
   },
   {
    "default": "1",
-   "description": "Al dispararse una alerta sin conversaci\u00f3n enlazada en su regla, crea una conversaci\u00f3n de IA con el hallazgo y su pregunta sugerida.",
+   "description": "Al dispararse una alerta sin conversación enlazada en su regla, crea una conversación de IA con el hallazgo y su pregunta sugerida.",
    "fieldname": "alertas_crear_conversacion",
    "fieldtype": "Check",
-   "label": "Crear conversaci\u00f3n que explique cada alerta"
+   "label": "Crear conversación que explique cada alerta"
   },
   {
-   "description": "Correos o usuarios de Frappe separados por coma, punto y coma o salto de l\u00ednea.",
+   "description": "Correos o usuarios de Frappe separados por coma, punto y coma o salto de línea.",
    "fieldname": "alertas_destinatarios",
    "fieldtype": "Small Text",
    "label": "Destinatarios del digest"
@@ -509,18 +516,18 @@
   {
    "fieldname": "rendimiento_section",
    "fieldtype": "Section Break",
-   "label": "Cach\u00e9 sem\u00e1ntica y agregados materializados"
+   "label": "Caché semántica y agregados materializados"
   },
   {
    "default": "1",
-   "description": "Reutiliza resultados por Query Spec normalizado, alcance efectivo y \u00e9poca de datos. Se invalida al sincronizar o editar Pieza/Recoleccion/Taller.",
+   "description": "Reutiliza resultados por Query Spec normalizado, alcance efectivo y época de datos. Se invalida al sincronizar o editar Pieza/Recoleccion/Taller.",
    "fieldname": "cache_agregados_activa",
    "fieldtype": "Check",
-   "label": "Activar cach\u00e9 sem\u00e1ntica de consultas"
+   "label": "Activar caché semántica de consultas"
   },
   {
    "default": "1",
-   "description": "Guarda los resultados de consultas con agregaciones en IA Agregado para sobrevivir reinicios de Redis y servir a todas las r\u00e9plicas.",
+   "description": "Guarda los resultados de consultas con agregaciones en IA Agregado para sobrevivir reinicios de Redis y servir a todas las réplicas.",
    "fieldname": "materializacion_activa",
    "fieldtype": "Check",
    "label": "Materializar agregados en base de datos"
@@ -534,7 +541,7 @@
    "description": "Vigencia en Redis de un resultado antes de volver a consultar (30 a 604800 s).",
    "fieldname": "cache_agregados_ttl_seg",
    "fieldtype": "Int",
-   "label": "TTL de la cach\u00e9 sem\u00e1ntica (segundos)"
+   "label": "TTL de la caché semántica (segundos)"
   },
   {
    "default": "3600",
@@ -546,21 +553,21 @@
   {
    "fieldname": "evaluacion_section",
    "fieldtype": "Section Break",
-   "label": "Evaluaci\u00f3n continua del set dorado"
+   "label": "Evaluación continua del set dorado"
   },
   {
    "default": "1",
-   "description": "Corre el set dorado (IA Evaluacion con golden=1) cada semana, compara contra la corrida anterior y aplica el gate de regresi\u00f3n.",
+   "description": "Corre el set dorado (IA Evaluacion con golden=1) cada semana, compara contra la corrida anterior y aplica el gate de regresión.",
    "fieldname": "evaluacion_activa",
    "fieldtype": "Check",
-   "label": "Evaluaci\u00f3n continua programada"
+   "label": "Evaluación continua programada"
   },
   {
    "default": "TODAS",
    "description": "Aseguradora (nombre o docname) o TODAS para las filas del set dorado que no indiquen universo.",
    "fieldname": "evaluacion_universo",
    "fieldtype": "Data",
-   "label": "Universo por defecto de la evaluaci\u00f3n"
+   "label": "Universo por defecto de la evaluación"
   },
   {
    "fieldname": "column_break_evaluacion1",
@@ -571,26 +578,26 @@
    "description": "Umbral del gate para declarar apta una corrida.",
    "fieldname": "evaluacion_min_exactitud",
    "fieldtype": "Float",
-   "label": "Exactitud num\u00e9rica m\u00ednima (%)"
+   "label": "Exactitud numérica mínima (%)"
   },
   {
    "default": "90",
-   "description": "Porcentaje m\u00ednimo de preguntas del set dorado con respuesta y criterios correctos.",
+   "description": "Porcentaje mínimo de preguntas del set dorado con respuesta y criterios correctos.",
    "fieldname": "evaluacion_min_ok",
    "fieldtype": "Float",
-   "label": "Tasa de \u00e9xito m\u00ednima (%)"
+   "label": "Tasa de éxito mínima (%)"
   },
   {
    "fieldname": "observabilidad_section",
    "fieldtype": "Section Break",
-   "label": "Observabilidad t\u00e9cnica (eventos y fallos)"
+   "label": "Observabilidad técnica (eventos y fallos)"
   },
   {
    "default": "1",
-   "description": "Registra eventos t\u00e9cnicos de interpretaci\u00f3n, contrato, fallos de LLM y respuestas vac\u00edas.",
+   "description": "Registra eventos técnicos de interpretación, contrato, fallos de LLM y respuestas vacías.",
    "fieldname": "observabilidad_activa",
    "fieldtype": "Check",
-   "label": "Registrar observabilidad t\u00e9cnica"
+   "label": "Registrar observabilidad técnica"
   },
   {
    "fieldname": "column_break_observabilidad1",
@@ -598,7 +605,7 @@
   },
   {
    "default": "0",
-   "description": "Env\u00eda el resumen t\u00e9cnico por correo solo cuando hay alertas t\u00e9cnicas; separado del digest de alertas de negocio.",
+   "description": "Envía el resumen técnico por correo solo cuando hay alertas técnicas; separado del digest de alertas de negocio.",
    "fieldname": "observabilidad_enviar_correo",
    "fieldtype": "Check",
    "label": "Enviar observabilidad por correo"
@@ -616,13 +623,13 @@
    "default": "1",
    "fieldname": "observabilidad_umbral_spec_rechazada",
    "fieldtype": "Int",
-   "label": "Umbral Spec rechazada por per\u00edodo"
+   "label": "Umbral Spec rechazada por período"
   },
   {
    "default": "3",
    "fieldname": "observabilidad_umbral_fallos",
    "fieldtype": "Int",
-   "label": "Umbral de fallos por per\u00edodo"
+   "label": "Umbral de fallos por período"
   },
   {
    "default": "5",
@@ -634,7 +641,7 @@
    "default": "90",
    "fieldname": "observabilidad_retencion_dias",
    "fieldtype": "Int",
-   "label": "D\u00edas de retenci\u00f3n de eventos"
+   "label": "Días de retención de eventos"
   }
  ],
  "issingle": 1,

@@ -168,7 +168,7 @@ AYUDA_DEFECTO = [
 	{
 		"clave": "definicion_no_recolectadas",
 		"titulo": "No recolectadas",
-		"contenido": "Piezas que ingresaron en el período y el taller todavía no ha recogido.",
+		"contenido": "Piezas que sí se podían recoger, pero que no se recolectaron en el período.",
 		"orden": 13,
 	},
 	{

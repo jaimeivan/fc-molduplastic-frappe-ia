@@ -34,33 +34,39 @@ import unicodedata
 
 from fc_molduplastic_frappe_ia.molduplastic_ia import aclaracion_usuario as _aclaracion_usuario
 from fc_molduplastic_frappe_ia.molduplastic_ia import descomposicion as _descomposicion
+from fc_molduplastic_frappe_ia.molduplastic_ia import medidas as _medidas
 from fc_molduplastic_frappe_ia.molduplastic_ia import modelo_semantico as _modelo
 from fc_molduplastic_frappe_ia.molduplastic_ia import morfologia as _morfologia
 from fc_molduplastic_frappe_ia.molduplastic_ia import reglas as _reglas
 
-VERSION_TAXONOMIA = "2026-12-24.1"
+VERSION_TAXONOMIA = "2026-12-30.1"
 UMBRAL_CONFIANZA = 0.65
 MAX_OPCIONES = 4
 
 TAXONOMIA = {
 	"medida_implicita": {
-		"titulo": "Medida implícita",
-		"descripcion": "La pregunta no deja clara la medida de negocio.",
+		"titulo": "¿Qué quieres contar?",
+		"descripcion": "La pregunta no deja claro qué cifra quieres consultar.",
 		"severidad_sugerida": "media",
 	},
 	"medida_aislada_ambigua": {
-		"titulo": "Medida suelta ambigua",
-		"descripcion": "Un término de medida suelto puede referirse a más de una medida del catálogo.",
+		"titulo": "Palabra ambigua",
+		"descripcion": "Una palabra puede referirse a más de un tipo de cifra.",
+		"severidad_sugerida": "alta",
+	},
+	"termino_recolectable_ambiguo": {
+		"titulo": "No recolectables o no recolectadas",
+		"descripcion": "No es lo mismo una pieza que no se puede recoger que una que sí se podía recoger pero no se recolectó.",
 		"severidad_sugerida": "alta",
 	},
 	"medida_multiple": {
-		"titulo": "Varias medidas",
-		"descripcion": "La pregunta combina medidas sin una relación resoluble.",
+		"titulo": "Varias cifras",
+		"descripcion": "La pregunta combina cifras que no se pueden mostrar juntas sin aclarar cómo.",
 		"severidad_sugerida": "alta",
 	},
 	"dimension_doble_lectura": {
-		"titulo": "Dimensión con doble lectura",
-		"descripcion": "Una mención existe en más de una dimensión del catálogo.",
+		"titulo": "Varias formas de agrupar",
+		"descripcion": "Una palabra puede referirse a más de una forma de agrupar.",
 		"severidad_sugerida": "alta",
 	},
 	"negacion_dudosa": {
@@ -74,43 +80,43 @@ TAXONOMIA = {
 		"severidad_sugerida": "alta",
 	},
 	"valor_catalogo_inexistente": {
-		"titulo": "Valor de catálogo inexistente",
-		"descripcion": "El valor no existe en el catálogo completo.",
+		"titulo": "Valor no encontrado",
+		"descripcion": "Ese valor no aparece entre las opciones disponibles.",
 		"severidad_sugerida": "alta",
 	},
 	"valor_catalogo_con_equivalentes": {
-		"titulo": "Valor de catálogo con equivalentes",
-		"descripcion": "El valor no existe tal cual, pero hay equivalentes o cercanos.",
+		"titulo": "Valor parecido",
+		"descripcion": "Ese valor no aparece tal cual, pero hay opciones parecidas.",
 		"severidad_sugerida": "alta",
 	},
 	"filtro_incompatible_con_medida": {
-		"titulo": "Filtro incompatible con la medida",
-		"descripcion": "Un filtro contradice la definición de la medida.",
+		"titulo": "Condición incompatible",
+		"descripcion": "La condición que pediste no se puede aplicar a ese tipo de cifra.",
 		"severidad_sugerida": "alta",
 	},
 	"referencia_conversacional_ambigua": {
-		"titulo": "Referencia conversacional ambigua",
-		"descripcion": "El seguimiento no tiene un turno anterior suficiente.",
+		"titulo": "Falta contexto",
+		"descripcion": "La frase necesita más información de la conversación anterior.",
 		"severidad_sugerida": "media",
 	},
 	"consulta_sin_sentido": {
-		"titulo": "Consulta sin sentido",
-		"descripcion": "La pregunta contiene términos que no corresponden al dominio o no se pueden interpretar.",
+		"titulo": "No entendí la consulta",
+		"descripcion": "La pregunta tiene palabras que no se pueden aplicar a la información disponible.",
 		"severidad_sugerida": "alta",
 	},
 	"mezcla_metricas_incoherente": {
-		"titulo": "Mezcla de métricas incoherente",
-		"descripcion": "La pregunta combina métricas que no se pueden presentar juntas en una sola consulta.",
+		"titulo": "Cifras que no se pueden combinar",
+		"descripcion": "La pregunta pide cifras que no se pueden mostrar juntas en una sola consulta.",
 		"severidad_sugerida": "alta",
 	},
 	"medida_dimension_incompatible": {
-		"titulo": "Medida y dimensión incoherentes",
-		"descripcion": "La medida y la dimensión no comparten grano: la dimensión puede tomar varios valores dentro de la unidad de la medida.",
+		"titulo": "Combinación incompatible",
+		"descripcion": "Agrupar así haría que una misma operación se cuente más de una vez.",
 		"severidad_sugerida": "alta",
 	},
 	"seguimiento_problematico": {
-		"titulo": "Seguimiento problemático",
-		"descripcion": "La frase parece un seguimiento, pero falta contexto o el ajuste no es aplicable al turno anterior.",
+		"titulo": "Seguimiento incompleto",
+		"descripcion": "La frase parece continuar la conversación, pero falta contexto o el ajuste no se puede aplicar.",
 		"severidad_sugerida": "alta",
 	},
 	"cambio_tema": {
@@ -179,8 +185,8 @@ def _normalizar_opcion(opcion, tipo, pregunta):
 	if not motivo:
 		motivo = etiqueta or "Lectura posible"
 	return {
-		"etiqueta": etiqueta[:120],
-		"motivo": motivo[:240],
+		"etiqueta": _aclaracion_usuario.humanizar_texto_usuario(etiqueta)[:120],
+		"motivo": _aclaracion_usuario.humanizar_texto_usuario(motivo)[:240],
 		"chip": chip[:240],
 		"pregunta": chip[:240],
 		"lectura": lectura or {},
@@ -216,14 +222,18 @@ def crear(
 	dato = {
 		"version": VERSION_TAXONOMIA,
 		"tipo": tipo,
-		"titulo": meta.get("titulo") or tipo,
-		"descripcion": meta.get("descripcion") or "",
+		"titulo": _aclaracion_usuario.humanizar_texto_usuario(meta.get("titulo") or tipo),
+		"descripcion": _aclaracion_usuario.humanizar_texto_usuario(
+			meta.get("descripcion") or ""
+		),
 		"severidad": severidad,
 		"confianza": round(confianza, 3),
 		"material": bool(material),
 		"requiere_aclaracion": bool(material and normalizadas),
 		"mencion": _texto_limpio(mencion),
-		"mensaje": _texto_limpio(mensaje) or _texto_limpio(meta.get("descripcion")),
+		"mensaje": _aclaracion_usuario.humanizar_texto_usuario(
+			_texto_limpio(mensaje) or _texto_limpio(meta.get("descripcion"))
+		),
 		"opciones": normalizadas,
 		"chip_sugerido": normalizadas[0]["chip"] if normalizadas else "",
 		"evidencia": list(evidencia or []),
@@ -296,7 +306,7 @@ def _opciones_medida(pregunta, medida, etiquetas=None):
 		opciones.append(
 			{
 				"etiqueta": etiqueta,
-				"motivo": f"Leer la pregunta como {etiqueta.lower()}",
+				"motivo": f"Buscar {etiqueta.lower()}",
 				"lectura": {"medida": clave},
 				"chip": f"{etiqueta}: {pregunta}",
 				"pregunta": texto,
@@ -405,6 +415,8 @@ def _medida_implicita(pregunta, descomposicion, interpretacion=None):
 		return []
 	if interpretacion and interpretacion.get("medida") not in (None, "", "otra"):
 		return []
+	if _medidas.resolver_en_texto(pregunta):
+		return []
 	texto = _normalizar(pregunta)
 	# Solo cuando la pregunta claramente pide datos/recolección y no hay una
 	# medida reconocida por el vocabulario.
@@ -428,7 +440,7 @@ def _medida_implicita(pregunta, descomposicion, interpretacion=None):
 		dimension = descomposicion["agrupacion"][0]
 	elif descomposicion and descomposicion.get("dimensiones"):
 		dimension = descomposicion["dimensiones"][0]
-	base = dimension or "dimensión"
+	base = dimension or "cada grupo"
 	opciones = []
 	for clave in (
 		"ingresadas", "recolectadas", "no_recolectadas", "pendientes",
@@ -445,7 +457,7 @@ def _medida_implicita(pregunta, descomposicion, interpretacion=None):
 		opciones.append(
 			{
 				"etiqueta": etiqueta,
-				"motivo": f"Interpretar la medida como {etiqueta.lower()}",
+				"motivo": f"Buscar {etiqueta.lower()}",
 				"lectura": {"medida": clave},
 				"chip": f"{etiqueta}: {pregunta}",
 				"pregunta": texto_op,
@@ -619,13 +631,13 @@ def _negacion_dudosa(pregunta, descomposicion):
 				opciones=[
 					{
 						"etiqueta": f"Excluir {base}",
-						"motivo": "Tomar «no» como filtro de exclusión",
+						"motivo": "Entender que quieres excluir esa opción",
 						"lectura": {"negacion": "excluir"},
 						"chip": f"Excluir {base}: {pregunta}",
 					},
 					{
 						"etiqueta": f"Preguntar por {base}",
-						"motivo": "Tomar la negación como parte de la categoría consultada",
+						"motivo": "Entender que «no» forma parte del nombre",
 						"lectura": {"negacion": "categoria"},
 						"chip": f"{base.title()}: {pregunta}",
 					},
@@ -728,19 +740,19 @@ def _periodo_relativo(pregunta, descomposicion):
 		opciones = [
 			{
 				"etiqueta": "Este mes (día 1 a hoy)",
-				"motivo": "Tomar el período como mes en curso",
+				"motivo": "Usar el mes en curso",
 				"lectura": {"periodo": {"tipo": "mes_actual", "texto": "este mes"}},
 				"chip": f"Este mes: {pregunta}",
 			},
 			{
 				"etiqueta": "Últimos 30 días",
-				"motivo": "Tomar una ventana móvil de 30 días",
+				"motivo": "Usar los últimos 30 días",
 				"lectura": {"periodo": {"tipo": "rango", "texto": "últimos 30 días"}},
 				"chip": f"Últimos 30 días: {pregunta}",
 			},
 			{
 				"etiqueta": "Según el selector de período",
-				"motivo": "Usar el período elegido en la interfaz",
+				"motivo": "Usar el período que elegiste en la pantalla",
 				"lectura": {"periodo": {"tipo": "seleccion", "texto": ""}},
 				"chip": f"Según selector: {pregunta}",
 			},
@@ -776,7 +788,7 @@ def _valor_catalogo(pregunta, valor_inexistente=None, opciones_valor=None, catal
 			opciones.append(
 				{
 					"etiqueta": etiqueta,
-					"motivo": "Opción equivalente del catálogo",
+					"motivo": "Opción parecida disponible",
 					"chip": opcion,
 				}
 			)
@@ -785,7 +797,7 @@ def _valor_catalogo(pregunta, valor_inexistente=None, opciones_valor=None, catal
 			opciones.append(
 				{
 					"etiqueta": etiqueta,
-					"motivo": opcion.get("motivo") or "Opción equivalente del catálogo",
+					"motivo": opcion.get("motivo") or "Opción parecida disponible",
 					"chip": opcion.get("chip") or opcion.get("pregunta") or etiqueta,
 					"lectura": opcion.get("lectura") if isinstance(opcion.get("lectura"), dict) else {},
 				}
@@ -801,7 +813,7 @@ def _valor_catalogo(pregunta, valor_inexistente=None, opciones_valor=None, catal
 				opciones.append(
 					{
 						"etiqueta": str(candidato),
-						"motivo": "Valor parecido del catálogo",
+						"motivo": "Opción parecida disponible",
 						"chip": f"{str(candidato)}: {pregunta}",
 					}
 				)
@@ -859,20 +871,20 @@ def _filtro_incompatible(pregunta, interpretacion=None, spec=None):
 				"filtro_incompatible_con_medida",
 				mencion=f"estatus={filtro.get('valor')}",
 				mensaje=(
-					f"No puedo filtrar «{_ETIQUETAS_MEDIDA.get(medida, medida)}» "
-					f"por el estado «{filtro.get('valor')}» porque esa cifra ya "
-					"cuenta las piezas por su propio estado."
+					f"No puedo buscar «{_ETIQUETAS_MEDIDA.get(medida, medida)}» "
+					f"con el estado «{filtro.get('valor')}»: esa lista ya está "
+					"definida por el estado de cada pieza."
 				),
 				opciones=[
 					{
-						"etiqueta": "Quitar el filtro de estatus",
-						"motivo": f"Usar la definición canónica de {medida}",
+						"etiqueta": "Quitar ese estado",
+						"motivo": "Buscar las piezas sin añadir otro estado",
 						"chip": f"{_ETIQUETAS_MEDIDA.get(medida, medida)}: {pregunta}",
 						"lectura": {"filtros_sin_estatus": True},
 					},
 					{
-						"etiqueta": "Cambiar la medida",
-						"motivo": "Conservar el filtro de estatus y medir piezas acordes",
+						"etiqueta": "Contar todas las piezas",
+						"motivo": "Conservar el estado y contar cualquier pieza",
 						"chip": f"Piezas: {pregunta}",
 						"lectura": {"medida": "ingresadas"},
 					},
@@ -938,6 +950,52 @@ def _referencia_conversacional(pregunta, descomposicion, contexto_previo):
 		)
 	]
 
+
+_RE_NO_RECOLECTABLE = re.compile(r"\bno\s+recolectables?\b", re.IGNORECASE)
+
+
+def termino_recolectable_ambiguo(pregunta):
+	"""Aclara en lenguaje llano la diferencia entre no poder recoger y no haber recogido."""
+	texto = str(pregunta or "")
+	if not _RE_NO_RECOLECTABLE.search(texto):
+		return []
+
+	def _a_no_recolectada(m):
+		crudo = m.group(0)
+		plural = crudo.lower().endswith("s")
+		return "no recolectadas" if plural else "no recolectada"
+
+	reformulada = _RE_NO_RECOLECTABLE.sub(_a_no_recolectada, texto)
+	literal = _RE_NO_RECOLECTABLE.sub("que no se pueden recoger", texto)
+	return [
+		crear(
+			"termino_recolectable_ambiguo",
+			mencion="no recolectables",
+			mensaje=_aclaracion_usuario.mensaje_no_recolectable_ambiguo(),
+			opciones=[
+				{
+					"etiqueta": "Buscar piezas no recolectadas",
+					"motivo": "Piezas que sí se pueden recoger pero que no pudieron recolectarse",
+					"chip": reformulada,
+					"lectura": {"medida": "no_recolectadas"},
+				},
+				{
+					"etiqueta": "Piezas que no se pueden recoger",
+					"motivo": "No están incluidas en la información disponible del asistente",
+					"chip": literal,
+					"lectura": {"campo": "recolectable", "valor": 0},
+				},
+			],
+			severidad="alta",
+			confianza=0.95,
+			pregunta=pregunta,
+			evidencia=[{
+				"componente": "termino_campo",
+				"campo": "recolectable",
+				"valores": ["recolectable = 0", "no recolectada (200-206)"],
+			}],
+		)
+	]
 
 def consulta_sin_sentido(
 	pregunta, terminos, sugerencia="", alternativa="", descomposicion=None,
@@ -1077,17 +1135,17 @@ def medida_dimension_incompatible(
 	grano_dimension = str(conflictos[0].get("grano_dimension") or "Pieza").lower()
 	nombres_dim = " y ".join(f"«{etiqueta}»" for _, etiqueta in dimensiones[:3])
 	mensaje = (
-		f"La pregunta no tiene coherencia entre «{etiqueta_medida}» y "
-		f"{nombres_dim}: un mismo {grano_medida} puede tener varios valores "
+		f"No puedo combinar «{etiqueta_medida}» con {nombres_dim} en una misma "
+		f"consulta: un mismo {grano_medida} puede aparecer con varios valores "
 		f"de {nombres_dim} y se contaría más de una vez. "
-		"Elige una opción o reformula la pregunta."
+		"Elige una opción o escríbela de otra forma."
 	)
 	normalizadas = []
 	for opcion in opciones or []:
 		if isinstance(opcion, str):
 			opcion = {
 				"etiqueta": opcion,
-				"motivo": "Reformular con una combinación coherente de medida y dimensión",
+				"motivo": "Elegir una pregunta que sí se pueda responder",
 				"chip": opcion,
 				"lectura": {},
 			}

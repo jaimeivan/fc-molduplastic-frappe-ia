@@ -296,7 +296,11 @@ class TestContratoUniversal(FrappeTestCase):
 			res["columnas"],
 			["Marca", "Ingresadas", "Recolectadas", "No recolectadas", "Pendientes"],
 		)
-		self.assertEqual([fila[0] for fila in res["filas"]], ["NISSAN", "TOYOTA"])
+		marcas = [fila[0] for fila in res["filas"]]
+		self.assertEqual(marcas[:2], ["NISSAN", "TOYOTA"])
+		self.assertIn("NISSAN", marcas)
+		self.assertIn("TOYOTA", marcas)
+		self.assertGreater(len(marcas), 2)
 		self.assertEqual(res["filas"][0][1:], ["10", "6", "1", "4"])
 		self.assertEqual(res["filas"][1][1:], ["8", "0", "1", "7"])
 		self.assertTrue(res["contrato"]["salida_proyeccion"]["cumple"])

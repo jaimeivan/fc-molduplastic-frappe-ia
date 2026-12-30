@@ -2950,14 +2950,14 @@ class TestTituloDeLaRespuesta(FrappeTestCase):
 			"group_by": ["taller_asignado"],
 			"aggregations": [{"func": "count", "alias": "total"}, {"func": "count", "alias": "recolectadas"}],
 		}
-		self.assertEqual(api._titulo_respuesta(spec), "Efectividad por Taller")
+		self.assertEqual(api._titulo_respuesta(spec), "Efectividad de recolección por Taller")
 
 	def test_no_localizadas_por_taller(self):
 		spec = {
 			"group_by": ["taller_asignado"],
 			"aggregations": [{"func": "count", "alias": "no_localizadas"}],
 		}
-		self.assertEqual(api._titulo_respuesta(spec), "No localizadas por Taller")
+		self.assertEqual(api._titulo_respuesta(spec), "Piezas no localizadas por Taller")
 
 	def test_conteo_sin_dimension(self):
 		spec = {"aggregations": [{"func": "count", "alias": "piezas"}]}
@@ -5872,7 +5872,7 @@ class TestPiezasVsPrecios(FrappeTestCase):
 		agregado = api._completar_solo_precios(
 			self._spec(), "dame los precios por marca en septiembre"
 		)
-		self.assertEqual(api._titulo_respuesta(agregado), "Precios por Marca (Top 10)")
+		self.assertEqual(api._titulo_respuesta(agregado), "Valor total de las piezas por Marca (Top 10)")
 
 	def test_el_listado_no_llama_al_modelo_y_el_agregado_si(self):
 		listado = api._completar_piezas_con_precio(
@@ -7892,7 +7892,7 @@ class TestPiezasPorEstatus(FrappeTestCase):
 		frappe.set_user("Administrator")
 		self.addCleanup(frappe.set_user, "Administrator")
 		res = api.ask("lista las piezas del taller CELLINI", universo="1")
-		self.assertIn("Piezas del taller CELLINI", res["respuesta"])
+		self.assertIn("Piezas del taller Cellini", res["respuesta"])
 		self.assertIn("1 piezas", res["respuesta"])
 		mock_exp.assert_not_called()
 
@@ -7954,7 +7954,7 @@ class TestPiezasPorEstatus(FrappeTestCase):
 			"lista las piezas con estatus Pieza no localizada del taller CELLINI",
 			universo="1",
 		)
-		self.assertIn("Piezas con estatus Pieza no localizada del taller CELLINI", res["respuesta"])
+		self.assertIn("Piezas con estatus Pieza no localizada del taller Cellini", res["respuesta"])
 		self.assertIn("2 piezas.", res["respuesta"])
 		self.assertEqual(
 			res["columnas"],
@@ -8198,7 +8198,7 @@ class TestTopPorPrecioDeTaller(FrappeTestCase):
 			universo="1",
 		)
 		self.assertIn(
-			"Piezas pendientes más caras del taller CELLINI (Top 10)", res["respuesta"]
+			"Piezas pendientes más caras del taller Cellini en noviembre (Top 10)", res["respuesta"]
 		)
 		self.assertEqual(res["columnas"][0], "Siniestro")
 		self.assertEqual(res["columnas"][-2], "Precio")
@@ -8387,7 +8387,7 @@ class TestListadoDeIngreso(FrappeTestCase):
 			universo="1",
 		)
 		self.assertIn(
-			"Piezas ingresadas del taller CELLINI hoy (Top 50)", res["respuesta"]
+			"Piezas ingresadas del taller Cellini hoy (Top 50)", res["respuesta"]
 		)
 		self.assertEqual(
 			res["columnas"],
