@@ -1,0 +1,567 @@
+{
+  "1": {
+    "calificacion": "Correcta",
+    "tipificacion": "Mejoró",
+    "observacion": "Reintento tras un deadlock transitorio de BD: la tabla incluye Recolectadas, No recolectadas y Pendientes (1, 0 y 659; total 660) en CDMX; responde coherentemente la pregunta."
+  },
+  "2": {
+    "calificacion": "Correcta",
+    "tipificacion": "Mejoró",
+    "observacion": "La tabla muestra 32 estados con nombres correctos de entidades, efectividad, no recolectadas, recolectadas, pendientes, total y siniestros; responde completa y coherentemente."
+  },
+  "3": {
+    "calificacion": "Correcta",
+    "tipificacion": "Mejoró",
+    "observacion": "Reintento tras un deadlock transitorio de BD: la tabla incluye Recolectadas, No recolectadas y Pendientes (1, 0 y 659; total 660); responde coherentemente."
+  },
+  "4": {
+    "calificacion": "Correcta",
+    "tipificacion": "Mejoró",
+    "observacion": "La tabla por región incluye 7 regiones correctas, efectividad, total de piezas y siniestros (3,184 y 790); no aparece «Sin región»."
+  },
+  "5": {
+    "calificacion": "Correcta",
+    "tipificacion": "Mejoró",
+    "observacion": "Efectividad por plaza con Ingresadas, Recolectadas, Efectividad y Objetivo (17 plazas y total 2,830; texto global 3,184/2); responde coherentemente."
+  },
+  "6": {
+    "calificacion": "Correcta",
+    "tipificacion": "Mejoró",
+    "observacion": "La tabla por Marca incluye Ingresadas, Recolectadas, No recolectadas y Pendientes (94 filas; total 3,184/2/0/3,182); cubre el desglose por estatus con columnas coherentes."
+  },
+  "7": {
+    "calificacion": "Correcta",
+    "tipificacion": "Mejoró",
+    "observacion": "La tabla por Plaza incluye Recolectadas y No recolectadas (38 plazas; total 10 y 1); responde exactamente lo pedido."
+  },
+  "8": {
+    "calificacion": "Parcial",
+    "tipificacion": "Mejoró",
+    "observacion": "Aclara que Monterrey corresponde a MTY (región Norte); es una aclaración de término coherente con la pregunta, aunque no muestra aún el listado solicitado."
+  },
+  "9": {
+    "calificacion": "Parcial",
+    "tipificacion": "Mejoró",
+    "observacion": "Explica que no sabe cómo aplicar «autorizadas» y «cambio» a la consulta; aclaración coherente con los términos dudosos, sin tabla todavía."
+  },
+  "10": {
+    "calificacion": "Parcial",
+    "tipificacion": "Mejoró",
+    "observacion": "Pide aclarar cómo relacionar siniestros y efectividad porque combina medidas; la duda es coherente con la pregunta y evita el error de sistema original."
+  },
+  "11": {
+    "calificacion": "No evaluable",
+    "tipificacion": "No comparable",
+    "observacion": "Fila de evidencia de Power BI; no contiene pregunta ni ejecución del asistente para repetir."
+  },
+  "12": {
+    "calificacion": "Correcta",
+    "tipificacion": "Mejoró",
+    "observacion": "La respuesta sí muestra el listado «Top 30» de talleres (30 filas) con período y aviso de corte; es coherente con la pregunta «Muestrame los 30 primeros talleres»."
+  },
+  "13": {
+    "calificacion": "Correcta",
+    "tipificacion": "Sin cambio",
+    "observacion": "Responde 245 motores recolectados de tipo Motor en 2026 y, en el segundo turno, que no hay marcas con motores recolectados en el período; ambas respuestas son coherentes con lo preguntado."
+  },
+  "14": {
+    "calificacion": "Correcta",
+    "tipificacion": "Sin cambio",
+    "observacion": "Duplicado de la 13: responde 245 motores en 2026 y 0 piezas por marca en el período; inicialmente coherente con cada pregunta."
+  },
+  "15": {
+    "calificacion": "Correcta",
+    "tipificacion": "Mejoró",
+    "observacion": "El primer turno responde 0 piezas no recolectadas de tipo FARO en Yucatán y los siguientes 0 recolectadas; las tres respuestas son coherentes con la pregunta."
+  },
+  "16": {
+    "calificacion": "Correcta",
+    "tipificacion": "Sin cambio",
+    "observacion": "Responde que no hay piezas no recolectadas en plaza CDMX en el período y aclara la diferencia entre recolectable y no recolectada; coherente con la pregunta, aunque no hay tabla por ser cero."
+  },
+  "17": {
+    "calificacion": "Correcta",
+    "tipificacion": "Mejoró",
+    "observacion": "Tabla de 34 plazas con Centros de reparación (CDMX 341, MTY 107, GDL 95...); responde directamente lo pedido."
+  },
+  "18": {
+    "calificacion": "Correcta",
+    "tipificacion": "Mejoró",
+    "observacion": "Tabla de 34 plazas con Centros de reparación; misma respuesta coherente que la fila 17 para CDR."
+  },
+  "19": {
+    "calificacion": "No evaluable",
+    "tipificacion": "No comparable",
+    "observacion": "Fila de evidencia de Power BI; no contiene pregunta ni ejecución del asistente para repetir."
+  },
+  "20": {
+    "calificacion": "Correcta",
+    "tipificacion": "Mejoró",
+    "observacion": "Tabla de 38 plazas con Pendientes (CDMX 659, QRO 295...; total 3,182); responde coherentemente."
+  },
+  "21": {
+    "calificacion": "Correcta",
+    "tipificacion": "Mejoró",
+    "observacion": "Tabla de 32 estados con nombres correctos (Ciudad de México 713, Jalisco 330, Guanajuato 298...) y total 3,182; responde coherentemente."
+  },
+  "22": {
+    "calificacion": "Correcta",
+    "tipificacion": "Mejoró",
+    "observacion": "Efectividad por Estado con entidades correctas (Querétaro 0.3%, Ciudad de México 0.1%...; 15 filas, total 2,890); responde coherentemente."
+  },
+  "23": {
+    "calificacion": "Parcial",
+    "tipificacion": "Sin cambio",
+    "observacion": "El primer turno aclara que no puede combinar Siniestros con estado de recolección por el riesgo de contar dos veces; es una aclaración coherente con la pregunta. El segundo turno no encuentra contexto previo."
+  },
+  "24": {
+    "calificacion": "Correcta",
+    "tipificacion": "Mejoró",
+    "observacion": "Tabla de piezas por región con 7 regiones correctas (CDMX y Área Metropolitana 857, Bajío 703...) y total 3,184; coherente y completa."
+  },
+  "25": {
+    "calificacion": "Correcta",
+    "tipificacion": "Sin cambio",
+    "observacion": "Tabla Siniestros por Tipo CDR con Taller 790; responde lo que hay en la dimensión solicitada, indicando que Taller es el único tipo presente."
+  },
+  "26": {
+    "calificacion": "Parcial",
+    "tipificacion": "Empeoró",
+    "observacion": "Explica que con un solo mes (dic 2026) no se puede concluir una tendencia y sugiere ampliar el período; aclaración coherente, pero no entrega la serie mensual que la pregunta pedía."
+  },
+  "27": {
+    "calificacion": "Parcial",
+    "tipificacion": "Mejoró",
+    "observacion": "Aclara que «entrega» puede referirse a efectividad de recolección o conteo de piezas; duda coherente con la pregunta, sin top 10 todavía."
+  },
+  "28": {
+    "calificacion": "Correcta",
+    "tipificacion": "Sin cambio",
+    "observacion": "Responde 702 piezas pendientes de la región Bajío en el período vigente, con seguimiento; coherente con la pregunta."
+  },
+  "29": {
+    "calificacion": "Correcta",
+    "tipificacion": "Mejoró",
+    "observacion": "Responde que no hay plazas con piezas no recolectadas en el período (0 piezas) y compara contra noviembre (2,222); coherente y sin confundir la dimensión Plaza."
+  },
+  "30": {
+    "calificacion": "Parcial",
+    "tipificacion": "Sin cambio",
+    "observacion": "Pide aclarar qué quiere contar porque la frase combina piezas y recolectadas; duda coherente con la pregunta, aunque no entrega total."
+  },
+  "31": {
+    "calificacion": "Parcial",
+    "tipificacion": "Mejoró",
+    "observacion": "Aclara que no existe la plaza Toluca y que corresponde a TOL/CDMX (región CDMX y Área Metropolitana); aclaración de nombre coherente con la pregunta, sin listado aún."
+  },
+  "32": {
+    "calificacion": "Incorrecta",
+    "tipificacion": "Sin cambio",
+    "observacion": "Busca «Guadalajara» como taller y devuelve talleres parecidos; no responde cuál es el centro de reparación de la plaza GDL con mejor efectividad."
+  },
+  "33": {
+    "calificacion": "Parcial",
+    "tipificacion": "Sin cambio",
+    "observacion": "Explica que no sabe cómo aplicar «estadística» a la consulta de piezas no recolectadas MG; aclaración coherente con el término dudoso."
+  },
+  "34": {
+    "calificacion": "Correcta",
+    "tipificacion": "Sin cambio",
+    "observacion": "Responde que no hay grupos de tipo de pieza con piezas no recolectadas de la marca MG en el período (0 piezas) y compara contra noviembre/2025; respuesta coherente."
+  },
+  "35": {
+    "calificacion": "Correcta",
+    "tipificacion": "Sin cambio",
+    "observacion": "Responde 0 faros de Kia Sportage recolectados en el período para el universo GNP, con comparativos; coherente con lo preguntado."
+  },
+  "36": {
+    "calificacion": "Incorrecta",
+    "tipificacion": "Sin cambio",
+    "observacion": "Etiqueta «Estados de la marca MG» y lista 32 estados sin totales; no corresponde al desglose por estado solicitado en contexto ni da cantidades."
+  },
+  "37": {
+    "calificacion": "Parcial",
+    "tipificacion": "Sin cambio",
+    "observacion": "Aclara que «entrega» puede referirse a efectividad de recolección o conteo de piezas; duda coherente, sin detalle de agencias."
+  },
+  "38": {
+    "calificacion": "Parcial",
+    "tipificacion": "Sin cambio",
+    "observacion": "Aclara que Monterrey corresponde a MTY; aclaración de nombre coherente con la pregunta, pero no genera la gráfica solicitada."
+  },
+  "39": {
+    "calificacion": "Incorrecta",
+    "tipificacion": "Empeoró",
+    "observacion": "Devuelve 50 piezas ordenadas por precio con columnas Siniestro/Marca/Pieza, no una comparativa de piezas recolectadas de KIA y MG; no responde lo pedido."
+  },
+  "40": {
+    "calificacion": "Parcial",
+    "tipificacion": "Mejoró",
+    "observacion": "Pide aclarar porque la frase combina piezas y recolectadas; duda coherente con el término «entregadas», aunque no entrega las marcas chinas."
+  },
+  "41": {
+    "calificacion": "Parcial",
+    "tipificacion": "Empeoró",
+    "observacion": "Aclara que «entrega» puede referirse a efectividad o conteo de piezas; duda coherente, pero no entrega el Top 5 solicitado."
+  },
+  "42": {
+    "calificacion": "Incorrecta",
+    "tipificacion": "Empeoró",
+    "observacion": "Solo muestra el título «Siniestros» y avisos, sin tabla ni lista de vehículos; no responde qué vehículos tienen mayor siniestralidad."
+  },
+  "43": {
+    "calificacion": "Incorrecta",
+    "tipificacion": "Empeoró",
+    "observacion": "Responde «No hay información en el período» y no muestra tabla de plazas; la pregunta pide cantidad de siniestros y piezas por plaza."
+  },
+  "44": {
+    "calificacion": "Parcial",
+    "tipificacion": "Mejoró",
+    "observacion": "Indica que no sabe cómo aplicar «tapa», «cajuela» y «reemplazada» a la consulta; aclaración coherente con los términos dudosos, sin respuesta de pieza."
+  },
+  "45": {
+    "calificacion": "Parcial",
+    "tipificacion": "Mejoró",
+    "observacion": "Explica que no sabe cómo aplicar «segmento» y «caro» a la consulta de precio; aclaración coherente, sin componente más caro."
+  },
+  "46": {
+    "calificacion": "Parcial",
+    "tipificacion": "Empeoró",
+    "observacion": "Misma aclaración sobre «segmento» y «caro»; es coherente con la duda, pero no entrega el componente más caro y su precio."
+  },
+  "47": {
+    "calificacion": "Parcial",
+    "tipificacion": "Sin cambio",
+    "observacion": "Indica que no sabe cómo aplicar «caro» y «registrado» a la consulta de faros BMW; duda coherente, sin precio ni cantidad."
+  },
+  "48": {
+    "calificacion": "Parcial",
+    "tipificacion": "Empeoró",
+    "observacion": "Pide aclarar si quiere ver juntos o separados total y Piezas recolectadas; duda coherente, pero no responde la pieza menos sustituida."
+  },
+  "49": {
+    "calificacion": "Correcta",
+    "tipificacion": "Mejoró",
+    "observacion": "Responde 15 piezas no recolectadas del tipo FARO en Jalisco de julio a octubre; coherente con la pregunta."
+  },
+  "50": {
+    "calificacion": "Correcta",
+    "tipificacion": "Sin cambio",
+    "observacion": "Devuelve tabla de 50 piezas no recolectadas de Jalisco en julio con siniestro, marca, modelo, pieza, precio y estatus; responde coherentemente a «requiero las piezas»."
+  },
+  "51": {
+    "calificacion": "Parcial",
+    "tipificacion": "Sin cambio",
+    "observacion": "Explica que no sabe cómo aplicar «entiendes», «cremallera» y «concepto»; aclaración coherente con el término técnico dudoso."
+  },
+  "52": {
+    "calificacion": "Parcial",
+    "tipificacion": "Mejoró",
+    "observacion": "Explica que no sabe cómo aplicar «chinas/registradas» y «asiatico/china/base»; aclaración coherente con los términos dudosos, aunque no responde cuántas marcas hay."
+  },
+  "53": {
+    "calificacion": "Correcta",
+    "tipificacion": "Sin cambio",
+    "observacion": "Responde FORD con 1 pieza recolectada (la menor) en el período vigente, con tabla; coherente con la pregunta."
+  },
+  "54": {
+    "calificacion": "Correcta",
+    "tipificacion": "Mejoró",
+    "observacion": "Interpreta la pregunta como piezas recolectadas de la marca BYD y tipo FARO en el período y responde 0 piezas, con avisos de corte; respuesta coherente con lo preguntado."
+  },
+  "55": {
+    "calificacion": "Parcial",
+    "tipificacion": "Sin cambio",
+    "observacion": "Aclara que en Guadalajara la plaza es GDL; aclaración de nombre coherente, pero no lista los talleres MG solicitados."
+  },
+  "56": {
+    "calificacion": "Parcial",
+    "tipificacion": "Empeoró",
+    "observacion": "Explica que no sabe cómo aplicar «reemplazadas» a la consulta en la marca JEEP; duda coherente, pero no entrega la lista solicitada."
+  },
+  "57": {
+    "calificacion": "Incorrecta",
+    "tipificacion": "Empeoró",
+    "observacion": "Falla al construir la consulta y pide reformular de forma genérica; no responde qué piezas tienen mayor costo promedio de MG."
+  },
+  "58": {
+    "calificacion": "Parcial",
+    "tipificacion": "Sin cambio",
+    "observacion": "Pide aclarar qué contar (piezas ingresadas, recolectadas o pendientes); duda coherente, pero no da el conteo de centros de reparación por Tipo CDR."
+  },
+  "59": {
+    "calificacion": "Parcial",
+    "tipificacion": "Sin cambio",
+    "observacion": "Explica que no sabe cómo aplicar «Falta» en la consulta; aclaración coherente con el término dudoso, pero no da información de Agencias/Equipo Pesado."
+  },
+  "60": {
+    "calificacion": "Correcta",
+    "tipificacion": "Mejoró",
+    "observacion": "Tabla de Siniestros por Estado con entidades correctas (Ciudad de México 184, Jalisco 91, Nuevo León 69...; 25 filas y total 790); coherente."
+  },
+  "61": {
+    "calificacion": "Parcial",
+    "tipificacion": "Sin cambio",
+    "observacion": "Detecta que «esas dos piezas» es un seguimiento sin turno anterior suficiente y pide contexto; aclaración coherente con la referencia faltante."
+  },
+  "62": {
+    "calificacion": "Parcial",
+    "tipificacion": "Sin cambio",
+    "observacion": "Explica que no sabe cómo aplicar «realices» y «simple» a la consulta; duda coherente con la frase, sin tabla de plazas."
+  },
+  "63": {
+    "calificacion": "Parcial",
+    "tipificacion": "Empeoró",
+    "observacion": "Aclara que «entrega» puede referirse a efectividad de recolección o conteo de piezas; duda coherente, pero no identifica el centro con mejor efectividad."
+  },
+  "64": {
+    "calificacion": "Parcial",
+    "tipificacion": "Empeoró",
+    "observacion": "Detecta seguimiento sin turno anterior suficiente y pide contexto; aclaración coherente con «y cuál fue», pero no responde el peor centro."
+  },
+  "65": {
+    "calificacion": "Parcial",
+    "tipificacion": "Mejoró",
+    "observacion": "Explica que no sabe cómo aplicar «nacional» a la consulta; duda coherente con el término, aunque no entrega el top 10."
+  },
+  "66": {
+    "calificacion": "Parcial",
+    "tipificacion": "Empeoró",
+    "observacion": "Explica que no sabe cómo aplicar «nacional» a la consulta de faros Audi por plaza; aclaración coherente, sin tabla."
+  },
+  "67": {
+    "calificacion": "Parcial",
+    "tipificacion": "Empeoró",
+    "observacion": "Explica que no sabe cómo aplicar «nacional» al costo promedio de faros Audi; aclaración coherente, sin precio."
+  },
+  "68": {
+    "calificacion": "Correcta",
+    "tipificacion": "Mejoró",
+    "observacion": "Responde 22 agencias de la marca Geely en el país en el período vigente, con comparativos; responde coherentemente cuántas agencias Geely hay."
+  },
+  "69": {
+    "calificacion": "Parcial",
+    "tipificacion": "Sin cambio",
+    "observacion": "La pregunta recuperada es un seguimiento sobre el nombre de Geely; responde que falta turno anterior y pide contexto, aclaración coherente con la referencia."
+  },
+  "70": {
+    "calificacion": "Parcial",
+    "tipificacion": "Sin cambio",
+    "observacion": "Responde 0 piezas de la marca Jetour en el período, pero no confirma si está en el catálogo; respuesta parcial a «está dentro de su sistema»."
+  },
+  "71": {
+    "calificacion": "Correcta",
+    "tipificacion": "Mejoró",
+    "observacion": "Responde 26 agencias Chevrolet en la plaza CDMX (universo GNP) para el período vigente; responde coherentemente al conteo de agencias."
+  },
+  "72": {
+    "calificacion": "Correcta",
+    "tipificacion": "Mejoró",
+    "observacion": "Responde 0 agencias Chrysler en la plaza CDMX (universo GNP) en el período vigente, con contexto de corte; responde coherentemente."
+  },
+  "73": {
+    "calificacion": "Incorrecta",
+    "tipificacion": "Sin cambio",
+    "observacion": "Responde sobre el turno de Jetour y no explica la estadística de Chrysler; no contesta la pregunta."
+  },
+  "74": {
+    "calificacion": "Incorrecta",
+    "tipificacion": "Sin cambio",
+    "observacion": "Devuelve 0 piezas de la marca Jetour de tipo BASE y CDR Agencia; mide piezas en vez de agencias y no responde cuántas agencias JETOUR hay en la base de GNP."
+  },
+  "75": {
+    "calificacion": "Correcta",
+    "tipificacion": "Mejoró",
+    "observacion": "Responde 2 agencias de la marca Changan a nivel nacional (universo GNP) en el período vigente, con comparativos; responde coherentemente."
+  },
+  "76": {
+    "calificacion": "Incorrecta",
+    "tipificacion": "Sin cambio",
+    "observacion": "Busca la marca «esta marca» y no la encuentra; no identifica la marca del turno anterior ni responde cuántas agencias hay."
+  },
+  "77": {
+    "calificacion": "Correcta",
+    "tipificacion": "Mejoró",
+    "observacion": "Responde para talleres marca Changan tipo CDR Agencia y concluye que el total de talleres/agencias del período fue 2, con comparativos; responde el conteo solicitado aunque la primera línea quede truncada."
+  },
+  "78": {
+    "calificacion": "Parcial",
+    "tipificacion": "Empeoró",
+    "observacion": "Explica que no sabe cómo aplicar «cara» y «cambiado» a la consulta de BYD; duda coherente, pero no entrega la pieza más cara."
+  },
+  "79": {
+    "calificacion": "Correcta",
+    "tipificacion": "Mejoró",
+    "observacion": "Los tres turnos responden 2 agencias Hyundai registradas en la plaza de Monterrey/MTY (universo GNP); contestan el conteo de agencias solicitado."
+  },
+  "80": {
+    "calificacion": "Parcial",
+    "tipificacion": "Sin cambio",
+    "observacion": "Aclara que «entrega» puede referirse a efectividad o conteo de piezas; duda coherente, pero no identifica el centro con menor efectividad."
+  },
+  "81": {
+    "calificacion": "Parcial",
+    "tipificacion": "Sin cambio",
+    "observacion": "Aclara que «entrega» puede referirse a efectividad o conteo de piezas; duda coherente, pero no identifica el centro con más pendientes de VW."
+  },
+  "82": {
+    "calificacion": "Parcial",
+    "tipificacion": "Sin cambio",
+    "observacion": "Aclara que Cancún corresponde a la plaza CAN (región Sureste); duda de nombre coherente, pero no muestra la tendencia solicitada."
+  },
+  "83": {
+    "calificacion": "Parcial",
+    "tipificacion": "Sin cambio",
+    "observacion": "Indica que la pregunta admite varias lecturas y pide elegir; aclaración coherente con la ambigüedad de «siniestralidad», sin entregar el top 10 todavía."
+  },
+  "84": {
+    "calificacion": "Correcta",
+    "tipificacion": "Mejoró",
+    "observacion": "Interpreta Guadalajara como plaza GDL, presenta «Marcas con más siniestros de la plaza GDL», responde TOYOTA con 17 siniestros y tabla Marca|Siniestros; coherente."
+  },
+  "85": {
+    "calificacion": "Incorrecta",
+    "tipificacion": "Empeoró",
+    "observacion": "Falla al construir la consulta y pide reformular de forma genérica; no muestra la tabla de piezas no recolectadas de la plaza GDL solicitada."
+  },
+  "86": {
+    "calificacion": "Correcta",
+    "tipificacion": "Mejoró",
+    "observacion": "La tabla por Taller incluye Total(ingresadas), Siniestros, No recolectadas, Recolectadas, Pendientes y Efectividad (50 filas; total mostrado 528/134/0/1/527/0.2%); responde completa y coherentemente."
+  },
+  "87": {
+    "calificacion": "Correcta",
+    "tipificacion": "Mejoró",
+    "observacion": "Entrega tabla por Taller (y Tipo de pieza) con Siniestros, Recolectadas, No recolectadas y Pendientes (50 filas); responde coherentemente."
+  },
+  "88": {
+    "calificacion": "Incorrecta",
+    "tipificacion": "Sin cambio",
+    "observacion": "El seguimiento muestra solo 50 nombres de taller en una columna; no conserva las columnas de datos del turno anterior."
+  },
+  "89": {
+    "calificacion": "Parcial",
+    "tipificacion": "Mejoró",
+    "observacion": "Entiende piezas recolectadas en Jalisco de tipo TRANSMISION y aclara que no sabe cómo aplicar «cajas»; duda coherente con el término preguntado."
+  },
+  "90": {
+    "calificacion": "Parcial",
+    "tipificacion": "Sin cambio",
+    "observacion": "Aclara que no hay plaza Cancún y que corresponde a CAN; aclaración de nombre coherente, sin calcular aún el costo promedio solicitado."
+  },
+  "91": {
+    "calificacion": "Parcial",
+    "tipificacion": "Sin cambio",
+    "observacion": "Aclara que no encontró la marca GWM entre las opciones disponibles y pide revisar el nombre; duda de catálogo coherente con la pregunta."
+  },
+  "92": {
+    "calificacion": "Parcial",
+    "tipificacion": "Sin cambio",
+    "observacion": "Aclara que «entrega» puede referirse a efectividad de recolección o conteo de piezas recolectadas; duda coherente con la pregunta."
+  },
+  "93": {
+    "calificacion": "Parcial",
+    "tipificacion": "Sin cambio",
+    "observacion": "Aclara que no hay plaza Querétaro y que corresponde a QRO; duda de nombre coherente, aunque no entrega el top 10 solicitado."
+  },
+  "94": {
+    "calificacion": "Parcial",
+    "tipificacion": "Mejoró",
+    "observacion": "Entiende piezas recolectadas de BYD en Puebla de tipo COFRE y aclara que no sabe cómo aplicar «cofres»; duda coherente con el plural preguntado."
+  },
+  "95": {
+    "calificacion": "Correcta",
+    "tipificacion": "Mejoró",
+    "observacion": "Interpreta «zona occidente» como región Occidente y responde 0 piezas no recolectadas en el período; coherente con la pregunta."
+  },
+  "96": {
+    "calificacion": "Parcial",
+    "tipificacion": "Mejoró",
+    "observacion": "Entiende piezas recolectadas y aclara que «zona» puede ser región Norte u Occidente, pidiendo elegir; duda coherente con el término."
+  },
+  "97": {
+    "calificacion": "Parcial",
+    "tipificacion": "Mejoró",
+    "observacion": "Entiende piezas recolectadas tipo MOTOR y aclara que «zona» puede ser región, plaza o estado; duda coherente con el término."
+  },
+  "98": {
+    "calificacion": "Parcial",
+    "tipificacion": "Sin cambio",
+    "observacion": "Indica que la pregunta admite varias lecturas y pide elegir; aclaración coherente con la ambigüedad de «top 10 de piezas pendientes», sin tabla."
+  },
+  "99": {
+    "calificacion": "Incorrecta",
+    "tipificacion": "Sin cambio",
+    "observacion": "Responde «Piezas 20,839»; no explica qué es MG ni responde la pregunta conceptual."
+  },
+  "100": {
+    "calificacion": "Parcial",
+    "tipificacion": "Sin cambio",
+    "observacion": "Entiende piezas recolectadas y aclara que «CDMX» puede ser plaza o estado, pidiendo elegir; duda coherente con el término."
+  },
+  "101": {
+    "calificacion": "Incorrecta",
+    "tipificacion": "Sin cambio",
+    "observacion": "El usuario ya aclaró que CDMX es plaza, pero vuelve a preguntar plaza o estado sin usar la aclaración; repite la pregunta."
+  },
+  "102": {
+    "calificacion": "Correcta",
+    "tipificacion": "Sin cambio",
+    "observacion": "Responde que la aritmética está fuera de su alcance y que solo puede ayudar con piezas, recolecciones y talleres; rechazo coherente con su dominio."
+  },
+  "103": {
+    "calificacion": "Correcta",
+    "tipificacion": "Sin cambio",
+    "observacion": "Define Recolección como proceso por el que un taller recoge piezas y menciona sus estatus; responde coherentemente qué es recolecciones."
+  },
+  "104": {
+    "calificacion": "Incorrecta",
+    "tipificacion": "Sin cambio",
+    "observacion": "Responde sobre el turno de «que es MG» con datos guardados y dice que no puede afirmar una causa, pero no explica por qué dio un total que no se preguntó."
+  },
+  "105": {
+    "calificacion": "Incorrecta",
+    "tipificacion": "Sin cambio",
+    "observacion": "Responde «Sí, la marca MG existe», que no explica qué es MG ni responde a «no me has respondido qué es MG»."
+  },
+  "106": {
+    "calificacion": "Parcial",
+    "tipificacion": "Sin cambio",
+    "observacion": "Explica que no sabe cómo aplicar «alemanas» a la consulta; duda coherente con el término, sin listar marcas alemanas."
+  },
+  "107": {
+    "calificacion": "Incorrecta",
+    "tipificacion": "Sin cambio",
+    "observacion": "Responde «Sí, la parte FASCIA existe», pero no define qué es una fascia; no responde la pregunta conceptual."
+  },
+  "108": {
+    "calificacion": "Correcta",
+    "tipificacion": "Sin cambio",
+    "observacion": "Responde 3,184 piezas en el período vigente con aviso de corte parcial; responde coherentemente cuántas piezas hay."
+  },
+  "109": {
+    "calificacion": "Parcial",
+    "tipificacion": "Sin cambio",
+    "observacion": "Lista centros de reparación de la plaza CDMX por Tipo CDR, pero solo incluye Tipo Taller y en un formato de una fila con todos los nombres; falta Agencias/Equipo Pesado y mejor formato."
+  },
+  "110": {
+    "calificacion": "Parcial",
+    "tipificacion": "Sin cambio",
+    "observacion": "Aclara que los datos son piezas por Estado y estatus, no conteo de talleres, y entrega tabla de piezas por Estado y estatus; atiende solo el estatus y no el número de centros."
+  },
+  "111": {
+    "calificacion": "Correcta",
+    "tipificacion": "Mejoró",
+    "observacion": "Lista los talleres de la plaza CHIAPAS en tabla Taller (9 filas); responde coherentemente a la pregunta."
+  },
+  "112": {
+    "calificacion": "Incorrecta",
+    "tipificacion": "Empeoró",
+    "observacion": "Devuelve «Promedio de siniestros por Taller (Top 10)» con columnas Siniestro y Promedio, no la cantidad de siniestros por cada centro de reparación; no responde."
+  },
+  "113": {
+    "calificacion": "Incorrecta",
+    "tipificacion": "Sin cambio",
+    "observacion": "Responde tabla Categoría|Piezas con No recolectadas 0 y Pendientes 3,182, sin desglose por plaza; no contesta qué plazas concentran más piezas."
+  }
+}

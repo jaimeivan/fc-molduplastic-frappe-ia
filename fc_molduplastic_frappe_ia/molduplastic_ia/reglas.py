@@ -140,6 +140,16 @@ def es_consulta_total(texto):
 	return bool(RE_CONSULTA_TOTAL.search(sin_acentos(texto)))
 
 
+RE_ALCANCE_NACIONAL = re.compile(
+	r"\b(?:en\s+)?(?:todo\s+el\s+pais|el\s+pais\s+completo|a\s+nivel\s+nacional|nivel\s+nacional)\b"
+)
+
+
+def quitar_alcance_nacional(texto):
+	"""Quita «en todo el país» / «a nivel nacional»: es el alcance, no una agrupación por país."""
+	return RE_ALCANCE_NACIONAL.sub(" ", texto or "")
+
+
 def dimension_cuantificada(texto):
 	"""Dimensión pedida como “de todas las plazas”, “todos los talleres”, etc."""
 	m = RE_DIMENSION_CUANTIFICADA.search(texto or "")

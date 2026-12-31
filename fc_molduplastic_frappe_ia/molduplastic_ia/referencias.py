@@ -90,10 +90,12 @@ def _analizar_artefacto(tokens, idx):
 	con_complemento = bool(next_words and next_words[0] in _COMPLEMENTO)
 	referencial_por_defecto = bool(info.get("referencial_por_defecto"))
 
-	if deictico_cerca or deictico_despues or preposicion_cerca:
+	if deictico_cerca or deictico_despues:
 		tipo = "referencia_anafórica"
 	elif determinante in _INDEFINIDOS:
 		tipo = "solicitud_salida"
+	elif preposicion_cerca and not (verbo_cerca and not determinante and not referencial_por_defecto):
+		tipo = "referencia_anafórica"
 	elif determinante and determinante not in _INDEFINIDOS:
 		if con_complemento:
 			tipo = "solicitud_salida"
@@ -197,6 +199,26 @@ def tiene_tema_propio(descomposicion, analisis=None):
 	if intencion in ("listado", "conteo_agrupado", "ranking", "efectividad") and dims:
 		return bool(des.get("comparacion") or intencion == "listado")
 	return bool(des.get("comparacion"))
+
+
+def es_solicitud_con_sujeto(pregunta, descomposicion, analisis=None):
+	"""True si la frase es una petición completa que nombra su propio sujeto.
+
+	Empieza con un verbo de solicitud («muestrame…», «dame…»), trae dimensión o
+	agrupación propia y una intención de listado, ranking o conteo, y no hace
+	ninguna referencia anafórica al turno anterior.
+	"""
+	des = descomposicion if isinstance(descomposicion, dict) else {}
+	tokens = _tokens(pregunta)
+	if not tokens or tokens[0]["word"] not in _VERBOS_SOLICITUD:
+		return False
+	if analisis is None:
+		analisis = analizar(pregunta, descomposicion=des)
+	if analisis.get("referencia_anafórica"):
+		return False
+	dims = list(des.get("dimensiones") or []) + list(des.get("agrupacion") or [])
+	intencion = str(des.get("intencion") or "").strip().lower()
+	return bool(dims) and intencion in ("listado", "ranking", "conteo_agrupado", "conteo_entidad")
 
 
 def resumen(analisis):

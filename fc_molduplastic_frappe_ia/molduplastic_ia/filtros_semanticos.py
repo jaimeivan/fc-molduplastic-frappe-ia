@@ -38,6 +38,9 @@ CAMPOS_OCULTOS = frozenset({
 # semántico (fuente única). Se conserva `PREFIJOS_TITULO` como alias de
 # compatibilidad para consumidores que solo necesitan el prefijo.
 PLANTILLAS_TITULO = dict(_modelo_semantico.PLANTILLAS_TITULO_DIMENSION)
+# Traduce el valor interno de un campo (id de catálogo) a su nombre legible en
+# títulos. La registra la capa de API, que conoce el catálogo.
+VALOR_LEGIBLE = {}
 PREFIJOS_TITULO = {
 	campo: plantilla.split("{valor}")[0].strip()
 	for campo, plantilla in PLANTILLAS_TITULO.items()
@@ -96,6 +99,16 @@ def _plano(texto):
 		c for c in unicodedata.normalize("NFD", str(texto or ""))
 		if unicodedata.category(c) != "Mn"
 	).lower()
+
+
+def es_valor_generico_entidad(valor):
+	"""True si el valor completo es solo la frase genérica de una entidad («centro de reparación», «CDR»)."""
+	texto = _plano(valor).strip()
+	return any(
+		re.fullmatch(patron, texto)
+		for patrones in TERMINOS_GENERICOS_ENTIDAD.values()
+		for patron in patrones
+	)
 
 
 def es_mencion_generica_entidad(valor_catalogo, texto_original):
@@ -251,6 +264,9 @@ def sufijo_titulo(spec, prefijos=None):
 		valores = _valores_de_condicion(cond)
 		if not valores:
 			continue
+		legible = VALOR_LEGIBLE.get(campo)
+		if legible:
+			valores = [legible(valor) for valor in valores]
 		# Evita repetir valores y limita el largo del título.
 		unicos = []
 		for valor in valores:

@@ -15,6 +15,15 @@ sobre el set anterior de 88 filas y se conservan como histórico.
 
 ## Resultados de las corridas
 
+### 31Dic26 (`MolduIA-comparativo-pruebas-manuales-311226.html`, corrida con cambios del 31Dic26)
+
+- **113 filas** conservadas; **111 ejecutadas** en real contra staging y **2 no evaluables** (evidencia Power BI: 11 y 19).
+- Calificación por coherencia pregunta–respuesta: **42 Correctas, 51 Parciales, 18 Incorrectas, 2 No evaluables**.
+- Tipificación comparativa: **44 Mejoró, 51 Sin cambio, 16 Empeoró, 2 No comparable**.
+- Errores persistentes de spec: 57 y 85. La fila 3 tuvo un deadlock transitorio y se reintentó con éxito.
+- Tiempos: duración de corrida **8 min 37 s**; suma de respuestas **27 min 45 s** para 119 turnos; promedio **14.0 s**; p95 **49.8 s**; máximo **2 min 06.5 s**.
+- Commit base: `3f57f35` con ajustes locales vigentes; modo Analítico. Aseguradora: 78 HDI, 35 GNP; 22 con HDI predeterminada, 8 inferidas de captura y 83 del histórico.
+
 ### 30Dic26 (`MolduIA-comparativo-pruebas-manuales-301226.html`, nueva rúbrica de coherencia)
 
 - **113 filas** conservadas (25 nuevas de `28Dic26`); **111 ejecutadas** en real contra staging y **2 no evaluables** (evidencia Power BI: 11 y 19).

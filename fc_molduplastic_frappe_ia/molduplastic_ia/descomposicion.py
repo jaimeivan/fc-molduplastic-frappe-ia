@@ -224,6 +224,7 @@ def _agrupacion(plano, dimensiones):
 	“de todas las plazas”, “todos los talleres”, “cada estado” y equivalentes
 	para cualquier dimensión.
 	"""
+	plano = _reglas.quitar_alcance_nacional(plano)
 	agrupacion = []
 	for _, _, concepto in _spans_dimensiones_agrupadas(plano):
 		if concepto not in agrupacion:

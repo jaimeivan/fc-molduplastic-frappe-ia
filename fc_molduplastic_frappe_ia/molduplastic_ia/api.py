@@ -25,6 +25,7 @@ from fc_molduplastic_frappe_ia.molduplastic_ia.llm_factory import (
 	_filas_legibles,
 	_mapa_estatus,
 	_mapa_tipo_carga,
+	TIPOS_CARGA as TIPOS_CARGA_NOMBRES,
 	_estatus_legible,
 	_tipo_carga_legible,
 	_pide_detalle,
@@ -7143,7 +7144,7 @@ def _dimension_por_frase(pregunta):
 	Evita que "parte FACIA por taller" gane parte. “de todas las plazas”,
 	“todos los talleres”, “cada estado” también fijan la dimensión.
 	"""
-	texto = _sin_acentos(pregunta or "")
+	texto = _reglas.quitar_alcance_nacional(_sin_acentos(pregunta or ""))
 	m = RE_DIMENSION_POR.search(texto)
 	if m:
 		return DIMENSIONES_POR_FRASE_CONTEXTO.get(m.group(1))
@@ -8829,6 +8830,7 @@ def _dimensiones_de_la_pregunta(pregunta, contextuales=False):
 	`tipo_carga` y no además `taller_asignado` por su subcadena «taller».
 	"""
 	texto = _sin_acentos(pregunta or "")
+	texto = _reglas.quitar_alcance_nacional(texto)
 	mapa = NOMBRES_DIMENSION_CONTEXTO if contextuales else NOMBRES_DIMENSION
 	nombres = sorted(mapa, key=len, reverse=True)
 	encontradas = []
@@ -11739,6 +11741,127 @@ def _medida_canonica_de_marco(marco, pregunta=""):
 	return _medidas.resolver_en_texto(pregunta) or ""
 
 
+_RE_REF_ENTIDAD_PREVIA = re.compile(
+	r"\b(?:esta|esa|ese|dicha|dicho)\s+(?:marca|submarca|plaza|taller|region|estado)\b"
+)
+_RE_MEDIDA_EN_CONTEO_CDR = re.compile(
+	r"\b(?:piezas?|siniestros?|recolect\w*|pendientes?|no\s+entregad\w*|"
+	r"efectividad|precios?|costos?|valor\w*|ingresad\w*|rezag\w*)\b"
+)
+
+
+def _tipo_cdr_contado(pregunta):
+	"""Tipo de centro de reparación que la pregunta pide contar (Agencia, Motos…).
+
+	Usa el catálogo `tipo_carga`, que refleja los tipos del DocType Taller
+	(Taller, Agencia, Motos, Equipo Pesado, PIT). «taller/talleres» queda fuera:
+	es la entidad genérica de Fase 16. Devuelve la forma del catálogo o None.
+	"""
+	texto = _sin_acentos(pregunta or "").lower()
+	m = re.search(r"\bcuant[oa]s?\s+((?:[a-z]+)(?:\s+[a-z]+)?)", texto)
+	if not m:
+		return None
+	candidatos = [m.group(1)]
+	if " " in m.group(1):
+		candidatos.append(m.group(1).split(" ", 1)[0])
+	for candidato in candidatos:
+		formas = [candidato]
+		if candidato.endswith("es"):
+			formas.append(candidato[:-2])
+		if candidato.endswith("s"):
+			formas.append(candidato[:-1])
+		for forma in formas:
+			if not forma or forma in ("taller", "centro", "centros", "piezas", "siniestros", "plazas"):
+				continue
+			try:
+				if _valor_en_catalogo("tipo_carga", forma)[0]:
+					return forma
+			except Exception:
+				continue
+	return None
+
+
+def _plaza_mencionada_en_texto(texto):
+	"""Código de plaza nombrado como «plaza X» («plaza de Monterrey» → MTY)."""
+	m = re.search(
+		r"\bplaza\s+(?:de\s+|del\s+|la\s+|el\s+)?([a-z]+(?:\s+[a-z]+)?)", texto or ""
+	)
+	if not m:
+		return None
+	nombre = m.group(1)
+	for candidato in (nombre, nombre.split(" ", 1)[0]):
+		try:
+			existe, _sugerencias, mapeadas = _valor_en_catalogo("plaza", candidato)
+		except Exception:
+			continue
+		if existe:
+			return candidato
+		if mapeadas:
+			return str(mapeadas[0][0])
+	return None
+
+
+def _spec_conteo_cdr(pregunta):
+	"""Spec determinista de «cuántas agencias de la marca X…»: talleres distintos.
+
+	Cuenta los centros de reparación (`taller_asignado`) del tipo pedido que
+	tienen piezas con los filtros de la pregunta (marca, plaza, estado…). Sin
+	medida propia ni agrupación: si la pregunta trae medida o «por …», no aplica.
+	"""
+	if not pregunta:
+		return None
+	texto = _sin_acentos(pregunta).lower()
+	if re.search(r"\bpor\b", texto) or _RE_MEDIDA_EN_CONTEO_CDR.search(texto):
+		return None
+	tipo = _tipo_cdr_contado(pregunta)
+	if not tipo:
+		return None
+	try:
+		filtros = [
+			f for f in (_filtros_para_descomposicion(pregunta) or [])
+			if f.get("concepto") != "tipo_carga"
+		]
+	except Exception:
+		filtros = []
+	if not filtros and _RE_REF_ENTIDAD_PREVIA.search(texto):
+		# «cuántas agencias de esta marca»: la marca está en el turno anterior;
+		# sin ella el conteo sería nacional y no debe contestarse así.
+		return None
+	if not any(f.get("concepto") == "plaza" for f in filtros):
+		plaza = _plaza_mencionada_en_texto(texto)
+		if plaza:
+			filtros.append({"concepto": "plaza", "valor": plaza, "operador": "incluir"})
+	filtros = [{"concepto": "tipo_carga", "valor": tipo, "operador": "incluir"}] + filtros
+	spec = {
+		"doctype": "Pieza",
+		"fields": [],
+		"filters": {},
+		"aggregations": [
+			{"func": "count_distinct", "field": "taller_asignado", "alias": "talleres"}
+		],
+		"group_by": [],
+		"order_by": [],
+		"limit": 1,
+		"render_chart": None,
+	}
+	spec = _aplicar_filtros_semanticos(spec, filtros)
+	return _canonizar_filtros_catalogo(spec)
+
+
+def _nombre_tipo_carga(valor):
+	valor = str(valor or "").strip()
+	if not valor:
+		return valor
+	try:
+		nombre = frappe.db.get_value("Catalogo Datos", valor, "descripcion")
+	except Exception:
+		nombre = None
+	return nombre or TIPOS_CARGA_NOMBRES.get(valor, valor)
+
+
+_filtros_semanticos.VALOR_LEGIBLE["tipo_carga"] = _nombre_tipo_carga
+
+
 def _spec_canonico_desde_marco(marco, pregunta):
 	"""Query Spec determinista para una medida y dimensión canónicas simples.
 
@@ -11954,6 +12077,9 @@ def _catalogo_valor_limpio(valor):
 	texto = _sin_acentos(str(valor or "")).lower()
 	texto = re.sub(r"\b(?:en\s+el\s+catalogo|del\s+catalogo|de\s+la\s+base|por\s+favor)\b.*$", "", texto)
 	texto = re.sub(r"\s+", " ", texto).strip(" .,;:¿?\"'")[:60]
+	if re.match(r"^(?:esta|este|ese|esa|esos|esas|estos|estas)\b", texto):
+		# «esta marca», «ese taller»: referencia al turno anterior, no un nombre.
+		return ""
 	return texto
 
 
@@ -12331,6 +12457,10 @@ def _pide_catalogo(pregunta):
 		# “cuántos talleres existen por plaza” es un conteo agrupado, no un
 		# listado de plazas: el atajo de catálogo no puede interceptarlo.
 		return None
+	if _tipo_cdr_contado(pregunta) and not re.search(r"\bpor\b", texto):
+		# “cuántas agencias hay de la marca X” cuenta CDR con piezas; no es
+		# una verificación de existencia del catálogo.
+		return None
 	texto = re.sub(r"[?¿!¡.,;:]+$", "", texto).strip()
 	if re.search(
 		r"\b(?:piezas?|recolecciones?|recolectad|efectividad|siniestros?|volumen"
@@ -12414,6 +12544,14 @@ def _pide_catalogo(pregunta):
 		valor = _catalogo_valor_limpio(m.group(2))
 		if campo and valor:
 			return ("existe", campo, valor)
+	# "qué es MG": si el término es un valor del catálogo, se confirma sin medida.
+	m = re.match(r"^[¿¡\s]*(?:que|cual)\s+es\s+(.+)$", texto)
+	if m:
+		valor = _catalogo_valor_limpio(m.group(1))
+		if valor:
+			for campo in ("marca", "submarca", "taller", "plaza", "estado", "region", "parte"):
+				if _valor_en_catalogo(campo, valor)[0]:
+					return ("existe", campo, valor)
 	# "¿cuántas piezas..." u otra pregunta de datos: nunca es lista de catálogo.
 	# Al final, una pregunta que solo pide los valores de una dimensión de
 	# catálogo ("estados de la república", "regiones", "lista de talleres",
@@ -13024,6 +13162,25 @@ def _opciones_de_valor_inexistente(pregunta, campo, valor, maximo=5):
 	return opciones
 
 
+def _valor_determinista_valido(campo, pregunta):
+	"""True si la detección determinista trae un valor válido y no genérico para el concepto."""
+	try:
+		filtros = _filtros_para_descomposicion(pregunta) or []
+	except Exception:
+		return False
+	for filtro in filtros:
+		if filtro.get("concepto") != campo or not filtro.get("valor"):
+			continue
+		if _filtros_semanticos.es_valor_generico_entidad(filtro["valor"]):
+			continue
+		try:
+			if _valor_en_catalogo(campo, filtro["valor"])[0]:
+				return True
+		except Exception:
+			continue
+	return False
+
+
 def _pide_valor_inexistente(pregunta):
 	"""Dimensión + valor que no está en el catálogo, en una pregunta de datos."""
 	texto = _sin_acentos(pregunta or "").lower()
@@ -13061,6 +13218,9 @@ def _pide_valor_inexistente(pregunta):
 			candidato = re.sub(r"\([^)]*\)", "", candidato)
 			candidato = candidato.strip(" .,;:¿?\"'")
 			candidato = re.sub(r"^(?:la|el|las|los)\s+", "", candidato)
+			if re.match(r"^(?:esta|este|ese|esa|esos|esas|estos|estas)\b", candidato):
+				# «de esta marca»: referencia al turno anterior, no un valor.
+				continue
 			if re.match(r"^(?:de la|de el)\b", candidato):
 				continue
 			if re.match(r"^(?:de|del)\s+", candidato):
@@ -13076,6 +13236,10 @@ def _pide_valor_inexistente(pregunta):
 				if not _parece_valor(parte):
 					continue
 				existe, _sugerencias, _mapeadas = _valor_en_catalogo(campo, parte)
+				if not existe and _valor_determinista_valido(campo, pregunta):
+					# «marca BYD se sustituyeron»: la captura cruda trae palabras de
+					# más, pero la detección determinista ya tiene el valor válido.
+					return None
 				if not existe:
 					# Conserva el caso original del texto ("XYZ", "NOEXISTE").
 					m_original = re.search(
@@ -19444,6 +19608,63 @@ def _aplicar_filtros_interpretacion(spec, interpretacion, solo_faltantes=False):
 	return spec
 
 
+def _reparar_filtros_con_pregunta(interpretacion, pregunta):
+	"""Sustituye un valor de catálogo inventado por el modelo por el que la pregunta trae.
+
+	Si un filtro de la interpretación no existe en el catálogo y la detección
+	determinista de la pregunta encontró un valor válido del mismo concepto
+	(que no sea una mención genérica de entidad), se usa ese valor. Así «BYD se
+	recolectadas» o «Geely tenemos» no bloquean una consulta cuyo valor sí está
+	en la pregunta.
+	"""
+	if not isinstance(interpretacion, dict) or not pregunta:
+		return interpretacion
+	filtros = list(interpretacion.get("filtros") or [])
+	if not filtros:
+		return interpretacion
+	try:
+		deterministas = _filtros_para_descomposicion(pregunta) or []
+	except Exception:
+		return interpretacion
+	nuevos = []
+	cambio = False
+	for filtro in filtros:
+		concepto = filtro.get("concepto") if isinstance(filtro, dict) else None
+		valor = filtro.get("valor") if isinstance(filtro, dict) else None
+		if concepto not in CONCEPTOS_VALOR_CATALOGO or not valor:
+			nuevos.append(filtro)
+			continue
+		try:
+			existe = _valor_en_catalogo(concepto, valor)[0]
+		except Exception:
+			existe = True
+		if existe:
+			nuevos.append(filtro)
+			continue
+		alternativa = None
+		for det in deterministas:
+			if det.get("concepto") != concepto or not det.get("valor"):
+				continue
+			if _filtros_semanticos.es_mencion_generica_entidad(det["valor"], pregunta):
+				continue
+			if _filtros_semanticos.es_valor_generico_entidad(det["valor"]):
+				continue
+			try:
+				if _valor_en_catalogo(concepto, det["valor"])[0]:
+					alternativa = det["valor"]
+					break
+			except Exception:
+				continue
+		if alternativa:
+			nuevos.append({**filtro, "valor": alternativa})
+			cambio = True
+		else:
+			nuevos.append(filtro)
+	if not cambio:
+		return interpretacion
+	return {**interpretacion, "filtros": nuevos}
+
+
 def _valor_inexistente_interpretacion(interpretacion):
 	"""Token de catálogo si un filtro de la interpretación no existe.
 
@@ -22139,6 +22360,7 @@ def _preparar_spec_interpretado(spec, periodo, pregunta, desde, hasta, interpret
 	if spec.get("out_of_scope") or spec.get("respuesta_directa") or spec.get("aclaracion"):
 		return spec
 	doctype = spec.get("doctype") or "Pieza"
+	interpretacion = _reparar_filtros_con_pregunta(interpretacion, pregunta)
 	inexistente = _valor_inexistente_interpretacion(interpretacion)
 	if inexistente:
 		return {"respuesta_directa": inexistente}
@@ -29154,6 +29376,7 @@ def ask(pregunta, conversacion=None, universo=None, periodo=None, desde=None, ha
 			conversacion, aseguradora_conversacion, universo, universo_turno,
 			origen_info, alcance,
 		)
+	spec_cdr = None if experimental else _spec_conteo_cdr(pregunta_det)
 	# Bloque 5: si una mención admite dos lecturas válidas, se pregunta antes de
 	# consultar. Las opciones son preguntas-prefijo que resuelven la dimensión;
 	# el chat las pinta como chips y las reenvía con sugerencia_modo="Aclaración".
@@ -29161,6 +29384,7 @@ def ask(pregunta, conversacion=None, universo=None, periodo=None, desde=None, ha
 		sugerencia_modo != "Aclaración"
 		and not accion_ctx
 		and not es_seguimiento_delta
+		and spec_cdr is None
 	):
 		traza_orq.iniciar("deteccion_ambiguedad")
 		try:
@@ -29327,6 +29551,7 @@ def ask(pregunta, conversacion=None, universo=None, periodo=None, desde=None, ha
 					else None
 				)
 				or _spec_recolecciones_del_periodo(pregunta_det)
+				or spec_cdr
 				or _spec_sin_modelo(pregunta_det)
 				or _spec_canonico_desde_marco(marco_turno, pregunta_det)
 				or (
@@ -34660,7 +34885,11 @@ def _clasificar_seguimiento(pregunta, contexto):
 	if not isinstance(contexto, dict) or (
 		not contexto.get("spec") and not contexto.get("metodologia_base")
 	):
-		if texto and _es_fragmento_dependiente(pregunta, texto, des):
+		if (
+			texto
+			and _es_fragmento_dependiente(pregunta, texto, des)
+			and not _referencias.es_solicitud_con_sujeto(pregunta, des)
+		):
 			base.update({
 				"relacion": "sin_contexto",
 				"problemas": [{
