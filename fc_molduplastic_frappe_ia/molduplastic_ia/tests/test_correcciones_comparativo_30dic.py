@@ -77,10 +77,17 @@ class TestReparacionDeValorInventado(FrappeTestCase):
 		self.assertEqual(reparada["filtros"][0]["valor"].upper(), "GEELY")
 
 	def test_sin_alternativa_valida_no_cambia_el_filtro(self):
+		pregunta = "piezas del taller NOEXISTE de la marca BYD"
+		interpretacion = {"filtros": [{"concepto": "taller", "valor": "NOEXISTE", "operador": "incluir"}]}
+		reparada = api._reparar_filtros_con_pregunta(interpretacion, pregunta)
+		self.assertEqual(reparada["filtros"][0]["valor"], "NOEXISTE")
+
+	def test_ciudad_tomada_como_taller_se_descarta(self):
+		# 31Dic26, fila 32: Guadalajara es la ubicación, no un taller.
 		pregunta = "Cual es el centro de reparación de Guadalajara con mejor efectividad"
 		interpretacion = {"filtros": [{"concepto": "taller", "valor": "Guadalajara", "operador": "incluir"}]}
 		reparada = api._reparar_filtros_con_pregunta(interpretacion, pregunta)
-		self.assertEqual(reparada["filtros"][0]["valor"], "Guadalajara")
+		self.assertEqual(reparada["filtros"], [])
 
 	def test_valor_generico_de_entidad_no_es_alternativa(self):
 		self.assertTrue(filtros_semanticos.es_valor_generico_entidad("CENTRO DE REPARACIÓN"))
@@ -137,9 +144,10 @@ class TestConteoDeCdrPorTipo(FrappeTestCase):
 
 
 class TestQueEsValorDeCatalogo(FrappeTestCase):
-	def test_que_es_un_valor_de_marca_confirma_existencia(self):
-		self.assertEqual(api._pide_catalogo("que es MG"), ("existe", "marca", "mg"))
-		self.assertEqual(api._pide_catalogo("¿Qué es CHANGAN?"), ("existe", "marca", "changan"))
+	def test_que_es_un_valor_de_marca_se_define(self):
+		# 31Dic26: «qué es MG» pedía una definición, no una confirmación.
+		self.assertEqual(api._pide_catalogo("que es MG"), ("define", "marca", "mg"))
+		self.assertEqual(api._pide_catalogo("¿Qué es CHANGAN?"), ("define", "marca", "changan"))
 
 	def test_que_es_un_termino_de_glosario_no_se_intercepta(self):
 		self.assertIsNone(api._pide_catalogo("que es la efectividad"))

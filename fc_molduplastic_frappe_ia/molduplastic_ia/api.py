@@ -3189,6 +3189,91 @@ def _aggs_de_medidas_solicitadas(medidas, desde, hasta):
 	return aggs
 
 
+CAMPOS_DIMENSION_AGRUPABLE = frozenset({
+	"id_plaza", "estadolocalidad", "region_pais", "marca", "submarca",
+	"taller_asignado", "tipo_carga", "pais_origen", "parte_pieza",
+})
+
+_CONCEPTO_A_CAMPO_COMPARATIVA = {
+	"marca": "marca",
+	"plaza": "id_plaza",
+	"estado": "estadolocalidad",
+	"taller": "taller_asignado",
+	"parte": "parte_pieza",
+}
+
+
+def _pide_comparativa_valores(pregunta):
+	"""(campo, valores) si se comparan varios valores de UNA sola dimensión.
+
+	«genera una comparativa de piezas recolectadas de las marcas KIA y MG» no
+	es un cruce de dos dimensiones ni un listado: es una tabla por marca con
+	las dos marcas pedidas.
+	"""
+	texto = _sin_acentos(pregunta or "").lower()
+	if "comparativ" not in texto and not re.search(r"\bcomparar?\b", texto):
+		return None
+	if " contra " in texto or _lados_contra(pregunta):
+		return None
+	candidatos = []
+	for concepto, detector in (
+		("marca", _marcas_mencionadas),
+		("plaza", _plazas_mencionadas),
+		("estado", _estados_mencionados),
+		("taller", _talleres_mencionados),
+		("parte", _partes_mencionadas),
+	):
+		try:
+			valores = [str(v) for v in detector(pregunta) or [] if str(v).strip()]
+		except Exception:
+			valores = []
+		if len(valores) >= 2:
+			candidatos.append((_CONCEPTO_A_CAMPO_COMPARATIVA[concepto], valores))
+	if len(candidatos) != 1:
+		return None
+	return candidatos[0]
+
+
+def _completar_comparativa_valores(spec, pregunta):
+	"""Tabla por dimensión con los valores pedidos y la medida solicitada."""
+	if not isinstance(spec, dict) or spec.get("out_of_scope") or spec.get("respuesta_directa"):
+		return spec
+	info = _pide_comparativa_valores(pregunta)
+	if not info or spec.get("doctype") not in (None, "Pieza"):
+		return spec
+	campo, valores = info
+	medidas = _medidas_solicitadas_pregunta(pregunta) or ["piezas"]
+	desde, hasta = _periodo_del_spec(spec) or _periodo_mes_actual()
+	filtros = dict(spec.get("filters") or {})
+	for c in ("fecha_hora_carga", "fecha_hora_recoleccion", "recolectable", "id_estatus"):
+		filtros.pop(c, None)
+	filtros[campo] = ["in", valores]
+	spec["filters"] = filtros
+	spec["fields"] = []
+	spec["group_by"] = [campo]
+	spec["aggregations"] = _aggs_de_medidas_solicitadas(medidas, desde, hasta)
+	alias = _alias_sql_de_medida(medidas[0]) or "piezas"
+	spec["order_by"] = [{"field": alias, "dir": "desc"}]
+	spec["limit"] = len(valores)
+	spec.pop("render_chart", None)
+	spec.pop("min_ingresadas", None)
+	return spec
+
+
+def _dimension_vehiculos_rankeados(pregunta):
+	"""«10 vehículos con mayor siniestralidad» → submarca (tipo de vehículo)."""
+	texto = _sin_acentos(pregunta or "").lower()
+	if not re.search(r"\b(?:vehiculos?|autos?|carros?)\b", texto):
+		return None
+	if re.search(r"\b(?:marca|submarca|modelo)\b", texto):
+		return None
+	if not re.search(
+		r"\b(?:top|mejores?|peores?|mayor|menor|mas|menos|primeros?|\d+)\b", texto
+	):
+		return None
+	return CONCEPTO_A_CAMPO.get("submarca", "submarca")
+
+
 def _dimensiones_para_medidas(pregunta, spec=None):
 	dimensiones = []
 	try:
@@ -3207,6 +3292,15 @@ def _dimensiones_para_medidas(pregunta, spec=None):
 		for d in spec.get("group_by") or []:
 			if str(d) not in dimensiones:
 				dimensiones.append(str(d))
+	if not dimensiones and isinstance(spec, dict):
+		# «qué plazas concentran más…», «… de todas las plazas»: la dimensión se
+		# nombra como colección, no tras «por …». Si no está usada como filtro
+		# de valor, es la agrupación pedida y no una cifra consolidada.
+		filtros = spec.get("filters") or {}
+		for campo in _dimensiones_de_la_pregunta(pregunta) or []:
+			if campo in CAMPOS_DIMENSION_AGRUPABLE and campo not in filtros:
+				if campo not in dimensiones:
+					dimensiones.append(campo)
 	return dimensiones[:3]
 
 
@@ -4790,6 +4884,134 @@ def _completar_submarcas_danadas(spec, pregunta):
 	spec["order_by"] = [{"field": "ingresadas", "dir": "desc"}]
 	# El N de la pregunta manda ("las 5 más dañadas"); sin N, 10.
 	spec["limit"] = _top_de_la_pregunta(pregunta) or _numero_por_singular_o_plural(pregunta) or 10
+	spec.pop("render_chart", None)
+	return spec
+
+
+def _pide_desglose_por_recolectable(pregunta):
+	"""«… por piezas recolectables y no recolectables» (fila 85).
+
+	La dimensión es el indicador `recolectable`, no el tipo de pieza.
+	"""
+	texto = _sin_acentos(pregunta or "")
+	return bool(
+		# La normalización convierte «no recolectables» en «no recolectadas».
+		re.search(r"recolectables?\s+y\s+no\s+recolecta\w*", texto)
+		or re.search(r"\bpor\s+recolectable\b", texto)
+	)
+
+
+def _completar_desglose_recolectable(spec, pregunta):
+	"""Agrupa la medida por el indicador `recolectable`."""
+	if not isinstance(spec, dict) or spec.get("out_of_scope") or spec.get("respuesta_directa"):
+		return spec
+	if not _pide_desglose_por_recolectable(pregunta):
+		return spec
+	if spec.get("doctype") not in (None, "Pieza"):
+		return spec
+	spec["fields"] = []
+	spec["group_by"] = ["recolectable"]
+	filtros = dict(spec.get("filters") or {})
+	filtros.pop("recolectable", None)
+	spec["filters"] = filtros
+	spec["limit"] = _top_de_la_pregunta(pregunta) or 50
+	return spec
+
+
+def _pide_precio_promedio_agrupado(pregunta):
+	"""«piezas con mayor costo promedio de la marca MG» (fila 57).
+
+	Es un promedio de precio agrupado (por tipo de pieza si no hay otra
+	dimensión), no un listado de piezas ordenadas por precio unitario.
+	"""
+	texto = _sin_acentos(pregunta or "")
+	if not re.search(r"\b(?:costo|precio)\s+promedio\b", texto):
+		return False
+	if "siniestro" in texto:
+		return False
+	if not re.search(r"\bpiezas?\b|\bpartes?\b", texto):
+		return False
+	ranking = bool(
+		re.search(r"\b(?:top|mayor|menor|mas|menos|car[ao]s?|barat[ao]s?)\b", texto)
+	)
+	return ranking or bool(_dimension_por_frase(pregunta))
+
+
+def _completar_precio_promedio_agrupado(spec, pregunta):
+	"""Spec del promedio de precio por dimensión (tipo de pieza por defecto)."""
+	if not isinstance(spec, dict) or spec.get("out_of_scope") or spec.get("respuesta_directa"):
+		return spec
+	if not _pide_precio_promedio_agrupado(pregunta):
+		return spec
+	if spec.get("doctype") not in (None, "Pieza"):
+		return spec
+	dimension = _dimension_por_frase(pregunta) or "parte_pieza"
+	desde, hasta = _periodo_del_spec(spec) or _periodo_mes_actual()
+	filtros = dict(spec.get("filters") or {})
+	for campo in ("fecha_hora_carga", "fecha_hora_recoleccion", "id_estatus"):
+		filtros.pop(campo, None)
+	spec["filters"] = filtros
+	spec["fields"] = []
+	spec["group_by"] = [dimension]
+	spec["aggregations"] = _aggs_de_medidas_solicitadas(
+		["precio_promedio"], desde, hasta
+	)
+	spec["order_by"] = [{"field": "precio_promedio", "dir": "desc"}]
+	spec["limit"] = _top_de_la_pregunta(pregunta) or 50
+	spec.pop("render_chart", None)
+	spec.pop("min_ingresadas", None)
+	return spec
+
+
+def _pide_conteo_siniestros_taller(pregunta):
+	"""«Agrega la cantidad de siniestros por cada centro de reparación».
+
+	Es un conteo de siniestros distintos por taller, no el promedio de piezas
+	por siniestro ni una agrupación taller × siniestro.
+	"""
+	texto = _sin_acentos(pregunta or "")
+	if "siniestro" not in texto or "pieza" in texto:
+		return False
+	if not re.search(r"\b(?:taller|talleres|cdr|centros?\s+de\s+reparacion)\b", texto):
+		return False
+	if re.search(r"\b(?:promedio|media)\b", texto):
+		return False
+	if re.search(r"\btipo\s+(?:de\s+)?(?:cdr|carga|centro)|\bpor\s+tipo\b", texto):
+		# «por tipo de centro de reparación» agrupa por tipo CDR, no por taller.
+		return False
+	return bool(re.search(r"\b(?:cantidad|numero|conteo|cuantos|cuantas)\b", texto))
+
+
+def _completar_conteo_siniestros_taller(spec, pregunta):
+	"""Spec del conteo de siniestros por taller, sin cruzar con el siniestro."""
+	if not isinstance(spec, dict) or spec.get("out_of_scope") or spec.get("respuesta_directa"):
+		return spec
+	if not _pide_conteo_siniestros_taller(pregunta):
+		return spec
+	if spec.get("doctype") not in (None, "Pieza"):
+		return spec
+	desde, hasta = _periodo_del_spec(spec) or _periodo_mes_actual()
+	filtros = {
+		campo: valor
+		for campo, valor in (spec.get("filters") or {}).items()
+		if campo not in ("fecha_hora_carga", "fecha_hora_recoleccion", "id_estatus", "recolectable")
+	}
+	spec["filters"] = filtros
+	spec["fields"] = []
+	spec["group_by"] = ["taller_asignado"]
+	spec["aggregations"] = [
+		{
+			"func": "count_distinct",
+			"field": "siniestro",
+			"alias": "siniestros",
+			"filtros": {
+				"fecha_hora_carga": ["between", desde, hasta],
+				"recolectable": ["=", 1],
+			},
+		}
+	]
+	spec["order_by"] = [{"field": "siniestros", "dir": "desc"}]
+	spec["limit"] = _top_de_la_pregunta(pregunta) or 50
 	spec.pop("render_chart", None)
 	return spec
 
@@ -7044,7 +7266,10 @@ def _parte_mencionada(pregunta):
 		if len(plano) < 3 or plano in PARTES_GENERICAS or plano in genericas:
 			continue
 		patron = r"(?<![A-Z])" + re.escape(plano) + r"(?:ES|S)?(?![A-Z])"
-		if re.search(patron, texto):
+		for m in re.finditer(patron, texto):
+			if _es_base_de_datos(texto, m.start(), m.end()):
+				# «la base de GNP» es la base de datos, no la parte BASE.
+				continue
 			return _parte_base(valor)
 	return None
 
@@ -7110,7 +7335,9 @@ def _parte_de_la_pregunta(pregunta):
 	for valor in _valores_parte_pieza():
 		plano = _sin_acentos(str(valor)).upper()
 		patron = r"(?<![A-Z])" + re.escape(plano) + r"(?:ES|S)?(?![A-Z])"
-		if re.search(patron, texto):
+		for m in re.finditer(patron, texto):
+			if _es_base_de_datos(texto, m.start(), m.end()):
+				continue
 			return _parte_base(valor)
 	return None
 
@@ -8757,6 +8984,12 @@ def _completar_dimension(spec, pregunta):
 		# group_by ni se colapsa a la del "por …".
 		return spec
 	dimension = _dimension_por_frase(pregunta)
+	vehiculos_rankeados = False
+	if not dimension:
+		# «10 vehículos con mayor siniestralidad»: el sujeto rankeado es la
+		# submarca, aunque no haya un «por …» explícito.
+		dimension = _dimension_vehiculos_rankeados(pregunta)
+		vehiculos_rankeados = bool(dimension)
 	if not dimension:
 		return spec
 	if spec.get("fields"):
@@ -8779,6 +9012,20 @@ def _completar_dimension(spec, pregunta):
 		# El cruce necesita sus dos dimensiones: no se colapsan a la de "por …".
 		return spec
 	spec["group_by"] = [dimension]
+	if vehiculos_rankeados:
+		if not spec.get("order_by"):
+			alias = next(
+				(
+					str(a.get("alias"))
+					for a in spec.get("aggregations") or []
+					if str(a.get("alias") or "").lower()
+					in ("siniestros", "piezas", "total")
+				),
+				None,
+			)
+			if alias:
+				spec["order_by"] = [{"field": alias, "dir": "desc"}]
+		spec["limit"] = _top_de_la_pregunta(pregunta) or 10
 	if _es_spec_efectividad(spec):
 		# La dimensión puede llegar hasta aquí (no en el spec del modelo): el
 		# ranking de efectividad ya agrupado aplica su piso configurado.
@@ -11801,7 +12048,65 @@ def _plaza_mencionada_en_texto(texto):
 	return None
 
 
-def _spec_conteo_cdr(pregunta):
+def _valor_unico_de_condicion(condicion):
+	"""Valor único de una condición de spec, o "" si es ambigua o múltiple."""
+	if not isinstance(condicion, (list, tuple)) or len(condicion) < 2:
+		return ""
+	operador = str(condicion[0] or "").lower()
+	valor = condicion[1]
+	if operador in ("in", "not in"):
+		if isinstance(valor, (list, tuple)) and len(valor) == 1:
+			return str(valor[0] or "")
+		return ""
+	if operador in ("=", "!=", "like", "not like") and isinstance(valor, (str, int)):
+		return str(valor or "")
+	return ""
+
+
+def _filtros_referenciados_de_contexto(pregunta, contexto):
+	"""Filtros del turno anterior que resuelven «esta marca», «esa plaza»….
+
+	La referencia deíctica no es un valor de catálogo: si el turno previo tenía
+	un único valor para ese concepto, se hereda; si no, no se inventa.
+	"""
+	if not isinstance(contexto, dict):
+		return []
+	texto = _sin_acentos(pregunta or "").lower()
+	menciones = set(re.findall(
+		r"\b(?:esta|esa|ese|dicha|dicho)\s+"
+		r"(marca|submarca|plaza|taller|region|estado)\b",
+		texto,
+	))
+	if not menciones:
+		return []
+	campos = {
+		"marca": "marca",
+		"submarca": "submarca",
+		"plaza": "id_plaza",
+		"taller": "taller_asignado",
+		"region": "region_pais",
+		"estado": "estadolocalidad",
+	}
+	filtros_spec = ((contexto.get("spec") or {}).get("filters") or {})
+	interp = contexto.get("interpretacion") or {}
+	salida = []
+	for concepto in sorted(menciones):
+		valor = _valor_unico_de_condicion(filtros_spec.get(campos[concepto]))
+		if not valor:
+			for filtro in interp.get("filtros") or []:
+				if not isinstance(filtro, dict):
+					continue
+				if filtro.get("concepto") == concepto and filtro.get("valor"):
+					valor = str(filtro["valor"])
+					break
+		if valor:
+			salida.append(
+				{"concepto": concepto, "valor": valor, "operador": "incluir"}
+			)
+	return salida
+
+
+def _spec_conteo_cdr(pregunta, filtros_heredados=None):
 	"""Spec determinista de «cuántas agencias de la marca X…»: talleres distintos.
 
 	Cuenta los centros de reparación (`taller_asignado`) del tipo pedido que
@@ -11823,6 +12128,10 @@ def _spec_conteo_cdr(pregunta):
 		]
 	except Exception:
 		filtros = []
+	for heredado in filtros_heredados or []:
+		if not any(f.get("concepto") == heredado.get("concepto") for f in filtros):
+			# «de esta marca»: el valor viene del turno anterior.
+			filtros.append(dict(heredado))
 	if not filtros and _RE_REF_ENTIDAD_PREVIA.search(texto):
 		# «cuántas agencias de esta marca»: la marca está en el turno anterior;
 		# sin ella el conteo sería nacional y no debe contestarse así.
@@ -12035,6 +12344,14 @@ def _spec_sin_modelo(pregunta):
 		or (_pide_listado_ingreso(pregunta) and not _trae_rango_de_fechas(pregunta))
 		# Tabla cruzada: las dimensiones y la medida las pone el código.
 		or (_pide_tabla_comparativa(pregunta) and not _trae_rango_de_fechas(pregunta))
+		# Comparativa de varios valores de una dimensión (KIA contra MG).
+		or _pide_comparativa_valores(pregunta)
+		# Cantidad de siniestros por taller: conteo distinto, no promedio.
+		or _pide_conteo_siniestros_taller(pregunta)
+		# Costo/precio promedio agrupado (por tipo de pieza si no hay dimensión).
+		or _pide_precio_promedio_agrupado(pregunta)
+		# Desglose por el indicador recolectable (no por tipo de pieza).
+		or _pide_desglose_por_recolectable(pregunta)
 		# Listado de piezas no recolectadas (no entregadas): código, 50 por precio.
 		or (_pide_listado_no_recolectadas(pregunta) and not _trae_rango_de_fechas(pregunta))
 		# Piezas con una dimensión vacía/sin asignar (taller, marca, plaza…).
@@ -12544,14 +12861,32 @@ def _pide_catalogo(pregunta):
 		valor = _catalogo_valor_limpio(m.group(2))
 		if campo and valor:
 			return ("existe", campo, valor)
-	# "qué es MG": si el término es un valor del catálogo, se confirma sin medida.
-	m = re.match(r"^[¿¡\s]*(?:que|cual)\s+es\s+(.+)$", texto)
+	# "CDMX es una plaza": la persona fija la dimensión del lugar. Se confirma
+	# y no se vuelve a preguntar si es plaza o estado.
+	m = re.match(
+		r"^[¿¡\s]*(?:(?:pero|y|o)\s+)?(.+?)\s+es\s+(?:una?|el)\s+"
+		r"(plaza|estado|region|taller|marca)\b",
+		texto,
+	)
+	if m:
+		campo = _campo_catalogo(m.group(2))
+		valor = _catalogo_valor_limpio(m.group(1))
+		if campo and valor and _valor_en_catalogo(campo, valor)[0]:
+			return ("confirma", campo, valor)
+	# "qué es MG" / "qué significa FASCIA": si el término es un valor del
+	# catálogo se explica qué es en el dominio, no solo que existe. Admite el
+	# reclamo de seguimiento ("pero no me has respondido qué es MG").
+	m = re.match(
+		r"^[¿¡\s]*(?:(?:pero|y|o)\s+)?(?:no\s+me\s+(?:has|ha)\s+respondido\s+)?"
+		r"(?:que|cual)\s+(?:es|son|significa|significan)\s+(.+)$",
+		texto,
+	)
 	if m:
 		valor = _catalogo_valor_limpio(m.group(1))
 		if valor:
 			for campo in ("marca", "submarca", "taller", "plaza", "estado", "region", "parte"):
 				if _valor_en_catalogo(campo, valor)[0]:
-					return ("existe", campo, valor)
+					return ("define", campo, valor)
 	# "¿cuántas piezas..." u otra pregunta de datos: nunca es lista de catálogo.
 	# Al final, una pregunta que solo pide los valores de una dimensión de
 	# catálogo ("estados de la república", "regiones", "lista de talleres",
@@ -12578,6 +12913,10 @@ def _spec_catalogo(pregunta):
 		return {"respuesta_directa": "REGIONES"}
 	if accion == "existe":
 		return {"respuesta_directa": f"EXISTE_CATALOGO: {campo}|{valor}"}
+	if accion == "define":
+		return {"respuesta_directa": f"DEFINE_CATALOGO: {campo}|{valor}"}
+	if accion == "confirma":
+		return {"respuesta_directa": f"CONFIRMA_CATALOGO: {campo}|{valor}"}
 	return None
 
 
@@ -12865,6 +13204,103 @@ def _texto_catalogo_valores(campo):
 	return "\n".join(lineas)
 
 
+# Descripción en lenguaje llano de un valor del catálogo cuando la persona
+# pregunta «qué es X». La segunda entrada es el ejemplo de consulta sugerida.
+_DESCRIPCION_VALOR_CATALOGO = {
+	"marca": (
+		"una marca de vehículos",
+		"piezas recolectadas de la marca {nombre} en 2026",
+	),
+	"submarca": (
+		"una submarca: la línea o versión del vehículo dentro de una marca",
+		"piezas de la submarca {nombre} en 2026",
+	),
+	"taller": (
+		"un centro de reparación (taller)",
+		"efectividad del taller {nombre} este mes",
+	),
+	"plaza": (
+		"una plaza de recolección",
+		"piezas pendientes de la plaza {nombre}",
+	),
+	"estado": (
+		"un estado de la República, usado para ubicar las piezas",
+		"piezas por marca en {nombre}",
+	),
+	"region": (
+		"una región de recolección que agrupa varias plazas",
+		"efectividad por plaza de la región {nombre}",
+	),
+	"parte": (
+		"un tipo de pieza del vehículo",
+		"piezas no recolectadas de tipo {nombre} en diciembre",
+	),
+	"tipo_carga": (
+		"un tipo de centro de reparación, como Agencia o Taller",
+		"centros de reparación del tipo {nombre}",
+	),
+	"pais": (
+		"un país de origen de la pieza",
+		"piezas del país {nombre} en 2026",
+	),
+}
+
+
+def _nombre_valor_catalogo(campo, valor):
+	"""Escritura canónica del valor en el catálogo, o "" si no aparece."""
+	norm = _sin_acentos(str(valor or "")).upper()
+	return next(
+		(
+			str(v)
+			for v in _valores_catalogo_lista(campo)
+			if _sin_acentos(str(v)).upper() == norm
+		),
+		"",
+	)
+
+
+def _catalogo_define(campo, valor):
+	"""Explica qué es un valor del catálogo en vez de confirmar que existe."""
+	campo = str(campo or "").strip().lower()
+	descripcion, ejemplo = _DESCRIPCION_VALOR_CATALOGO.get(campo, ("", ""))
+	if not descripcion:
+		return _catalogo_existe(campo, valor)
+	nombre = _nombre_valor_catalogo(campo, valor)
+	if not nombre:
+		# Coincidencia por prefijo u otra equivalencia: conserva el mensaje
+		# de existencia, que ya informa las opciones parecidas.
+		return _catalogo_existe(campo, valor)
+	return (
+		f"**{nombre}** es {descripcion} registrado en el catálogo.\n\n"
+		"No es una cifra ni un estatus: sirve para filtrar o agrupar la "
+		"información. Por ejemplo: «" + ejemplo.format(nombre=nombre) + "»."
+	)
+
+
+def _catalogo_confirma(campo, valor):
+	"""Acepta la dimensión que la persona acaba de fijar («CDMX es una plaza»)."""
+	campo = str(campo or "").strip().lower()
+	nombre = _nombre_valor_catalogo(campo, valor)
+	if not nombre:
+		return _catalogo_existe(campo, valor)
+	etiqueta = {
+		"plaza": "plaza de recolección",
+		"estado": "estado",
+		"region": "región",
+		"taller": "centro de reparación",
+		"marca": "marca",
+	}.get(campo, campo)
+	_ejemplo_descripcion, ejemplo = _DESCRIPCION_VALOR_CATALOGO.get(
+		campo, ("", "")
+	)
+	texto = f"Entendido: tomo **{nombre}** como {etiqueta}."
+	if ejemplo:
+		texto += " ¿Qué quieres consultar? Por ejemplo: «" + ejemplo.format(
+			nombre=nombre
+		) + "»."
+	return texto
+
+
 def _texto_catalogo(token):
 	if token.upper() in ("REGIONES", "TABLA_REGIONES"):
 		return tabla_regiones()
@@ -12876,6 +13312,14 @@ def _texto_catalogo(token):
 		resto = token[len("EXISTE_CATALOGO:") :].strip()
 		campo, _, valor = resto.partition("|")
 		return _catalogo_existe(campo.strip(), valor.strip())
+	if token.startswith("DEFINE_CATALOGO:"):
+		resto = token[len("DEFINE_CATALOGO:") :].strip()
+		campo, _, valor = resto.partition("|")
+		return _catalogo_define(campo.strip(), valor.strip())
+	if token.startswith("CONFIRMA_CATALOGO:"):
+		resto = token[len("CONFIRMA_CATALOGO:") :].strip()
+		campo, _, valor = resto.partition("|")
+		return _catalogo_confirma(campo.strip(), valor.strip())
 	if token.startswith("CATALOGO_PLAZA_DE:"):
 		return _catalogo_plaza_de(token[len("CATALOGO_PLAZA_DE:") :].strip())
 	if token.startswith("CATALOGO_PLAZAS_DE:"):
@@ -13240,6 +13684,10 @@ def _pide_valor_inexistente(pregunta):
 					# «marca BYD se sustituyeron»: la captura cruda trae palabras de
 					# más, pero la detección determinista ya tiene el valor válido.
 					return None
+				if not existe and campo == "taller" and _es_lugar_ubicacion(parte):
+					# «taller de Guadalajara»: es la ubicación del taller, no su
+					# nombre. La plaza/estado ya lo resuelve el filtro de lugar.
+					continue
 				if not existe:
 					# Conserva el caso original del texto ("XYZ", "NOEXISTE").
 					m_original = re.search(
@@ -13248,6 +13696,21 @@ def _pide_valor_inexistente(pregunta):
 					valor = m_original.group(0) if m_original else parte
 					return campo, valor
 	return None
+
+
+def _es_lugar_ubicacion(valor):
+	"""True si el texto nombra una ciudad, estado, región o plaza conocida."""
+	texto = str(valor or "").strip()
+	if not texto:
+		return False
+	try:
+		if _estado_mencionado(texto)[0] or _ciudad_mencionada(texto)[0]:
+			return True
+		if region_de(texto) or _valor_en_catalogo("plaza", texto)[0]:
+			return True
+	except Exception:
+		return False
+	return False
 
 
 def _spec_valor_inexistente(pregunta):
@@ -15395,7 +15858,8 @@ def _completar_region(spec, pregunta):
 
 
 def _valores_mencionados(
-	pregunta, valores, sensible_mayusculas=False, permitir_genericas=False
+	pregunta, valores, sensible_mayusculas=False, permitir_genericas=False,
+	largo_minimo=3,
 ):
 	"""Todos los valores de la lista que aparecen, en el orden de la pregunta.
 
@@ -15408,7 +15872,7 @@ def _valores_mencionados(
 	for valor in valores:
 		crudo = str(valor)
 		plano = crudo if sensible_mayusculas else _sin_acentos(crudo).upper()
-		if len(plano) < 3 or _sin_acentos(crudo).upper() in genericas:
+		if len(plano) < largo_minimo or _sin_acentos(crudo).upper() in genericas:
 			continue
 		patron = (
 			r"(?<![A-Za-z0-9])" if sensible_mayusculas else r"(?<![A-Z0-9])"
@@ -15451,8 +15915,11 @@ def _marcas_mencionadas(pregunta):
 	texto = _sin_acentos(pregunta or "")
 	if "submarca" in texto and "marca" not in texto.replace("submarcas", "").replace("submarca", ""):
 		return []
+	# Marcas de dos letras (MG) también son valores del catálogo: con el mínimo
+	# de tres letras desaparecían de los filtros y de las comparativas.
 	return _valores_mencionados(
-		_texto_sin_lugares(pregunta), _catalogos_de_valores().get("marca") or []
+		_texto_sin_lugares(pregunta), _catalogos_de_valores().get("marca") or [],
+		largo_minimo=2,
 	)
 
 
@@ -15574,6 +16041,17 @@ def _submarcas_mencionadas(pregunta):
 	return menciones, valores
 
 
+def _es_base_de_datos(texto, inicio, fin):
+	"""True si «la base (de …)» habla de la base de datos, no de la parte BASE."""
+	if texto[inicio:fin].rstrip("S") != "BASE":
+		return False
+	previo = texto[max(0, inicio - 8):inicio]
+	if not re.search(r"\bLA\s+$", previo):
+		return False
+	posterior = texto[fin:]
+	return bool(re.match(r"\s+DE\b", posterior)) or not posterior.strip(" .,?")
+
+
 def _partes_mencionadas(pregunta):
 	texto = _sin_acentos(pregunta or "").upper()
 	marcas = {
@@ -15588,6 +16066,10 @@ def _partes_mencionadas(pregunta):
 			r"(?<![A-Z0-9])" + re.escape(plano) + r"(?:ES|S)?(?![A-Z0-9])"
 		)
 		for m in re.finditer(patron, texto):
+			if _es_base_de_datos(texto, m.start(), m.end()):
+				# «en la base de GNP» / «la base de datos» es la base de datos,
+				# no la parte BASE del catálogo.
+				continue
 			hallados.append((m.start(), m.end(), valor))
 	hallados.sort(key=lambda x: (x[0], -(x[1] - x[0])))
 	elegidos, ocupados = [], []
@@ -19641,6 +20123,11 @@ def _reparar_filtros_con_pregunta(interpretacion, pregunta):
 		if existe:
 			nuevos.append(filtro)
 			continue
+		if concepto == "taller" and _es_lugar_ubicacion(valor):
+			# «taller de Guadalajara»: el modelo tomó la ciudad como nombre de
+			# taller. Se descarta ese filtro y manda la plaza/estado detectada.
+			cambio = True
+			continue
 		alternativa = None
 		for det in deterministas:
 			if det.get("concepto") != concepto or not det.get("valor"):
@@ -21511,6 +21998,33 @@ def _construir_spec_generico(marco, desde, hasta, pregunta=""):
 	return spec
 
 
+def _es_ranking_agrupado(spec, pregunta):
+	"""True si el spec agrupa y mide algo que la pregunta pide rankear."""
+	if not isinstance(spec, dict):
+		return False
+	if not spec.get("group_by") or not spec.get("aggregations"):
+		return False
+	texto = _sin_acentos(pregunta or "")
+	return bool(
+		re.search(r"\b(?:top|mejores?|peores?|mayor|menor|mas|menos|primeros?)\b", texto)
+	)
+
+
+def _seguimiento_reagrupa_medida(spec, contexto):
+	"""True si el turno reagrupa una medida heredada y la tabla debe conservarla.
+
+	«muestrame el desgloce por estado» tras «piezas no recolectadas por tipo de
+	pieza de la marca MG» no pide los nombres de los estados: pide la misma
+	medida del turno anterior agrupada por estado.
+	"""
+	if not isinstance(contexto, dict) or not isinstance(spec, dict):
+		return False
+	anterior = contexto.get("spec") or {}
+	if not anterior.get("aggregations"):
+		return False
+	return bool(spec.get("group_by") and spec.get("aggregations"))
+
+
 def _proyectar_resultado(resultado, spec, proyeccion):
 	"""Transforma el resultado crudo a la proyección explícita solicitada.
 
@@ -23056,8 +23570,12 @@ def _preparar_spec(
 	if es_seguimiento_delta:
 		# El spec ya fue parcheado por `_spec_seguimiento_datos` con el delta
 		# tipado. No se reinterpreta la frase como consulta nueva ni se corren
-		# completers de familias que borrarían el ámbito heredado.
+		# completers de familias que borrarían el ámbito heredado. La excepción
+		# es el conteo de siniestros por taller: «agrega la cantidad de
+		# siniestros por cada centro de reparación» no es un promedio ni un
+		# cruce taller × siniestro.
 		spec = normalizar_ingreso(spec)
+		spec = _completar_conteo_siniestros_taller(spec, pregunta_det)
 		spec = _canonizar_filtros_catalogo(spec)
 		spec = _aplicar_periodo(spec, periodo, pregunta, desde, hasta)
 		return _sanear_order_by(spec)
@@ -23177,6 +23695,9 @@ def _preparar_spec(
 	spec = _completar_metrica(spec, pregunta_det)
 	spec = _completar_formula(spec, pregunta_det)
 	spec = _completar_medidas_solicitadas(spec, pregunta_det)
+	spec = _completar_comparativa_valores(spec, pregunta_det)
+	spec = _completar_precio_promedio_agrupado(spec, pregunta_det)
+	spec = _completar_conteo_siniestros_taller(spec, pregunta_det)
 	spec = _sanear_order_by(spec)
 	if supervision is not None:
 		spec = _aplicar_supervision_interpretacion(spec, supervision, pregunta)
@@ -23194,6 +23715,7 @@ def _preparar_spec(
 	spec = _garantizar_medida_determinista(
 		spec, pregunta_det, desde, hasta, supervision=supervision
 	)
+	spec = _completar_desglose_recolectable(spec, pregunta_det)
 	spec = _canonizar_filtros_catalogo(spec)
 	return _aplicar_periodo(spec, periodo, pregunta, desde, hasta)
 
@@ -27608,6 +28130,10 @@ def _token_catalogo_de_lectura(lectura):
 		return "REGIONES"
 	if accion == "existe":
 		return f"EXISTE_CATALOGO: {campo or ''}|{valor}"
+	if accion == "define":
+		return f"DEFINE_CATALOGO: {campo or ''}|{valor}"
+	if accion == "confirma":
+		return f"CONFIRMA_CATALOGO: {campo or ''}|{valor}"
 	return ""
 
 
@@ -29376,7 +29902,16 @@ def ask(pregunta, conversacion=None, universo=None, periodo=None, desde=None, ha
 			conversacion, aseguradora_conversacion, universo, universo_turno,
 			origen_info, alcance,
 		)
-	spec_cdr = None if experimental else _spec_conteo_cdr(pregunta_det)
+	spec_cdr = (
+		None
+		if experimental
+		else _spec_conteo_cdr(
+			pregunta_det,
+			filtros_heredados=_filtros_referenciados_de_contexto(
+				pregunta_det, contexto_previo
+			),
+		)
+	)
 	# Bloque 5: si una mención admite dos lecturas válidas, se pregunta antes de
 	# consultar. Las opciones son preguntas-prefijo que resuelven la dimensión;
 	# el chat las pinta como chips y las reenvía con sugerencia_modo="Aclaración".
@@ -30328,7 +30863,11 @@ def ask(pregunta, conversacion=None, universo=None, periodo=None, desde=None, ha
 	proyeccion_contrato = list(
 		(marco_contrato_actual or {}).get("proyeccion") or []
 	)
-	if proyeccion_contrato and not lados_contra:
+	if proyeccion_contrato and not lados_contra and not _es_ranking_agrupado(
+		spec, pregunta_det
+	):
+		# Un ranking agrupado («10 vehículos con mayor siniestralidad») necesita
+		# la medida en la tabla: proyectar solo la entidad la dejaba vacía.
 		resultado = _proyectar_resultado(
 			resultado, spec, proyeccion_contrato
 		)
@@ -30833,9 +31372,15 @@ def ask(pregunta, conversacion=None, universo=None, periodo=None, desde=None, ha
 		explicacion = "\n\n".join(partes)
 
 
-	if _es_listado(pregunta_det):
+	if (
+		_es_listado(pregunta_det)
+		and not _es_ranking_agrupado(spec, pregunta_det)
+		and not _seguimiento_reagrupa_medida(spec, contexto_previo)
+	):
 		# Listado de nombres: se quita la medida y el título sale de la pregunta
-		# ("Talleres de la marca Nissan", "Plazas por Región").
+		# ("Talleres de la marca Nissan", "Plazas por Región"). Un ranking
+		# agrupado conserva la medida: sin ella la tabla no responde el "con
+		# más/menos" ("10 vehículos con mayor siniestralidad").
 		filas_lista, columnas_lista = _listado_sin_cifras(
 			spec,
 			resultado,
@@ -36633,6 +37178,51 @@ def _texto_explicacion_seguimiento(pregunta, contexto):
 		if supuestos:
 			partes.append("Ten en cuenta: " + " ".join(supuestos[:2]))
 		return "\n\n".join(partes)
+
+	if re.search(
+		r"\bno\s+(?:he|has|te)\s+preguntado|\bno\s+(?:lo\s+)?pedi\b|"
+		r"\bno\s+era\s+lo\s+que\s+pedi\b",
+		texto,
+	):
+		# Fila 104: «por qué me das un total si no he preguntado eso». La queja
+		# no pide comparativos: pide que se conteste la pregunta original.
+		info = _pide_catalogo(base) if base and base != "la respuesta anterior" else None
+		if info and info[0] in ("define", "confirma"):
+			token = _token_catalogo_de_lectura(
+				{"catalogo": {"accion": info[0], "campo": info[1], "valor": info[2]}}
+			)
+			return (
+				"Tienes razón: te di cifras en vez de responder tu pregunta.\n\n"
+				+ _texto_catalogo(token)
+			)
+		return (
+			"Tienes razón: la respuesta anterior no contestaba lo que pediste. "
+			"Dime qué quieres saber con otras palabras y lo respondo directo, "
+			"sin totales ni comparativos que no solicitaste."
+		)
+
+	if re.search(
+		r"\bpor\s+que\s+no\s+(?:tienes|tenemos|hay|tengo|me\s+das)\b", texto
+	) and re.search(r"estadistica|datos|informacion|registros|piezas|agencias", texto):
+		# Fila 73: «por qué no tienes estadística de CHRYSLER». La causa que sí
+		# se puede afirmar es el alcance de la consulta anterior, no una
+		# explicación inventada ni un volcado de comparativos.
+		spec = contexto.get("spec") or {}
+		sufijo = ""
+		try:
+			sufijo = _filtros_semanticos.sufijo_titulo(spec) if spec else ""
+		except Exception:
+			sufijo = ""
+		alcance = sufijo.strip() or "con las condiciones de esa consulta"
+		periodo_txt = f" en el período consultado ({periodo})" if periodo else " en el período consultado"
+		return (
+			f"El resultado anterior fue 0 porque no hay registros {alcance}"
+			f"{periodo_txt}"
+			+ (f" en el universo {universo}" if universo else "")
+			+ ". No significa que el dato no exista en el catálogo: significa que "
+			"no hay registros con esas condiciones. Si quieres, prueba con otro "
+			"período o quita alguno de esos filtros y lo vuelvo a consultar."
+		)
 
 	if re.search(r"\b(?:por\s+que|porque|que\s+significa|que\s+quiere\s+decir|interpreta)\b", texto):
 		partes = [f"Sobre «{base}»:"]

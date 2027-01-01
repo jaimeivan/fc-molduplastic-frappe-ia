@@ -539,6 +539,7 @@ CONCEPTO_A_CAMPO = {
 	"estatus": "id_estatus",
 	"pais": "pais_origen",
 	"siniestro": "siniestro",
+	"recolectable": "recolectable",
 	"mes": "mes",
 	"semana": "semana",
 	"anio": "modelo",

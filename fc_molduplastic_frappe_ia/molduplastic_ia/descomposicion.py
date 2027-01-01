@@ -225,6 +225,10 @@ def _agrupacion(plano, dimensiones):
 	para cualquier dimensión.
 	"""
 	plano = _reglas.quitar_alcance_nacional(plano)
+	if re.search(r"recolectables?\s+y\s+no\s+recolecta\w*", plano or ""):
+		# «por piezas recolectables y no recolectables»: la dimensión es el
+		# indicador recolectable, no el tipo de pieza (fila 85, 31Dic26).
+		return ["recolectable"]
 	agrupacion = []
 	for _, _, concepto in _spans_dimensiones_agrupadas(plano):
 		if concepto not in agrupacion:

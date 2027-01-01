@@ -8,6 +8,7 @@ completadas y conserva el contexto de las conversaciones históricas.
 
 import json
 import os
+import re
 import time
 import traceback
 from pathlib import Path
@@ -65,11 +66,53 @@ def resp_meta(cid, response):
     }
 
 
-def call_question(q, conv, uid, categoria):
+MESES = {
+    'enero': 1, 'febrero': 2, 'marzo': 3, 'abril': 4, 'mayo': 5, 'junio': 6,
+    'julio': 7, 'agosto': 8, 'septiembre': 9, 'setiembre': 9, 'octubre': 10,
+    'noviembre': 11, 'diciembre': 12,
+}
+MES_PAT = re.compile(r'\b(' + '|'.join(MESES) + r')\b', re.I)
+
+def _periodo(desde, hasta, etiqueta, explicito=False):
+    return {'periodo': 'personalizado', 'desde': desde, 'hasta': hasta, 'etiqueta': etiqueta, 'explicito': explicito}
+
+def preparar_pregunta(pregunta):
+    q = pregunta or ''
+    if not re.search(r'\b20\d{2}\b', q):
+        matches = list(MES_PAT.finditer(q))
+        if matches:
+            last = matches[-1]
+            return q[:last.end()] + ' de 2026' + q[last.end():]
+    return q
+
+def resolver_periodo(pregunta, contexto=None):
+    q = pregunta or ''
+    # Rango explícito de meses: 'julio a octubre' / 'del mes de julio'
+    meses = [m.group(1).lower() for m in MES_PAT.finditer(q)]
+    if meses:
+        if len(meses) >= 2 and meses[0] != meses[1]:
+            m1, m2 = MESES[meses[0]], MESES[meses[-1]]
+            ini, fin = sorted([m1, m2])
+            ultimo = {1: 31, 2: 28, 3: 31, 4: 30, 5: 31, 6: 30, 7: 31, 8: 31, 9: 30, 10: 31, 11: 30, 12: 31}[fin]
+            return _periodo(f'2026-{ini:02d}-01', f'2026-{fin:02d}-{ultimo:02d}', f'{meses[0]} a {meses[-1]} 2026', True)
+        m = MESES[meses[0]]
+        ultimo = {1: 31, 2: 28, 3: 31, 4: 30, 5: 31, 6: 30, 7: 31, 8: 31, 9: 30, 10: 31, 11: 30, 12: 31}[m]
+        return _periodo(f'2026-{m:02d}-01', f'2026-{m:02d}-{ultimo:02d}', f'{meses[0]} 2026', True)
+    # Periodo anual explícito o serie mensual anual
+    if re.search(r'\b2026\b|\beste\s+año\b|\blo\s+que\s+va\s+del\s+año\b|\bdel\s+año\b|\banual\b|\btendencia\s+mensual\b', q, re.I):
+        return _periodo('2026-01-01', '2026-12-31', 'año 2026', True)
+    if contexto:
+        return dict(contexto, explicito=False)
+    return _periodo('2026-11-01', '2026-11-30', 'noviembre 2026 (predeterminado)', False)
+
+def call_question(q, conv, uid, categoria, periodo=None):
+    extra = {}
+    if periodo:
+        extra = {'periodo': periodo['periodo'], 'desde': periodo['desde'], 'hasta': periodo['hasta']}
     t0 = time.time()
     exc = None
     try:
-        r = api.ask(q, conversacion=conv, universo=uid)
+        r = api.ask(q, conversacion=conv, universo=uid, **extra)
     except Exception as e:
         exc = traceback.format_exc()[-1500:]
         r = {'ok': False, 'exception': str(e)}
@@ -81,7 +124,7 @@ def call_question(q, conv, uid, categoria):
             time.sleep(25)
             t0 = time.time()
             try:
-                r = api.ask(q, conversacion=conv, universo=uid)
+                r = api.ask(q, conversacion=conv, universo=uid, **extra)
             except Exception as e:
                 exc = traceback.format_exc()[-1500:]
                 r = {'ok': False, 'exception': str(e)}
@@ -91,6 +134,7 @@ def call_question(q, conv, uid, categoria):
     return {
         'pregunta': q,
         'categoria_turno': categoria,
+        'periodo_usado': periodo,
         'elapsed_s': elapsed,
         'ok': bool(r.get('ok')) if isinstance(r, dict) else False,
         'error_exception': exc,
@@ -104,11 +148,16 @@ for gi, gid in enumerate(group_ids, 1):
     uid = g['aseguradora_id']
     log(f"GRUPO {gid} ({gi}/{len(group_ids)}) aseg={g['aseguradora']} filas={g['rows']} seeds={len(g['seed'])}")
     conv = None
+    periodo_ctx = None
     seed_results = []
     try:
         for idx, seed in enumerate(g['seed'], 1):
-            log(f"  seed {idx}/{len(g['seed'])}: {seed[:80]}")
-            sr = call_question(seed, conv, uid, 'contexto_previo')
+            seed_q = preparar_pregunta(seed)
+            log(f"  seed {idx}/{len(g['seed'])}: {seed_q[:80]}")
+            p_use = resolver_periodo(seed_q, periodo_ctx)
+            if p_use.get('explicito'):
+                periodo_ctx = p_use
+            sr = call_question(seed_q, conv, uid, 'contexto_previo', periodo=p_use)
             seed_results.append(sr)
             if sr['ok'] and isinstance(sr['respuesta'], dict):
                 conv = sr['respuesta'].get('conversacion') or conv
@@ -130,8 +179,13 @@ for gi, gid in enumerate(group_ids, 1):
             log(f"  FILA {num} turnos={len(turns)}")
             turn_results = []
             for ti, q in enumerate(turns, 1):
-                log(f"    turno {ti}/{len(turns)}: {q[:90]}")
-                tr = call_question(q, conv, uid, f'fila_{num}_turno_{ti}')
+                q_exec = preparar_pregunta(q)
+                log(f"    turno {ti}/{len(turns)}: {q_exec[:90]}")
+                p_use = resolver_periodo(q_exec, periodo_ctx)
+                if p_use.get('explicito'):
+                    periodo_ctx = p_use
+                log(f"      periodo: {p_use['etiqueta']} ({p_use['desde']} a {p_use['hasta']})")
+                tr = call_question(q_exec, conv, uid, f'fila_{num}_turno_{ti}', periodo=p_use)
                 turn_results.append(tr)
                 r = tr['respuesta']
                 if isinstance(r, dict) and r.get('ok') and r.get('conversacion'):

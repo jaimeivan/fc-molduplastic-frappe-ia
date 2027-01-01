@@ -15,6 +15,16 @@ sobre el set anterior de 88 filas y se conservan como histórico.
 
 ## Resultados de las corridas
 
+### 01Ene27 (`MolduIA-comparativo-pruebas-manuales-010127.html`, repetición con períodos fijos 2026)
+
+- **113 filas** conservadas; **111 ejecutadas** en real contra staging y **2 no evaluables** (evidencia Power BI: 11 y 19). **Sin errores de ejecución.**
+- Calificación por coherencia pregunta–respuesta: **58 Correctas, 51 Parciales, 2 Incorrectas, 2 No evaluables**.
+- Tipificación comparativa: **62 Mejoró, 38 Sin cambio, 11 Empeoró, 2 No comparable**.
+- Incorrectas: **53** (texto dice Subaru 0 pero la tabla muestra General Motors 41, contradicción) y **105** (tabla de regiones/estados sin relación con «qué es MG»).
+- Tiempos: duración de corrida **9 min 52 s**; suma de respuestas **26 min 40 s** para 119 turnos; promedio **13.4 s**; p95 **44.3 s**; máximo **1 min 37.8 s**.
+- Commit `70926dd`; modo Analítico. Aseguradora: 78 HDI, 35 GNP; 22 con HDI predeterminada, 8 inferidas de captura y 83 del histórico.
+- Períodos aplicados en esta repetición: **1–30 de noviembre de 2026** para preguntas mensuales sin período explícito; **1 ene–31 dic 2026** para anuales; rangos explícitos conservados con año 2026 (julio–octubre y julio de 2026). El runner agrega «de 2026» cuando la pregunta menciona un mes sin año para que el asistente no use 2027.
+
 ### 31Dic26 (`MolduIA-comparativo-pruebas-manuales-311226.html`, corrida con cambios del 31Dic26)
 
 - **113 filas** conservadas; **111 ejecutadas** en real contra staging y **2 no evaluables** (evidencia Power BI: 11 y 19).

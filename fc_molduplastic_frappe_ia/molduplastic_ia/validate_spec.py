@@ -384,6 +384,8 @@ RESPUESTAS_DIRECTAS = {
 # así que el modelo elige la pregunta pero no escribe la respuesta.
 PREFIJO_REGION_DE = "REGION_DE:"
 PREFIJO_EXISTE_CATALOGO = "EXISTE_CATALOGO:"
+PREFIJO_DEFINE_CATALOGO = "DEFINE_CATALOGO:"
+PREFIJO_CONFIRMA_CATALOGO = "CONFIRMA_CATALOGO:"
 PREFIJO_CATALOGO_PLAZA_DE = "CATALOGO_PLAZA_DE:"
 PREFIJO_CATALOGO_PLAZAS_DE = "CATALOGO_PLAZAS_DE:"
 PREFIJO_CATALOGO_LISTA = "CATALOGO_LISTA:"
@@ -439,6 +441,21 @@ def _validar_respuesta_directa(spec):
 		):
 			raise SpecInvalida("respuesta_directa: la consulta de catálogo no es válida.")
 		return {"respuesta_directa": f"{PREFIJO_EXISTE_CATALOGO} {campo}|{valor}"}
+	for prefijo in (PREFIJO_DEFINE_CATALOGO, PREFIJO_CONFIRMA_CATALOGO):
+		if not texto.upper().startswith(prefijo):
+			continue
+		resto = texto[len(prefijo) :].strip()
+		campo, separador, valor = resto.partition("|")
+		campo, valor = campo.strip().lower(), " ".join(valor.split())
+		if (
+			not separador
+			or campo not in CAMPOS_CATALOGO
+			or not valor
+			or len(valor) > MAX_LARGO_LUGAR
+			or "|" in valor
+		):
+			raise SpecInvalida("respuesta_directa: la definición de catálogo no es válida.")
+		return {"respuesta_directa": f"{prefijo} {campo}|{valor}"}
 	if texto.upper().startswith(PREFIJO_CATALOGO_PLAZA_DE):
 		lugar = " ".join(texto[len(PREFIJO_CATALOGO_PLAZA_DE) :].split())
 		if not lugar or len(lugar) > MAX_LARGO_LUGAR or "|" in lugar:
